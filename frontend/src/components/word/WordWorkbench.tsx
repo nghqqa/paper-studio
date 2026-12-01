@@ -163,19 +163,21 @@ function WordSession({ pid }: { pid: string }) {
   const [sidePanel, setSidePanel] = useState<'library' | 'glossary' | 'proposals' | 'preflight' | 'rebuttal' | 'comments' | null>(null)
   const [docKey, setDocKey] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
+  const [editorMounted, setEditorMounted] = useState(false)
 
   useEffect(() => {
     let alive = true
     const mount = host.current
     let readyTimer: number | undefined
     let instance: OnlyOfficeEditor | null = null
-    setPhase('loading'); setError(''); setActionError(''); setState(null)
+    setPhase('loading'); setEditorMounted(false); setError(''); setActionError(''); setState(null)
     setCanEdit(false); setCanSave(false); setCanDownload(false); setHasChanges(dirty.current); setBusy(false)
     // 重试加载同一稿件时仍保留待确认标记，不能把重连当成一次成功保存。
     editorPending.current = false
     const fail = (e: unknown) => {
       if (!alive) return
       window.clearTimeout(readyTimer)
+      setEditorMounted(false)
       setError(errorText(e))
       setPhase(e instanceof ApiError && e.status === 503 ? 'unconfigured' : 'error')
     }
@@ -223,6 +225,7 @@ function WordSession({ pid }: { pid: string }) {
           },
         })
         editor.current = instance
+        if (alive) setEditorMounted(true)
       } catch (e) { fail(e) }
     })()
     return () => {
@@ -460,16 +463,28 @@ function WordSession({ pid }: { pid: string }) {
       <main className="relative flex min-h-0 flex-1 overflow-hidden">
         <div className="relative min-h-0 min-w-0 flex-1">
           <div ref={host} className="h-full w-full" data-testid="word-editor-host" />
-          {phase !== 'ready' && <div className="absolute inset-0 grid place-items-center bg-app px-5" data-testid="word-loading">
-            <div className="max-w-lg space-y-3 text-center">
-              {phase === 'loading' ? <><Loader2 className="mx-auto size-6 animate-spin text-fg-muted" aria-hidden /><p className="text-sm">{tr('正在打开 Word 文档…', 'Opening Word document…')}</p></> : <>
-                <p className="font-semibold">{phase === 'unconfigured' ? tr('Word 编辑服务尚未就绪', 'Word document service not configured') : tr('暂时无法打开 Word 编辑器', 'Unable to open Word editor')}</p>
-                <p className="text-sm text-fg-muted" role="alert">{error}</p>
-                <Button variant="outline" size="sm" onClick={() => setAttempt((v) => v + 1)}><RefreshCw aria-hidden /> {tr('重试', 'Retry')}</Button>
-                {state && canDownload && <Button variant="outline" size="sm" className="ml-2" onClick={() => void downloadSaved(wordApi.downloadUrl(pid), `${title}.docx`)}>{tr('下载服务器已保存版本', 'Download Server Saved Version')}</Button>}
-              </>}
-            </div>
-          </div>}
+          {phase !== 'ready' && (
+            phase === 'loading' && editorMounted ? (
+              <div
+                className="pointer-events-none absolute left-1/2 top-3 z-sticky flex -translate-x-1/2 items-center gap-2 rounded-full border border-border bg-panel/95 px-3 py-1.5 text-xs text-fg shadow-sm backdrop-blur"
+                data-testid="word-loading"
+              >
+                <Loader2 className="size-3.5 animate-spin text-fg-muted" aria-hidden />
+                <span>{tr('正在打开 Word 文档…', 'Opening Word document…')}</span>
+              </div>
+            ) : (
+              <div className="absolute inset-0 grid place-items-center bg-app px-5" data-testid="word-loading">
+                <div className="max-w-lg space-y-3 text-center">
+                  {phase === 'loading' ? <><Loader2 className="mx-auto size-6 animate-spin text-fg-muted" aria-hidden /><p className="text-sm">{tr('正在打开 Word 文档…', 'Opening Word document…')}</p></> : <>
+                    <p className="font-semibold">{phase === 'unconfigured' ? tr('Word 编辑服务尚未就绪', 'Word document service not configured') : tr('暂时无法打开 Word 编辑器', 'Unable to open Word editor')}</p>
+                    <p className="text-sm text-fg-muted" role="alert">{error}</p>
+                    <Button variant="outline" size="sm" onClick={() => setAttempt((v) => v + 1)}><RefreshCw aria-hidden /> {tr('重试', 'Retry')}</Button>
+                    {state && canDownload && <Button variant="outline" size="sm" className="ml-2" onClick={() => void downloadSaved(wordApi.downloadUrl(pid), `${title}.docx`)}>{tr('下载服务器已保存版本', 'Download Server Saved Version')}</Button>}
+                  </>}
+                </div>
+              </div>
+            )
+          )}
         </div>
         {phase === 'ready' && sidePanel && (
           <WordSidePanels

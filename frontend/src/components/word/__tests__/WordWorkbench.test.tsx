@@ -243,4 +243,30 @@ describe('Word 工作台', () => {
     await act(async () => events.onError())
     expect(host.textContent).not.toContain('下载服务器已保存版本')
   })
+
+  it('编辑器 iframe 挂载后切为非阻塞顶部胶囊，不遮挡原生加载进度条并在 ready 后移除', async () => {
+    let resolveLoad!: (api: { DocEditor: new (id: string, config: Record<string, unknown>) => { destroyEditor: () => void } }) => void
+    vi.mocked(loadOnlyOffice).mockImplementation(
+      () => new Promise((resolve) => { resolveLoad = resolve }),
+    )
+    await mount()
+    const fullOverlay = host.querySelector<HTMLElement>('[data-testid="word-loading"]')!
+    expect(fullOverlay).not.toBeNull()
+    expect(fullOverlay.className).toContain('inset-0')
+
+    class LateEditor {
+      constructor(_id: string, config: Record<string, unknown>) { events = config.events as typeof events }
+      destroyEditor() { destroy() }
+    }
+    await act(async () => {
+      resolveLoad({ DocEditor: LateEditor })
+    })
+    const pill = host.querySelector<HTMLElement>('[data-testid="word-loading"]')!
+    expect(pill).not.toBeNull()
+    expect(pill.className).toContain('pointer-events-none')
+    expect(pill.className).not.toContain('inset-0')
+
+    await act(async () => events.onDocumentReady())
+    expect(host.querySelector('[data-testid="word-loading"]')).toBeNull()
+  })
 })

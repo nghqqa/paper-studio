@@ -27,12 +27,35 @@ export const CHANGE_CATEGORY_META: Record<ChangeCategory, { label: string; label
   fix: { label: '问题修复', labelEn: 'Fix', tone: 'ok' },
 }
 
-export const LATEST_RELEASE_VERSION = 'v1.4.3'
+export const LATEST_RELEASE_VERSION = 'v1.4.4'
 
 /**
  * 面向科研用户的版本演进记录（按发布时间倒序）。
  */
 export const CHANGELOG_RELEASES: ReleaseEntry[] = [
+  {
+    id: 'v1.4.4',
+    version: 'v1.4.4',
+    date: '2026-12-01',
+    title: 'Word 编辑器 CDN 传输加速与非阻塞加载体验优化',
+    titleEn: 'Word Editor CDN Transfer Acceleration & Non-Blocking Loading UX',
+    summary: '启用 OnlyOffice 静态核与字库预压缩传输、规范化稳定 CDN 缓存前缀与可缓存重定向，并在前端补充文档服务预连接与非阻塞加载进度提示，显著降低 Word 首开等待与回源流量。',
+    summaryEn: 'Enabled pre-compressed OnlyOffice core/font delivery, a stable CDN cache key prefix with cacheable redirects, origin preconnect, and a non-blocking loading indicator so Word documents open much faster.',
+    badge: '最新',
+    badgeEn: 'Latest',
+    changes: [
+      {
+        category: 'improvement',
+        text: '优化 Word 工作台加载体验：在文档服务 iframe 挂载后即时让出视口并透出编辑器原生加载进度，同时自动预连接文档服务源站以缩短首包建连耗时。',
+        textEn: 'Upgraded Word workbench loading UX to reveal the editor native progress bar as soon as the iframe mounts and added automatic document-server origin preconnect.',
+      },
+      {
+        category: 'improvement',
+        text: '配合生产端 OnlyOffice 静态源启用预压缩分发与稳定 CDN 缓存前缀、302 强缓存策略及边缘节点预热，大幅减少 Word 编辑器的冷/热启动传输体积与往返次数。',
+        textEn: 'Enabled pre-compressed static delivery, a stable CDN cache prefix, cacheable 302 redirects, and edge pre-warming for OnlyOffice assets to cut cold/warm transfer size and round-trips.',
+      },
+    ],
+  },
   {
     id: 'v1.4.3',
     version: 'v1.4.3',
@@ -41,8 +64,6 @@ export const CHANGELOG_RELEASES: ReleaseEntry[] = [
     titleEn: 'Full-Site Bilingual Chinese/English UI & Regression Coverage',
     summary: '实现工作区、公开页、账户/管理后台、协同审阅、LaTeX/PDF、Word、Markdown、回复信与科研图表等全部界面完整中英双语切换，并补充自动化英文模式零中文残留校验。',
     summaryEn: 'Completed full-site Chinese/English UI switching across workspace, public pages, account/admin, collaboration, LaTeX/PDF, Word, Markdown, rebuttal, and figures, backed by automated zero-residual-Chinese verification.',
-    badge: '最新',
-    badgeEn: 'Latest',
     changes: [
       {
         category: 'feature',
