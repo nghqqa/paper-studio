@@ -1,4 +1,4 @@
-import { useMemo, useState, type ClipboardEvent, type DragEvent, type RefObject } from 'react'
+import { useEffect, useMemo, useState, type ClipboardEvent, type DragEvent, type RefObject } from 'react'
 import { openSearchPanel } from '@codemirror/search'
 import type { EditorState } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
@@ -8,11 +8,47 @@ import type { LatexFileInfo } from '@/lib/api/latex'
 import { sharedAssetsApi, type LatexSnippetItem } from '@/lib/api/sharedAssets'
 import { useI18n } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
+import { useStudio } from '@/store'
 import type { MathPreview } from '../editorEnhancements'
 import { PasteImageDialog } from '../PasteImageDialog'
 import { SymbolPanel } from '../SymbolPanel'
 import { TableGeneratorDialog } from '../TableGeneratorDialog'
 import { CodeMirrorHost } from './CodeMirrorHost'
+
+function readSysDark(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
+  return window.matchMedia('(prefers-color-scheme: dark)').matches
+}
+
+function readDomDark(): boolean {
+  if (typeof document === 'undefined') return false
+  return document.documentElement.classList.contains('dark')
+}
+
+function useGlobalDark(): boolean {
+  const theme = useStudio((s) => s.theme)
+  const [sysDark, setSysDark] = useState(readSysDark)
+  const [domDark, setDomDark] = useState(readDomDark)
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+    const mq = window.matchMedia('(prefers-color-scheme: dark)')
+    const onChange = () => setSysDark(mq.matches)
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [])
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof MutationObserver !== 'function') return
+    const obs = new MutationObserver(() => setDomDark(document.documentElement.classList.contains('dark')))
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] })
+    return () => obs.disconnect()
+  }, [])
+
+  if (theme === 'dark') return true
+  if (theme === 'light') return false
+  return sysDark || domDark
+}
 
 export function LatexEditorPane({
   pid,
@@ -88,25 +124,17 @@ export function LatexEditorPane({
     }
   }
   const [pasteFile, setPasteFile] = useState<File | null>(null)
-  const [editorDark, setEditorDark] = useState(() => {
-    try {
-      const saved = window.localStorage.getItem('paper-latex-editor-dark')
-      if (saved === '1' || saved === '0') return saved === '1'
-      return document.documentElement.classList.contains('dark')
-    } catch {
-      return false
-    }
-  })
+  const globalDark = useGlobalDark()
+  const [prevGlobalDark, setPrevGlobalDark] = useState(globalDark)
+  const [manualDark, setManualDark] = useState<boolean | null>(null)
+  if (prevGlobalDark !== globalDark) {
+    setPrevGlobalDark(globalDark)
+    if (manualDark !== null) setManualDark(null)
+  }
+  const editorDark = manualDark ?? globalDark
   const toggleEditorDark = () => {
-    setEditorDark((prev) => {
-      const next = !prev
-      try {
-        window.localStorage.setItem('paper-latex-editor-dark', next ? '1' : '0')
-      } catch {
-        /* ignore */
-      }
-      return next
-    })
+    const next = !editorDark
+    setManualDark(next === globalDark ? null : next)
   }
   const existingPaths = useMemo(() => new Set(files.map((f) => f.path)), [files])
 
@@ -368,7 +396,7 @@ export function LatexEditorPane({
         </div>
       )}
       <div
-        className={cn('min-h-0 flex-1', editorDark && 'latex-editor-dark')}
+        className={cn('min-h-0 flex-1', editorDark ? 'latex-editor-dark' : 'latex-editor-light')}
         onPaste={onEditorPaste}
         onDragOver={(e) => {
           if (canEdit && active && e.dataTransfer?.types?.includes('Files')) e.preventDefault()

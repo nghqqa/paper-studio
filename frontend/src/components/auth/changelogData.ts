@@ -27,12 +27,40 @@ export const CHANGE_CATEGORY_META: Record<ChangeCategory, { label: string; label
   fix: { label: '问题修复', labelEn: 'Fix', tone: 'ok' },
 }
 
-export const LATEST_RELEASE_VERSION = 'v1.4.4'
+export const LATEST_RELEASE_VERSION = 'v1.4.5'
 
 /**
  * 面向科研用户的版本演进记录（按发布时间倒序）。
  */
 export const CHANGELOG_RELEASES: ReleaseEntry[] = [
+  {
+    id: 'v1.4.5',
+    version: 'v1.4.5',
+    date: '2026-12-01',
+    title: 'LaTeX 工作台与源码编辑器全局亮/暗主题实时联动优化',
+    titleEn: 'LaTeX Workbench & Editor Real-Time Global Light/Dark Theme Sync',
+    summary: '移除 LaTeX 工作区强行锁死浅色与编辑器历史深色缓存导致的割裂，默认严格跟随全局亮/暗主题实时联动切换，并调柔深色编辑器底色与工具面板对比度。',
+    summaryEn: 'Removed the forced light workspace override and stale dark editor cache lock so the LaTeX workbench and CodeMirror editor follow the global light/dark theme in real time with a softer dark palette.',
+    badge: '最新',
+    badgeEn: 'Latest',
+    changes: [
+      {
+        category: 'improvement',
+        text: 'LatexEditorPane 新增 useGlobalDark 实时监听（覆盖全局 theme 状态、prefers-color-scheme 与 document.documentElement dark 类名），移除过期 localStorage 锁定；全局切换亮/暗模式时立即同步并重置临时手动覆盖。',
+        textEn: 'Added real-time global dark-mode tracking in LatexEditorPane across studio theme state, prefers-color-scheme, and root class mutations, removing the stale localStorage lock and resetting temporary manual overrides on global switches.',
+      },
+      {
+        category: 'improvement',
+        text: '调整 latex-workbench.css：移除 .latex-workspace 强制浅色变量覆盖，补全 .latex-editor-light 与搜索面板浅色令牌，并将 .latex-editor-dark 调柔为更舒适的低眩光深空灰与高亮层次。',
+        textEn: 'Updated latex-workbench.css to lift the forced light-mode override on .latex-workspace, define crisp .latex-editor-light and panel tokens, and soften .latex-editor-dark to a comfortable low-glare dark palette.',
+      },
+      {
+        category: 'improvement',
+        text: '新增 editorThemeSync.test.tsx 自动化回归测试，验证陈旧本地存储被忽略、全局亮/暗实时联动生效，以及临时手动切换在下次全局主题变更时自动恢复跟随。',
+        textEn: 'Added editorThemeSync.test.tsx regression coverage verifying stale storage keys are ignored, live light/dark sync works reliably, and manual toggles cleanly resync on the next global theme switch.',
+      },
+    ],
+  },
   {
     id: 'v1.4.4',
     version: 'v1.4.4',
@@ -41,8 +69,6 @@ export const CHANGELOG_RELEASES: ReleaseEntry[] = [
     titleEn: 'Word Editor CDN Transfer Acceleration & Non-Blocking Loading UX',
     summary: '启用 OnlyOffice 静态核与字库预压缩传输、规范化稳定 CDN 缓存前缀与可缓存重定向，并在前端补充文档服务预连接与非阻塞加载进度提示，显著降低 Word 首开等待与回源流量。',
     summaryEn: 'Enabled pre-compressed OnlyOffice core/font delivery, a stable CDN cache key prefix with cacheable redirects, origin preconnect, and a non-blocking loading indicator so Word documents open much faster.',
-    badge: '最新',
-    badgeEn: 'Latest',
     changes: [
       {
         category: 'improvement',
