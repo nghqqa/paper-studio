@@ -168,6 +168,7 @@ def test_upload_validation_and_exact_original_bytes(matrix):
 
 def test_journal_template_preserves_the_complete_package(matrix):
     from pathlib import Path
+
     from app import config
     owner = matrix["users"]["owner"]
     expected = Path(config.BACKEND_DIR, "app", "word_templates", "jcip", "template.docx").read_bytes()

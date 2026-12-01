@@ -5,6 +5,8 @@
   <p>
     <a href="README.md"><strong>English</strong></a> ·
     <a href="https://paper.nghqqa.cn"><strong>官网入口</strong></a> ·
+    <a href="docs/user-manual.md"><strong>用户手册</strong></a> ·
+    <a href="https://paper.nghqqa.cn/#/changelog"><strong>更新日志</strong></a> ·
     <a href="#快速开始">快速开始</a> ·
     <a href="#核心能力">核心能力</a> ·
     <a href="#私有化部署与定制服务">私有化定制</a> ·
@@ -44,8 +46,8 @@
 ## 核心能力
 
 ### 1. 双模写作：原生 LaTeX + 原生 Word
-- **LaTeX 工程工作台**：多文件 `.tex/.bib/.cls/.sty` 原样保留，CodeMirror 编辑 + 自动保存与编译（`pdfLaTeX` / `XeLaTeX` / `LuaLaTeX` + `biber`）+ 编译可中止 + 右侧实时 PDF 预览 + 跨文件 `\input/\include` 大纲 + SyncTeX 双向定位 + `\cite`/`\ref` 补全 + 124 项 KaTeX 符号面板 + 跨文件搜索（`Ctrl+Shift+F`）+ 项目级 Git 历史快照 + GitHub/Gitea 推拉同步 + Word 双向导入导出（标准单栏 / 学位论文 / 中文信息学报双栏）。
-- **Word 原生工作台（可选 `--profile word`）**：基于独立容器部署的 ONLYOFFICE Docs 社区版，保留原生分页、表格、页眉、分栏、评论与修订，并内置四大插件：
+- **LaTeX 工程工作台**：多文件 `.tex/.bib/.cls/.sty` 原样保留，CodeMirror 编辑 + 自动保存与编译（`pdfLaTeX` / `XeLaTeX` / `LuaLaTeX` + `biber`）+ 编译可中止 + 右侧实时 PDF 预览 + KaTeX 公式实时预览 + `\cite`/`\ref`/`\includegraphics`/术语悬停提示 + 行内编译诊断与 409 冲突对比合并 + 跨文件 `\input/\include` 大纲 + SyncTeX 双向定位 + `\cite`/`\ref` 补全 + 124 项符号面板 + 跨文件搜索（`Ctrl+Shift+F`）+ 项目级 Git 历史里程碑 + `latexdiff` 返修高亮 PDF 与返修包三件套 + 干净投稿源码打包 ZIP（去 `%` 注释保 `\%`/代码环境、附 `.bbl`、裁未引用图）+ GitHub/Gitea 推拉同步 + Word 双向导入导出（标准单栏 / 学位论文 / 中文信息学报双栏）。
+- **Word 原生工作台（可选 `--profile word`）**：基于独立容器部署的 ONLYOFFICE Docs 社区版，保留原生分页、表格、页眉、分栏、评论与修订，支持版本里程碑命名、段落级 Diff 对比、非破坏式恢复与返修包 ZIP 导出，并内置三大插件：
   - **LaTeX 公式插件**：通过 LaTeX 插入与再次编辑原生 OMML 公式；公式末尾输入 `#(n)` 回车生成居中公式+右对齐编号（纯制表位排版，不插表格），支持继承光标字号、长公式编号另起一行与旧编号表格转换。
   - **文献与引文插件**：支持 GB/T 7714-2015、IEEE、Springer LNCS、ACM、Elsevier Vancouver 顺序编码样式，支持上标合并引用 `[1,2]`、按正文首现序一键重排与参考文献表重建。
   - **科研图表与方法图**：支持折线/柱状/散点/饼图/热力图/箱线图/雷达图/小提琴图/森林图/水平分组柱状图等 10 类数据图、多模态 Vision 截图识图还原 JSON 数据，以及 **Excalidraw 方法图**（持久化 `.excalidraw` 场景真源 + 高清 PNG 导出），一键插入/原位更新 Word 正文或发布至 LaTeX `figures/`。

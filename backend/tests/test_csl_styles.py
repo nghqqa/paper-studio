@@ -1,14 +1,13 @@
 # -*- coding: utf-8 -*-
 """B3 多引文样式守卫：numeric 顺序制准入 + bibliography 前缀可剥离 + labels [n] 形态。"""
 import os
-import re
 import sys
 
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app.domain.word_citations import STYLES, _CSL_LABEL_RE  # noqa: E402
+from app.domain.word_citations import _CSL_LABEL_RE, STYLES  # noqa: E402
 
 NEW_STYLES = ("springer-lncs", "acm", "elsevier-vancouver")
 CSL_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app", "csl")
@@ -45,8 +44,8 @@ def test_csl_file_is_numeric_with_license(style):
 @pytest.mark.parametrize("style", [*NEW_STYLES, "ieee"])
 def test_render_labels_bracketed_and_bibliography_prefix_strippable(style):
     """闸门：labels 恒 [n] 方括号；bibliography 前缀被 _CSL_LABEL_RE 干净剥离且无双标号。"""
-    from app.routes.library import _render_csl
     from app.domain.library import LibraryEntry
+    from app.routes.library import _render_csl
 
     entries = [LibraryEntry.model_validate(e) for e in ENTRIES]
     style_file = os.path.join(CSL_DIR, f"{style}.csl")

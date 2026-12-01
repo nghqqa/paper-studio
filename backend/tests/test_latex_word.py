@@ -4,7 +4,6 @@ import io
 import zipfile
 
 import pytest
-
 from fastapi.testclient import TestClient
 
 
@@ -255,6 +254,7 @@ def test_preprocess_splits_align_multiline(tmp_path):
 def test_docx_post_native_polish_and_eq_layout(tmp_path):
     """验证摘要汉化、题区空段清理、以及单/双栏下公式居中+编号靠右制表位计算。"""
     import lxml.etree as ET
+
     from app.domain import docx_post
 
     NS_W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"

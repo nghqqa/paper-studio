@@ -3,7 +3,6 @@
 import importlib
 import json
 import os
-import sys
 
 import pytest
 from fastapi.testclient import TestClient

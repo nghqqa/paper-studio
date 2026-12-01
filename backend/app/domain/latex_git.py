@@ -132,7 +132,18 @@ def _run_git(project_dir: str, *args: str, timeout: int = _TIMEOUT_S) -> subproc
     if g is None:
         raise ProjectError("git 不可用：服务器未安装 git", 503)
     return subprocess.run(
-        [g, "-c", "commit.gpgsign=false", "-c", "core.autocrlf=input", *args],
+        [
+            g,
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.autocrlf=input",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            f"core.hooksPath={os.devnull}",
+            *args,
+        ],
         cwd=project_dir, env=env, capture_output=True, text=True,
         encoding="utf-8", errors="replace", timeout=timeout, check=False,
     )

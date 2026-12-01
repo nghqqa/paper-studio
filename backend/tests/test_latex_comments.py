@@ -196,12 +196,15 @@ def authed_server():
         "PATENT_STUDIO_DATABASE_URL": os.environ["PATENT_STUDIO_TEST_DATABASE_URL"],
         "PATENT_PROJECTS_DIR": projects_dir,
     }
+    from app.domain.task_runner import isolated_popen_kwargs
+
     proc = subprocess.Popen(
         [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8123"],
         cwd=ROOT,
         env=env,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
+        **isolated_popen_kwargs(),
     )
     try:
         deadline = time.time() + 30

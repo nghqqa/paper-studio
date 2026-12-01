@@ -119,7 +119,7 @@ def test_api_key_header_and_user_library_endpoint(env, monkeypatch):
 
     seen: list = []
     _patch_client(monkeypatch, _bib_handler({"user-445566": BIB_V1}), seen)
-    out = ZS.sync_via = None
+    ZS.sync_via = None
     import asyncio
     fetched = asyncio.run(ZS.fetch_user_bibtex("445566", api_key=KEY))
     assert fetched["count"] == 1 and "einstein1905" in fetched["bibtex"]
@@ -282,7 +282,6 @@ def test_refresh_bib_mode_single_write(env, monkeypatch):
     pid, bib_rel, sha0 = _latex_project_with_bib(env, c, "bib")
     _preview_and_commit(c, pid, mode_bib=bib_rel, base_sha=sha0)
     from app.domain import library as lib
-    from app.domain.latex_build import read_source_file
 
     project = type("P", (), {"dir": f'{os.environ["PATENT_PROJECTS_DIR"]}/{pid}',
                              "settings": {"source_format": "latex"}})()
@@ -336,6 +335,7 @@ def test_refresh_user_library_passes_api_key_header(env, monkeypatch):
 def test_private_group_cache_isolated_by_key(env, monkeypatch):
     """带 Key 的私有视图与无 Key 公开视图互不串户：B 无 Key 不得命中 A 的缓存。"""
     import asyncio
+
     import app.domain.zotero_sources as ZS
 
     def handler(request: httpx.Request) -> httpx.Response:

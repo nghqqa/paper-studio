@@ -2,7 +2,6 @@
 """Zotero API Key 凭据回归（B2）：masked 永不回传 / 留空保留 / 匿名 401 / 工程零泄漏。"""
 import importlib
 import io
-import json
 import os
 import sys
 import zipfile
@@ -92,7 +91,6 @@ def test_delete_clears(env):
 
 
 def test_credentials_never_inside_project_dir_or_export(env):
-    import re
 
     c = env["register"]("leak@zot.example.com")
     assert c.put(_url("/credentials"), json={"api_key": KEY}).status_code == 200

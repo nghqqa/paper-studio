@@ -65,8 +65,8 @@ def env(tmp_path_factory):
 
 
 def _patch_client(monkeypatch, handler):
-    import app.domain.zotero_sources as ZS
     import app.config as cfg
+    import app.domain.zotero_sources as ZS
 
     monkeypatch.setattr(cfg, "LIBRARY_SOURCE_MIN_INTERVAL_S", 0.0, raising=False)
     # 替换 transport 但保留模块真实 headers（版本头/鉴权头契约仍受测；v2 _client 带 api_key）

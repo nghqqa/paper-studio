@@ -20,7 +20,6 @@ def _fresh(name):
     return importlib.reload(mod) if mod is not None else importlib.import_module(name)
 
 
-import sys  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -137,7 +136,8 @@ def test_charts_render_line_png(client):
     body = r.json()
     assert body["data_url"].startswith("data:image/png;base64,") and body["bytes"] > 1000
     # 插件运行在 HTTP 内网（无 crypto.subtle）：尺寸与 sha256 必须由服务端给出。
-    import base64 as _b64, hashlib as _hashlib
+    import base64 as _b64
+    import hashlib as _hashlib
 
     png = _b64.b64decode(body["data_url"].split(",", 1)[1])
     assert body["width_px"] > 0 and body["height_px"] > 0

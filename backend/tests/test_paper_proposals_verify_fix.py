@@ -4,13 +4,12 @@
 编译类用例需宿主 latexmk（无则跳过，与 test_latex_product 同惯例）；模型调用全部打桩。
 busy/参数校验类用例不依赖 latexmk。
 """
-import shutil
-
 import pytest
-
 from test_paper_proposals import _gen_pending, _mock_chat, _read_main, _setup, env  # noqa: F401  env=fixture
 
-HAS_LATEXMK = shutil.which("latexmk") is not None
+from app.domain.latex_build import has_working_latexmk
+
+HAS_LATEXMK = has_working_latexmk()
 
 BROKEN_LINE = "\\thisisnotadefinedcommandX"
 
@@ -53,7 +52,7 @@ def _add_issue(c, pid, message="编译错误：undefined control sequence"):
     return r.json()  # 端点直接返回 issue row（含 id）
 
 
-def test_verify_fix_requires_applied_latex(env, monkeypatch):
+def test_verify_fix_requires_applied_latex(env, monkeypatch):  # noqa: F811
     """非 applied 状态 / word 模式拒绝（不依赖 latexmk）。"""
     c, pid, prop = _gen_pending(env, monkeypatch, "vf-state@pp.example.com", "在此开始撰写。")
     r = c.post(f"/api/projects/{pid}/paper-proposals/{prop['proposal_id']}/verify-fix")
@@ -70,7 +69,7 @@ def test_verify_fix_requires_applied_latex(env, monkeypatch):
     assert r.status_code == 422 and "LaTeX" in r.json()["detail"]["message"]
 
 
-def test_verify_fix_busy_passthrough(env, monkeypatch):
+def test_verify_fix_busy_passthrough(env, monkeypatch):  # noqa: F811
     """run_build 的 409 busy / 422 配置错误原样透传（打桩，不依赖 latexmk）。"""
     from app.domain.projects import ProjectError
 
@@ -96,7 +95,7 @@ def test_verify_fix_busy_passthrough(env, monkeypatch):
     assert r.status_code == 422
 
 
-def test_verify_fix_no_reference_error(env, monkeypatch):
+def test_verify_fix_no_reference_error(env, monkeypatch):  # noqa: F811
     """无 error_context 且最近构建没有失败记录 → 422（没有可对照的错误）。"""
     if not HAS_LATEXMK:
         pytest.skip("需要宿主 latexmk")
@@ -113,7 +112,7 @@ def test_verify_fix_no_reference_error(env, monkeypatch):
 
 
 @pytest.mark.skipif(not HAS_LATEXMK, reason="需要宿主 latexmk（本机已验证 MiKTeX 26.5）")
-def test_verify_fix_resolved_and_issue_linkage(env, monkeypatch):
+def test_verify_fix_resolved_and_issue_linkage(env, monkeypatch):  # noqa: F811
     """全链：坏工程 → 修复提案（关联 Issue）→ 采纳 → verify-fix → 编译通过 + Issue 已解决。
 
     HTTP 层等价于前端落地：PUT 修复内容（编辑器事务的服务端等价）+ status=applied。"""
@@ -157,7 +156,7 @@ def test_verify_fix_resolved_and_issue_linkage(env, monkeypatch):
 
 
 @pytest.mark.skipif(not HAS_LATEXMK, reason="需要宿主 latexmk")
-def test_verify_fix_not_resolved_when_still_broken(env, monkeypatch):
+def test_verify_fix_not_resolved_when_still_broken(env, monkeypatch):  # noqa: F811
     """采纳但错误仍在（修复不完整）→ resolved=False，after 带诊断，Issue 不联动。"""
     c, pid = _setup(env, "vf-still@pp.example.com")
     diags, _broken = _break_and_build(c, pid)

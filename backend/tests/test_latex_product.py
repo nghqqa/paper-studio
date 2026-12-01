@@ -6,15 +6,15 @@ LaTeX 不进 Markdown/专利/协同路径。编译类用例需宿主 latexmk（�
 """
 
 import os
-import shutil
-from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
+from app.domain.latex_build import has_working_latexmk
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SEED = os.path.join(ROOT, "backend", "app", "latex_seed", "ieee_bare_conf")
-HAS_LATEXMK = shutil.which("latexmk") is not None
+HAS_LATEXMK = has_working_latexmk()
 
 
 @pytest.fixture()
@@ -219,6 +219,7 @@ def test_build_concurrency_409(client, monkeypatch):
     assert not t.is_alive() and not thread_err
 
 
+@pytest.mark.skipif(not HAS_LATEXMK, reason="需要可执行宿主 latexmk（含 Perl）")
 def test_artifact_pdf_survives_transient_file_lock(client, monkeypatch):
     """Windows：MiKTeX 刚写完 PDF 的短暂文件锁 → 端点内重试后成功（而不是 500）。"""
     import os
@@ -316,7 +317,6 @@ def test_latexmkrc_imported_is_never_executed(client, tmp_path):
         z.writestr("main.tex", "\\documentclass{article}\n\\begin{document}ok\n\\end{document}\n")
         z.writestr(".latexmkrc", "this is definitely not perl ]]{ ;;;\n1/0;\n")
     buf.seek(0)
-    st, body = None, None
     r = c.post("/api/projects/latex/import/upload",
                files={"file": ("evil.zip", buf.getvalue(), "application/zip")})
     assert r.status_code == 200, r.text

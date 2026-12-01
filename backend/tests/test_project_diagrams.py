@@ -299,7 +299,7 @@ def test_publish_latex_chinese_name_falls_back_to_fid(matrix):
     assert r.status_code == 200, r.text
     assert r.json()["stem"] == fig["id"]
     assert (matrix["projects"] / pid / "figures" / f"{fig['id']}.png").is_file()
-    assert f"\\caption{{方法总览图}}" in r.json()["snippet"]
+    assert "\\caption{方法总览图}" in r.json()["snippet"]
 
 
 def test_publish_latex_caption_escapes_tex_specials(matrix):

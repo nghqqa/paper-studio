@@ -53,18 +53,18 @@ def _demo(c):
 
 def _backdate_window(lh, projects_dir, pid, seconds):
     """把该工程的「上次提交时刻」拨回 COALESCE 窗口之外，让下一次保存可提交。"""
-    import os
     import time
 
     lh._last_commit_at[os.path.realpath(os.path.join(str(projects_dir), pid))] = time.time() - seconds
 
 
 def _spawn_sleeper() -> subprocess.Popen:
-    """可被终止的长睡子进程（充当编译器桩）。POSIX 下须与真实 run_task 同契约：setsid 独立进程组；
-    否则取消时的 killpg 会连坐 pytest 自身进程组（Linux CI 上直接杀掉 runner）。"""
+    """可被终止的长睡子进程（充当编译器桩），复用 task_runner 跨平台会话隔离契约。"""
+    from app.domain.task_runner import isolated_popen_kwargs
+
     return subprocess.Popen(
         [sys.executable, "-c", "import time; time.sleep(30)"],
-        **({"start_new_session": True} if os.name == "posix" else {}),
+        **isolated_popen_kwargs(),
     )
 
 

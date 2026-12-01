@@ -12,7 +12,15 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import config
-from app.domain import latex_build, latex_diff, latex_preflight, latex_submission, library_pdf, library_sources, rebuttal
+from app.domain import (
+    latex_build,
+    latex_diff,
+    latex_preflight,
+    latex_submission,
+    library_pdf,
+    library_sources,
+    rebuttal,
+)
 from app.main import app
 
 

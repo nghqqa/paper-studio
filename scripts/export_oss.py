@@ -112,7 +112,6 @@ EXCLUDE_FILES: set[str] = {
     "docs/perf-baseline-20261024.md",
     "docs/project-intro.md",
     "docs/team-handoff.md",
-    "docs/user-manual.md",
     "docs/v04-acceptance.md",
     "docs/v041-closeout.md",
     "docs/word-figures-handoff-20261023.md",

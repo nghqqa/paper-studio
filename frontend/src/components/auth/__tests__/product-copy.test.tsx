@@ -18,6 +18,7 @@ import { AuthBrand } from '../AuthFrame'
 import { LoginPage } from '../LoginPage'
 import { LandingPage } from '../LandingPage'
 import { LegalPage } from '../LegalPage'
+import { ManualPage } from '../ManualPage'
 
 declare global {
   // eslint-disable-next-line no-var
@@ -194,5 +195,16 @@ describe('产品文案统一（研稿 · Paper Studio）', () => {
     await act(async () => root!.render(<LegalPage page={page} />))
     expect(host.textContent).toContain('论文')
     expect(host.textContent).not.toMatch(/专利|发明人|代理师|案卷|权利要求|说明书|CNIPA/)
+  })
+
+  it('在线手册（#/manual）已同步至 v1.4.2 并保持纯学术语义', async () => {
+    host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host)
+    await act(async () => root!.render(<ManualPage />))
+    const text = host.textContent ?? ''
+    expect(text).toContain('v1.4.2')
+    expect(text).toContain('MCP')
+    expect(text).toContain('术语表')
+    expect(text).toContain('返修包')
+    expect(text).not.toMatch(/知撰|专利|发明人|代理师|案卷|权利要求|说明书|CNIPA/)
   })
 })

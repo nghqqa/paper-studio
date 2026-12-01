@@ -8,7 +8,6 @@ import os
 import subprocess
 
 import pytest
-
 from fastapi.testclient import TestClient
 
 
@@ -290,3 +289,23 @@ def test_pull_clean_tree_passes_audit(client, monkeypatch):
     monkeypatch.setattr(lg, "_run_git", fake_git)
     r = c.post(f"/api/projects/{pid}/latex/git/pull")
     assert r.status_code == 200 and merges
+
+
+def test_run_git_hardens_subprocess_flags(client, monkeypatch, tmp_path):
+    """_run_git 须禁用 fsmonitor 与 hooksPath，对齐 history.py 安全防护口径。"""
+    _c, _projects, lg, _lh = client
+    seen: list[list[str]] = []
+
+    def fake_run(cmd, **kw):
+        seen.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(lg.shutil, "which", lambda _name: "git")
+    monkeypatch.setattr(lg.subprocess, "run", fake_run)
+    lg._run_git(str(tmp_path), "status")
+    assert seen
+    cmd = seen[0]
+    assert "core.fsmonitor=false" in cmd
+    assert f"core.hooksPath={os.devnull}" in cmd
+    assert "commit.gpgsign=false" in cmd
+

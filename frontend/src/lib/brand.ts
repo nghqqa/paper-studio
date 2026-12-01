@@ -13,7 +13,7 @@ export const BRAND_TAGLINE = '面向科研团队的论文写作与审阅工作�
 
 /** 元信息描述（index.html / og 同口径；如实反映当前能力） */
 export const BRAND_DESCRIPTION =
-  '研稿 · Paper Studio 面向科研团队，支持 Word 期刊模板、可编辑数学公式、LaTeX 工程与 PDF 编译预览。统一管理论文项目、投稿计划、协作批注与保存版本，支持私有化部署。'
+  '研稿 · Paper Studio 面向科研团队，支持 Word 期刊模板、可编辑数学公式、LaTeX 工程与 PDF 编译预览，集成论文项目与投稿计划、文献核验、科研图表、审稿回复信、AI 流式辅助与 MCP 开放接入，支持私有化部署。'
 
 /** 浏览器标题（无页面级 title 时的缺省） */
 export const BRAND_TITLE = `${BRAND_NAME_FULL} — 论文写作与审阅工作空间`
@@ -27,12 +27,12 @@ export const pageTitle = (page: string | null | undefined): string =>
 
 /** 当前能力清单（登录页/入口页如实展示，不宣传未实现能力） */
 export const BRAND_CAPABILITIES: ReadonlyArray<{ title: string; desc: string }> = [
-  { title: 'Word 期刊模板', desc: '直接使用完整 DOCX 模板，保留标题、摘要、页眉和分栏，下载后继续编辑。' },
-  { title: 'LaTeX 工程与预览', desc: '编辑原生工程，保存后编译 PDF，支持主文件、编译引擎与诊断定位。' },
-  { title: '可编辑数学公式', desc: 'Word 中使用 LaTeX 输入公式，支持再次编辑、居中编号和 DOCX 导出。' },
-  { title: '批注与协作', desc: '按项目分配写作与审阅权限，在文档中批注、回复和处理修改意见。' },
-  { title: '项目与投稿计划', desc: '按 Word / LaTeX 管理论文，记录投稿期刊、会议和截止日期。' },
-  { title: '模板库与私有部署', desc: '管理员维护团队模板，论文、保存版本与协作记录留在部署方的数据空间。' },
+  { title: 'Word 期刊模板', desc: '直接使用完整 DOCX 模板，保留标题、摘要、页眉和分栏，支持版本里程碑、段落 Diff 与返修包导出。' },
+  { title: 'LaTeX 工程与预览', desc: '编辑原生工程并编译 PDF，支持 KaTeX 公式预览、跨文件大纲、悬停提示、行内诊断与干净投稿打包。' },
+  { title: '文献、图表与回复信', desc: '支持 PDF 题录抽取、Crossref/OpenAlex 真实性核验、10 类科研图表与识图还原、多轮审稿回复导出。' },
+  { title: '批注与协作', desc: '按项目分配写作与审阅权限，支持按行批注、在线协同头像、免登录审阅、AI 流式 Diff 建议与 MCP 接入。' },
+  { title: '项目与投稿计划', desc: '按 Word / LaTeX 管理论文看板、截稿月历与 .ics 订阅，跨项目复用共享文献与常用片段库。' },
+  { title: '模板库与私有部署', desc: '管理员维护团队模板、OIDC 单点登录与热备体检，论文、历史版本与协作记录留在部署方空间。' },
 ]
 
 /** 四步上手流程（登录页品牌区） */

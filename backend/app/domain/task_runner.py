@@ -86,6 +86,20 @@ def _preexec() -> None:  # pragma: no cover - 仅 POSIX 子进程内执行
         pass  # 限制不适用/被拒时不阻断任务（wall timeout 仍兜底）
 
 
+def isolated_popen_kwargs(*, apply_rlimits: bool = False) -> dict:
+    """跨平台子进程会话隔离参数（生产任务与测试桩共用同一契约）。
+
+    - POSIX：`apply_rlimits=True` 时经 `_preexec` 调 `os.setsid()` + `RLIMIT_AS/CPU`；
+      否则用 `start_new_session=True` 建立独立进程组，避免 `killpg` 误杀父进程组。
+    - Windows：使用 `CREATE_NEW_PROCESS_GROUP` 隔离控制台信号。
+    """
+    if os.name == "posix":
+        return {"preexec_fn": _preexec} if apply_rlimits else {"start_new_session": True}
+    if os.name == "nt":
+        return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+    return {}
+
+
 def run_task(
     cmd: list[str],
     cwd: str,
@@ -97,12 +111,10 @@ def run_task(
     """运行编译/转换子进程：独立进程组 + rlimit；超时 killpg 清理整组。
     on_proc(proc) 在 Popen 后立即回调（取消功能借此拿到进程句柄）。
     返回退出码；超时抛 TimeoutExpired（语义与 subprocess.run 一致）。
-    Windows 无 setsid/killpg：降级为普通子进程（开发态边界 weaker，如实记录）。"""
+    Windows 无 setsid/killpg：降级为 CREATE_NEW_PROCESS_GROUP + proc.kill()。"""
     logf = open(log_file, "w", encoding="utf-8", errors="replace") if log_file else subprocess.PIPE
     try:
-        kwargs: dict = {}
-        if os.name == "posix":
-            kwargs["preexec_fn"] = _preexec
+        kwargs = isolated_popen_kwargs(apply_rlimits=True)
         proc = subprocess.Popen(
             cmd,
             cwd=cwd,
@@ -139,8 +151,11 @@ def terminate(proc: subprocess.Popen) -> None:
 def _terminate_group(proc: subprocess.Popen) -> None:
     if os.name == "posix":
         try:
-            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-            return
+            pgid = os.getpgid(proc.pid)
+            # 安全守卫：绝不向当前进程组发 killpg（防止非隔离桩进程连坐测试 runner）
+            if pgid != os.getpgrp():
+                os.killpg(pgid, signal.SIGKILL)
+                return
         except (ProcessLookupError, PermissionError, errno.ESRCH):
             pass
     proc.kill()

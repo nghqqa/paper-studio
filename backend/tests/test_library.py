@@ -469,12 +469,11 @@ def test_refs_plugin_task_inbox_cycle(env):
     回归①：曾因 threading.Lock 自锁打死整个事件循环；回归②：doc_key 与工程当前
     DS 会话不符的任务必须不可见/409。"""
     c, pid = _latex_project(env, "inbox@lib.example.com")
-    from app import config as _cfg
     # 造一个 doc_key：直接向工程 word state 写入（测试环境无 DS，用会话文件构造）
     import json as _json
     import os as _os
     state_path = _os.path.join(_os.environ["PATENT_PROJECTS_DIR"], pid, ".studio", "word", "state.json")
-    os_makedirs = _os.makedirs(_os.path.dirname(state_path), exist_ok=True)
+    _os.makedirs(_os.path.dirname(state_path), exist_ok=True)
     fake_key = "testsessionkey1234567890"
     _json.dump({"key": fake_key, "closed": False, "versions": [], "sha": "x", "saving": False},
                open(state_path, "w", encoding="utf-8"))
@@ -513,7 +512,7 @@ def test_refs_plugin_task_inbox_cycle(env):
 
 
 def test_multi_file_rename_partial_failure_is_atomic(env):
-    """多文件 \cite 改名：一个文件 base 过期（409 stale）时该文件不写，
+    r"""多文件 \cite 改名：一个文件 base 过期（409 stale）时该文件不写，
     其他文件各自成败如实返回——不产生一半成功的静默混合状态。"""
     c, pid = _latex_project(env, "multi@lib.example.com", template="jcip")
     ensure_bib(c, pid)
@@ -527,10 +526,10 @@ def test_multi_file_rename_partial_failure_is_atomic(env):
     assert "sections/part.tex" in files  # jcip 多文件工程
     main = c.get(f"/api/projects/{pid}/latex/files/main.tex").json()
     c.put(f"/api/projects/{pid}/latex/files/main.tex",
-          json={"content": main["content"] + "\cite{sharedkey}", "base": main["sha"]})
+          json={"content": main["content"] + r"\cite{sharedkey}", "base": main["sha"]})
     part = c.get(f"/api/projects/{pid}/latex/files/sections/part.tex").json()
     c.put(f"/api/projects/{pid}/latex/files/sections/part.tex",
-          json={"content": part["content"] + "\cite{sharedkey}", "base": part["sha"]})
+          json={"content": part["content"] + r"\cite{sharedkey}", "base": part["sha"]})
     # b.tex 的 base 故意给错 → 该文件 409 不写；main.tex 正常改名
     main2 = c.get(f"/api/projects/{pid}/latex/files/main.tex").json()
     # 两阶段原子性：任一文件 base 过期 ⇒ 整批 409、零写入（不产生一半成功一半失败的混合态）

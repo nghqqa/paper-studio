@@ -136,7 +136,7 @@ def test_parse_pdf_and_text_files(client):
     # .md 上传走通
     r = c.post(
         "/api/projects/pap1/rebuttal/parse",
-        files={"file": ("reviews.md", "Reviewer #1\n1. Point one.".encode("utf-8"), "text/markdown")},
+        files={"file": ("reviews.md", b"Reviewer #1\n1. Point one.", "text/markdown")},
     )
     assert r.status_code == 200 and r.json()["items"][0]["reviewer"] == "Reviewer 1"
     # 其他扩展名 ⇒ 422

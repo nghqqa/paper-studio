@@ -7,13 +7,12 @@ import zipfile
 import pytest
 from docx import Document
 from fastapi.testclient import TestClient
-
-from test_word_editor import matrix  # Shared native Word/auth fixture, isolated data volume.
+from test_word_editor import matrix  # noqa: F401  matrix=fixture
 
 BASE = "/api/admin/paper-templates"
 
 
-def admin(matrix):
+def admin(matrix):  # noqa: F811
     c = TestClient(matrix["app"])
     assert c.post("/api/auth/cookie/login", data={"username": "bootstrap@word.example.com", "password": "Word-test-pw!"}).status_code == 204
     return c
@@ -42,7 +41,7 @@ def upload(c, data, fmt="docx", **extra):
                   files={"file": ("template.docx" if fmt == "docx" else "template.zip", data)})
 
 
-def test_admin_permissions_fail_closed_including_auth_off(matrix, monkeypatch):
+def test_admin_permissions_fail_closed_including_auth_off(matrix, monkeypatch):  # noqa: F811
     from app import config
 
     assert TestClient(matrix["app"]).get(BASE).status_code == 401
@@ -56,7 +55,7 @@ def test_admin_permissions_fail_closed_including_auth_off(matrix, monkeypatch):
     assert TestClient(matrix["app"]).get(BASE).status_code == 503
 
 
-def test_word_publish_remove_restore_preserves_original_and_project(matrix):
+def test_word_publish_remove_restore_preserves_original_and_project(matrix):  # noqa: F811
     c = admin(matrix)
     data = docx()
     r = upload(c, data)
@@ -81,7 +80,7 @@ def test_word_publish_remove_restore_preserves_original_and_project(matrix):
     assert audit.status_code == 200 and any(t["data"].get("id") == tid for t in audit.json()["items"])
 
 
-def test_latex_complete_package_and_builtin_removal(matrix):
+def test_latex_complete_package_and_builtin_removal(matrix):  # noqa: F811
     c = admin(matrix)
     source = "\\documentclass{article}\n\\begin{document}Hello\\end{document}"
     data = zip_bytes({"paper/main.tex": source, "paper/library.bib": "@book{x,title={Book}}", "paper/figure.png": b"image"})
@@ -106,12 +105,12 @@ def test_latex_complete_package_and_builtin_removal(matrix):
 
 
 @pytest.mark.parametrize("name", ["../escape.tex", "/escape.tex", "C:/escape.tex", "folder/evil:stream.tex", "a\\escape.tex", ".latexmkrc", "folder/studio.json", "folder/CON.tex", "bad.sh", "nested.zip"])
-def test_zip_rejects_unsafe_paths_and_executables(matrix, name):
+def test_zip_rejects_unsafe_paths_and_executables(matrix, name):  # noqa: F811
     r = upload(admin(matrix), zip_bytes({"main.tex": "\\documentclass{article}", name: "no"}), "latex")
     assert r.status_code == 422, r.text
 
 
-def test_rejects_bad_docx_main_file_size_and_duplicate(matrix, monkeypatch):
+def test_rejects_bad_docx_main_file_size_and_duplicate(matrix, monkeypatch):  # noqa: F811
     from app import config
 
     c = admin(matrix)
@@ -124,11 +123,12 @@ def test_rejects_bad_docx_main_file_size_and_duplicate(matrix, monkeypatch):
     assert upload(c, zip_bytes({"main.tex": "\\documentclass{article}"}), "latex").status_code == 413
 
 
-def test_password_setup_token_is_single_use_and_does_not_promote_author(matrix):
+def test_password_setup_token_is_single_use_and_does_not_promote_author(matrix):  # noqa: F811
+    from fastapi_users.db import SQLAlchemyUserDatabase
+
     from app.auth.create_user import ProvisioningManager
     from app.auth.db import SessionLocal
     from app.auth.models import User
-    from fastapi_users.db import SQLAlchemyUserDatabase
 
     async def token():
         async with SessionLocal() as session:
@@ -148,7 +148,7 @@ def test_password_setup_token_is_single_use_and_does_not_promote_author(matrix):
     assert c.get("/api/users/me").json()["is_superuser"] is False
 
 
-def test_patch_updates_meta_and_builtin_whitelist(matrix, monkeypatch):
+def test_patch_updates_meta_and_builtin_whitelist(matrix, monkeypatch):  # noqa: F811
     """PATCH 部分更新：upload 展示字段直接改行、builtin 走 catalog override 白名单；
     main/engine 仅 upload LaTeX 可改，变更即重置 verify（代际令牌推进）。"""
     from app.domain import task_runner
@@ -201,7 +201,7 @@ def test_patch_updates_meta_and_builtin_whitelist(matrix, monkeypatch):
     assert hits and any("name" in t["data"].get("changes", {}) for t in hits)
 
 
-def test_replace_version_upload_only_and_rollback(matrix):
+def test_replace_version_upload_only_and_rollback(matrix):  # noqa: F811
     """PUT 替换版本：tid 不变、version 自增、verify 重置、新内容对新工程生效；
     builtin 禁止替换；坏包 422 且旧版本完好回滚（version 不再推进）。"""
     c = admin(matrix)
@@ -245,7 +245,7 @@ def test_replace_version_upload_only_and_rollback(matrix):
     assert any(t["data"].get("id") == tid and t["data"].get("version") == 2 for t in audit.json()["items"])
 
 
-def test_thumbnail_endpoint_etag_and_access(matrix, monkeypatch):
+def test_thumbnail_endpoint_etag_and_access(matrix, monkeypatch):  # noqa: F811
     """缩略图端点：仅启用模板可读、纯 PNG、ETag 304；thumb 布尔进作者目录；匿名 401。"""
     from app.domain import paper_templates as domain
     from app.domain import task_runner
@@ -280,7 +280,7 @@ def test_thumbnail_endpoint_etag_and_access(matrix, monkeypatch):
     assert author.get(url).status_code == 404
 
 
-def test_word_preview_conversion_and_degrade(matrix, monkeypatch):
+def test_word_preview_conversion_and_degrade(matrix, monkeypatch):  # noqa: F811
     """Word「生成预览」：DS 不可达 ⇒ status=error + 可读原因且不降级内置 verify 既有值；
     stub 转换成功 ⇒ jcip 产缩略图；/api/office/template 回拉路由无 cap/无 DS 下载 JWT 均 403。"""
     from app.domain import paper_templates as domain

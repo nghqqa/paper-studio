@@ -5,8 +5,8 @@
 批注/修订/文献编号异常与无法定位/非法 DOCX/权限/保存中/报告过期/只读性。
 全部为隔离探针（TestClient + 合成 DOCX，无真实 DS）。
 """
-import importlib
 import hashlib
+import importlib
 import io
 import json
 import os
@@ -117,8 +117,8 @@ def with_revisions(docx_bytes):
         for item in src.infolist():
             data = src.read(item.filename)
             if item.filename == "word/document.xml":
-                data = data.replace("</w:body>".encode("utf-8"),
-                                    '<w:ins w:id="9" w:author="合作者"><w:r><w:t>增补</w:t></w:r></w:ins></w:body>'.encode("utf-8"))
+                data = data.replace(b"</w:body>",
+                                    '<w:ins w:id="9" w:author="合作者"><w:r><w:t>增补</w:t></w:r></w:ins></w:body>'.encode())
             z.writestr(item, data)
     return out.getvalue()
 
@@ -245,9 +245,9 @@ def test_v1_v14_matrix(matrix):
             data = src.read(item.filename)
             if item.filename == "word/document.xml":
                 data = data.replace(
-                    "</w:body>".encode("utf-8"),
+                    b"</w:body>",
                     ('<w:ins\n  w:id="7" w:author="审"><w:r><w:t>增</w:t></w:r></w:ins>'
-                     '<w:p><w:pPr><w:rPr><w:rPrChange w:id="8" w:author="审"/></w:rPr></w:pPr></w:p></w:body>').encode("utf-8"))
+                     '<w:p><w:pPr><w:rPr><w:rPrChange w:id="8" w:author="审"/></w:rPr></w:pPr></w:p></w:body>').encode())
             z.writestr(item, data)
     doc_path(matrix).write_bytes(buf.getvalue())
     st = statuses(owner.post(f"/api/projects/{pid}/word/preflight").json()["report"])
@@ -386,7 +386,7 @@ def with_core_props(docx_bytes, creator, last_modified_by):
             'xmlns:dc="http://purl.org/dc/elements/1.1/">'
             f'<dc:creator>{creator}</dc:creator>'
             f'<cp:lastModifiedBy>{last_modified_by}</cp:lastModifiedBy>'
-            '</cp:coreProperties>').encode("utf-8")
+            '</cp:coreProperties>').encode()
     src = zipfile.ZipFile(io.BytesIO(docx_bytes))
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
@@ -600,6 +600,7 @@ def test_jcip_article_number_allowed_and_word_autonum_bib_parsed():
     from docx import Document
     from docx.oxml import OxmlElement
     from docx.oxml.ns import qn
+
     import app.domain.word_preflight as wpm
 
     # 1 + 2: 含默认文章编号、表格/正文 [1-3] 引用、空行 + References 副标题 + Word 自动编号文献列表

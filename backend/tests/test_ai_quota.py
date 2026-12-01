@@ -1,11 +1,8 @@
 # -*- coding: utf-8 -*-
 """per-user 每日 AI 配额（v0.6.7）：计数/跨天归零/闸/BYOK 豁免/记账/管理端点。"""
-import json
 import time
 
 import pytest
-
-from app.domain import ai_quota
 
 
 @pytest.fixture()
@@ -14,10 +11,10 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("PATENT_STUDIO_AUTH", "off")
     import importlib
 
-    from app import config, atomic
+    from app import atomic, config
+    from app.domain import ai_quota as ai_quota_mod
     from app.domain import org as org_mod
     from app.domain import user_ai as user_ai_mod
-    from app.domain import ai_quota as ai_quota_mod
 
     importlib.reload(config)
     importlib.reload(atomic)
@@ -55,7 +52,6 @@ def test_check_gate_and_zero_means_off(env):
     q.add("u1", 80)
     q.check("u1")
     q.add("u1", 30)
-    from app.errors import kind_error
 
     with pytest.raises(Exception) as ei:
         q.check("u1")

@@ -195,7 +195,7 @@ def test_export_list_and_stale(client: TestClient, latex_project):
     m = _export(client, pid).json()
     lst = client.get(f"/api/projects/{pid}/latex/docx-exports").json()
     assert any(e["export_id"] == m["export_id"] for e in lst["exports"])
-    files = client.get(f"/api/projects/{pid}/latex/files").json()
+    client.get(f"/api/projects/{pid}/latex/files").json()
     main = _main_path(client, pid)
     cur = client.get(f"/api/projects/{pid}/latex/files/{main}").json()["content"]
     client.put(f"/api/projects/{pid}/latex/files/{main}", json={"content": cur + "\n% 触发 stale\n"})

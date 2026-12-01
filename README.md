@@ -5,6 +5,8 @@
   <p>
     <a href="README.zh-CN.md"><strong>中文文档</strong></a> ·
     <a href="https://paper.nghqqa.cn"><strong>Website</strong></a> ·
+    <a href="docs/user-manual.md"><strong>User Manual</strong></a> ·
+    <a href="https://paper.nghqqa.cn/#/changelog"><strong>Changelog</strong></a> ·
     <a href="#quick-start">Quick Start</a> ·
     <a href="#key-features">Features</a> ·
     <a href="#commercial-support--custom-deployment">Custom Support</a> ·
@@ -44,8 +46,8 @@
 ## Key Features
 
 ### Dual-Mode Authoring: Native LaTeX + Native Word
-- **Native LaTeX Projects**: Multi-file `.tex`/`.bib`/`.cls`/`.sty` workspace with CodeMirror editor, auto-save & compile (`pdfLaTeX` / `XeLaTeX` / `LuaLaTeX` + `biber`), cancellable builds, real-time PDF preview, cross-file `\input`/`\include` outline, SyncTeX bidirectional navigation, `\cite`/`\ref` autocomplete, 124-symbol KaTeX palette, cross-file search (`Ctrl+Shift+F`), per-project Git history, GitHub/Gitea push-pull sync, and LaTeX-to-Word export (`academic` / `thesis` / `jcip`).
-- **Native Word (`.docx`) Projects**: Powered by self-hosted ONLYOFFICE Docs CE (`--profile word`). Keeps native pagination, tables, headers, columns, comments, and tracked changes. Ships with built-in plugins for:
+- **Native LaTeX Projects**: Multi-file `.tex`/`.bib`/`.cls`/`.sty` workspace with CodeMirror editor, auto-save & compile (`pdfLaTeX` / `XeLaTeX` / `LuaLaTeX` + `biber`), cancellable builds, real-time PDF preview, KaTeX live math preview, `\cite`/`\ref`/`\includegraphics`/glossary hover previews, inline compile diagnostics & 409 conflict merge dialog, cross-file `\input`/`\include` outline, SyncTeX bidirectional navigation, `\cite`/`\ref` autocomplete, 124-symbol palette, cross-file search (`Ctrl+Shift+F`), per-project Git history & milestones, `latexdiff` highlighted PDF + 3-in-1 revision kit, clean submission source ZIP packager, GitHub/Gitea push-pull sync, and LaTeX-to-Word export (`academic` / `thesis` / `jcip`).
+- **Native Word (`.docx`) Projects**: Powered by self-hosted ONLYOFFICE Docs CE (`--profile word`). Keeps native pagination, tables, headers, columns, comments, and tracked changes, with version milestones, paragraph-level diff, non-destructive restore, and revision kit ZIP export. Ships with built-in plugins for:
   - **LaTeX Equation Plugin**: Insert & re-edit native OMML equations from LaTeX, plus `#(n)` centered-equation / right-aligned numbering via tab stops (no layout tables).
   - **Reference & Citation Plugin**: GB/T 7714-2015, IEEE, Springer LNCS, ACM, and Elsevier Vancouver styles; superscript citations and one-click bibliography rebuild / first-appearance renumbering.
   - **Scientific Figure Plugin**: Generate 10 publication chart types (`line`, `bar`, `scatter`, `pie`, `heatmap`, `boxplot`, `radar`, `violin`, `forest`, `grouped_bar`), reconstruct chart JSON from screenshots via **Vision OCR**, or draw method diagrams in **Excalidraw** (`.excalidraw` scene persisted + high-DPI PNG/PDF/SVG export) and insert/update directly in Word or publish into LaTeX `figures/`.
@@ -122,7 +124,7 @@ We prefer being transparent about current technical boundaries:
 - **Word Citations & Equation Numbering**: Because ONLYOFFICE CE does not expose native Word citation/SEQ fields, citations use platform-managed blocks with one-click first-appearance renumbering and integrity verification, while equation numbers use tab-aligned plain text (with next-line wrap and legacy table migration, without automatic renumbering across equations).
 - **Desktop Word / WPS Fidelity**: Paper Studio preserves font names in `.docx` without redistributing commercial fonts. Mount licensed fonts into `./fonts` on the server and verify final pagination in desktop Word/WPS before submission.
 - **LaTeX Concurrency**: LaTeX source editing uses optimistic locking (`base_sha` conflict detection) rather than real-time CRDT co-editing.
-- **UI Language**: The web interface is currently in Simplified Chinese (full English i18n is on the post-1.0 roadmap; bilingual AI Usage Disclosure export is already built in).
+- **UI Language**: Lightweight Simplified Chinese / English UI switching is built in (along with bilingual AI Usage Disclosure export), while some detailed tooltips and Chinese journal-specific preflight guidance remain Chinese-first.
 
 ## Commercial Support & Custom Deployment
 

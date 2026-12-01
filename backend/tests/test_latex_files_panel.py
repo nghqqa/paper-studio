@@ -160,6 +160,7 @@ def test_rename_main_updates_settings(client):
 
 def test_ai_review_creates_issues(client, monkeypatch):
     import json as _json
+
     from app.domain import user_ai as ua
 
     c, projects = client

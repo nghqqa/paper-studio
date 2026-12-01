@@ -530,3 +530,14 @@ def cancel_build(store, pid: str) -> dict:
     if state.proc is not None:
         task_runner.terminate(state.proc)
     return {"ok": True}
+
+
+def has_working_latexmk() -> bool:
+    """检查宿主 latexmk 是否真实可执行（MiKTeX 缺 Perl 时 which 存在但 -version 返回非 0）。"""
+    exe = shutil.which(config.LATEX_LATEXMK)
+    if not exe:
+        return False
+    try:
+        return subprocess.run([exe, "-version"], capture_output=True, timeout=5).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False

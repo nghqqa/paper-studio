@@ -23,19 +23,32 @@ export const CHANGE_CATEGORY_META: Record<ChangeCategory, { label: string; tone:
   fix: { label: '问题修复', tone: 'ok' },
 }
 
-export const LATEST_RELEASE_VERSION = 'v1.4.1'
+export const LATEST_RELEASE_VERSION = 'v1.4.2'
 
 /**
  * 面向科研用户的版本演进记录（按发布时间倒序）。
  */
 export const CHANGELOG_RELEASES: ReleaseEntry[] = [
   {
+    id: 'v1.4.2',
+    version: 'v1.4.2',
+    date: '2026-12-01',
+    title: 'CI 全量门禁加固、安全防护升级与用户手册/官网文案同步',
+    summary: '补齐 CI 全量测试与跨平台子进程会话隔离契约，加固 Git 子进程与水印兼容性，拆分前后端核心大文件，并将用户手册、README 与官网落地页文案同步至最新版本。',
+    badge: '最新',
+    changes: [
+      { category: 'improvement', text: '同步在线用户手册（#/manual）与仓库文档至 v1.4.2，补齐 v1.3～v1.4 全部科研功能说明，并同步官网落地页文案与 SEO 结构化数据。' },
+      { category: 'improvement', text: '将审稿回复信导出逻辑与 LaTeX 编辑器数学预览/悬停诊断能力拆分为独立子模块，提升前后端核心模块可维护性。' },
+      { category: 'fix', text: '统一跨平台子进程会话隔离契约与 POSIX 进程组安全守卫，加固远端 Git 推拉子进程参数并修复分享水印 pypdf 7.0 弃用告警。' },
+      { category: 'fix', text: '修复 CI 后端全量测试覆盖与超时门禁，修正无 Perl 环境下 latexmk 可执行性判定。' },
+    ],
+  },
+  {
     id: 'v1.4.1',
     version: 'v1.4.1',
     date: '2026-11-27',
     title: '全链路安全加固、流式配额结算与工作台稳定性修复',
     summary: '针对 v1.4.0 开展全面代码复审，修复认证与归档边界、AI 流式配额与并发竞争、LaTeX/Word 工作台交互及跨模块数据一致性等系列问题。',
-    badge: '最新',
     changes: [
       { category: 'fix', text: '修复 AI SSE 流式请求的组织配额延迟结算、流连接关闭与异常处理，隔离章节改写与 Rebuttal 草稿多路并发流状态。' },
       { category: 'fix', text: '加固 OIDC 邮箱验证与 state Cookie 绑定、PAT 路由与作用域边界、MCP Server 请求校验及便携归档 .zip/管理端 SQLite 热备安全检查。' },

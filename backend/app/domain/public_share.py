@@ -447,8 +447,8 @@ def watermark(pdf_bytes: bytes, text: str) -> bytes:
         key = (round(w), round(h))
         if key not in stamps:
             stamps[key] = _stamp_page(w, h, text)
-        page.merge_page(PdfReader(io.BytesIO(stamps[key])).pages[0])
-        writer.add_page(page)
+        out_page = writer.add_page(page)
+        out_page.merge_page(PdfReader(io.BytesIO(stamps[key])).pages[0])
     out = io.BytesIO()
     writer.write(out)
     return out.getvalue()

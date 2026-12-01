@@ -7,7 +7,6 @@ TODO/\\hl/?? 残留、未定义 \\cite/\\ref（工程索引对账）、未解决
 全部为隔离探针（TestClient + latex-demo blank 种子，无真实编译器依赖）。
 """
 import importlib
-import json
 import os
 import sys
 
