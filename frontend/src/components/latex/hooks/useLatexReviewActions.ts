@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react'
 import { latexApi, type LatexBuildInfo, type LatexBuildOutcome, type LatexDiagnostic } from '@/lib/api/latex'
 import { type FixVerification, paperProposalApi } from '@/lib/api/paperProposals'
+import { tr } from '@/lib/i18n'
 import type { SaveBuildController } from '../saveBuild'
 import { errText } from './useLatexSession'
 
@@ -35,11 +36,14 @@ export function useLatexReviewActions({
     async (file: string): Promise<number> => {
       const content = ctrl.getContent()
       if (!content.trim()) {
-        throw new Error(`「${file}」当前内容为空，无法进行 AI 审阅`)
+        throw new Error(tr(`「${file}」当前内容为空，无法进行 AI 审阅`, `"${file}" is empty and cannot be reviewed by AI`))
       }
       if (
         !window.confirm(
-          `AI 审阅将把「${file}」全文（约 ${content.length} 字符）发送给你配置的模型进行审稿，\n生成的问题清单会逐条加入 Issues。\n\n继续发送？`,
+          tr(
+            `AI 审阅将把「${file}」全文（约 ${content.length} 字符）发送给你配置的模型进行审稿，\n生成的问题清单会逐条加入 Issues。\n\n继续发送？`,
+            `AI review will send the full content of "${file}" (~${content.length} chars) to your configured model,\nand add findings to Issues.\n\nContinue?`,
+          ),
         )
       ) {
         return -1
@@ -56,12 +60,22 @@ export function useLatexReviewActions({
       const file = diag.file.replace(/^\.\//, '')
       try {
         if (file !== active) {
-          if (ctrl.isDirty() && !window.confirm('切换到错误所在文件会放弃当前未保存修改，继续？')) return
+          if (
+            ctrl.isDirty() &&
+            !window.confirm(
+              tr(
+                '切换到错误所在文件会放弃当前未保存修改，继续？',
+                'Switching to the file with the error will discard unsaved changes. Continue?',
+              ),
+            )
+          ) {
+            return
+          }
           await openFile(file)
           await new Promise((r) => setTimeout(r, 150))
         }
         if (ctrl.getPath() !== file) {
-          setLoadErr(`无法打开 ${file}，请手动打开后再生成修复提案`)
+          setLoadErr(tr(`无法打开 ${file}，请手动打开后再生成修复提案`, `Could not open ${file}. Please open it manually and retry.`))
           return
         }
         const lines = ctrl.getContent().split('\n')
@@ -79,7 +93,12 @@ export function useLatexReviewActions({
           }
         }
         if (!lineText) {
-          setLoadErr('错误行附近没有可定位的文本——请手动选中相关代码后用「自定义修改」生成')
+          setLoadErr(
+            tr(
+              '错误行附近没有可定位的文本——请手动选中相关代码后用「自定义修改」生成',
+              'No locatable text near the error line — select code manually and use Custom Edit.',
+            ),
+          )
           return
         }
         const s = ctrl.snapshot()
@@ -91,7 +110,7 @@ export function useLatexReviewActions({
           context_before: `${pick(used - 2)}\n${pick(used - 1)}`,
           context_after: `${pick(used + 1)}\n${pick(used + 2)}`,
           action: 'custom',
-          instruction: `修复这行 LaTeX 的编译错误：${diag.message.slice(0, 300)}`,
+          instruction: tr(`修复这行 LaTeX 的编译错误：${diag.message.slice(0, 300)}`, `Fix this LaTeX build error: ${diag.message.slice(0, 300)}`),
           error_context: { file, line: diag.line, message: diag.message },
         })
         onShowProposals()
@@ -113,11 +132,15 @@ export function useLatexReviewActions({
           await new Promise((r) => setTimeout(r, 200))
           s = ctrl.snapshot()
           if (s.conflict || s.permLost) {
-            throw new Error(s.conflict ? '保存冲突，请先解决冲突再验证' : '保存失败（无写入权限），无法验证')
+            throw new Error(
+              s.conflict
+                ? tr('保存冲突，请先解决冲突再验证', 'Save conflict — resolve it before verifying')
+                : tr('保存失败（无写入权限），无法验证', 'Save failed (no write permission) — cannot verify'),
+            )
           }
           if (!s.dirty && !s.saving) break
         }
-        if (s.dirty || s.saving) throw new Error('保存未在限时内完成，无法验证')
+        if (s.dirty || s.saving) throw new Error(tr('保存未在限时内完成，无法验证', 'Save timed out — cannot verify'))
       }
       const r = await paperProposalApi.verifyFix(pid, proposalId)
       setPreviewBuildId(r.verification.build_id)

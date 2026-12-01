@@ -5,6 +5,7 @@ import { RotateCw } from 'lucide-react'
 import 'react-pdf/dist/Page/TextLayer.css'
 import 'react-pdf/dist/Page/AnnotationLayer.css'
 import { pdfDocumentOptions } from '@/lib/pdfjs'
+import { useI18n } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import {
@@ -21,12 +22,13 @@ import {
 import { A4_PT_H, A4_PT_W } from './pdfZoom'
 
 export function PdfFailBox({ onRetry }: { onRetry: () => void }) {
+  const { tr } = useI18n()
   return (
     <div className="my-6 flex flex-col items-center gap-2" role="alert">
-      <p className="text-xs text-danger-fg">PDF 解析失败</p>
+      <p className="text-xs text-danger-fg">{tr('PDF 解析失败', 'Failed to parse PDF')}</p>
       <Button variant="ghost" size="sm" onClick={onRetry} data-testid="latex-pdf-retry">
         <RotateCw aria-hidden className="size-3.5" />
-        重试
+        {tr('重试', 'Retry')}
       </Button>
     </div>
   )
@@ -84,6 +86,7 @@ export default function PdfDocumentSlot({
   onStagingPageSettled,
   onInverseSyncTrigger,
 }: PdfDocumentSlotProps) {
+  const { tr } = useI18n()
   return (
     <div
       style={{ width: maxRenderedWidth }}
@@ -143,7 +146,7 @@ export default function PdfDocumentSlot({
                 if (!layout || !(e.ctrlKey || e.metaKey)) return
                 onInverseSyncTrigger(e, layout)
               }}
-              title={inverseSyncEnabled ? '双击或 Ctrl+点击跳转到对应源码行' : undefined}
+              title={inverseSyncEnabled ? tr('双击或 Ctrl+点击跳转到对应源码行', 'Double-click or Ctrl+Click to jump to source line') : undefined}
             >
               <div style={invert ? { filter: 'invert(0.9) hue-rotate(180deg)' } : undefined}>
                 {inRange && (

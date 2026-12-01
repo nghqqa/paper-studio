@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react'
+import { useCallback, useMemo, useSyncExternalStore } from 'react'
 
 export type Locale = 'zh-CN' | 'en'
 
@@ -96,6 +96,19 @@ export function t(key: MessageKey, locale: Locale = currentLocale): string {
   return table[key] ?? (DICT['zh-CN'] as Record<string, string>)[key] ?? key
 }
 
+/** 轻量双语文本选择：非 React 模块在执行期按当前语言取文案。 */
+export function tr(zh: string, en: string, locale: Locale = currentLocale): string {
+  return locale === 'en' ? en : zh
+}
+
+export function brandName(locale: Locale = currentLocale): string {
+  return locale === 'en' ? 'Paper Studio' : '研稿'
+}
+
+export function brandNameFull(locale: Locale = currentLocale): string {
+  return locale === 'en' ? 'Paper Studio' : '研稿 · Paper Studio'
+}
+
 export function useI18n() {
   const locale = useSyncExternalStore(
     (cb) => {
@@ -107,10 +120,20 @@ export function useI18n() {
     () => currentLocale,
     () => 'zh-CN' as Locale,
   )
-  return {
-    locale,
-    setLocale,
-    toggleLocale,
-    t: (key: MessageKey) => t(key, locale),
-  }
+  const tFn = useCallback((key: MessageKey) => t(key, locale), [locale])
+  const trFn = useCallback(
+    (zh: string, en: string, overrideLocale?: Locale) => ((overrideLocale ?? locale) === 'en' ? en : zh),
+    [locale],
+  )
+  return useMemo(
+    () => ({
+      locale,
+      isEn: locale === 'en',
+      setLocale,
+      toggleLocale,
+      t: tFn,
+      tr: trFn,
+    }),
+    [locale, tFn, trFn],
+  )
 }

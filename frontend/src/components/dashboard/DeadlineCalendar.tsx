@@ -4,18 +4,22 @@ import { Button } from '@/components/ui/button'
 import { deadlinesApi } from '@/lib/api/deadlines'
 import { downloadFile } from '@/lib/download'
 import { projectHash } from '@/lib/hash'
+import { useI18n } from '@/lib/i18n'
 import type { ProjectSummary } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { useStudio } from '@/store'
 import { deadlineDays, stageLabel, paperStage } from './paperProjects'
 
-const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六']
+const WEEKDAYS_ZH = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
+const WEEKDAYS_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+const MONTHS_EN = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 
 function monthKey(y: number, m: number, d: number): string {
   return `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`
 }
 
 export function DeadlineCalendar({ projects }: { projects: ProjectSummary[] }) {
+  const { locale, tr } = useI18n()
   const now = useMemo(() => new Date(), [])
   const [cursor, setCursor] = useState(() => ({ year: now.getFullYear(), month: now.getMonth() }))
   const [reminding, setReminding] = useState(false)
@@ -65,9 +69,15 @@ export function DeadlineCalendar({ projects }: { projects: ProjectSummary[] }) {
     try {
       const res = await deadlinesApi.remindCheck()
       if (res.due_soon.length === 0) {
-        useStudio.getState().toast('未来 7 天内暂无临近投稿截稿日期', 'info')
+        useStudio.getState().toast(tr('未来 7 天内暂无临近投稿截稿日期', 'No submission deadlines due in the next 7 days'), 'info')
       } else {
-        useStudio.getState().toast(`发现 ${res.due_soon.length} 篇临近/逾期截稿论文（新推送 ${res.notified} 条站内提醒）`, 'success')
+        useStudio.getState().toast(
+          tr(
+            `发现 ${res.due_soon.length} 篇临近/逾期截稿论文（新推送 ${res.notified} 条站内提醒）`,
+            `Found ${res.due_soon.length} papers due soon or overdue (${res.notified} new notifications)`,
+          ),
+          'success',
+        )
       }
     } catch (e) {
       useStudio.getState().toast(e instanceof Error ? e.message : String(e), 'error')
@@ -94,10 +104,10 @@ export function DeadlineCalendar({ projects }: { projects: ProjectSummary[] }) {
         <div className="flex items-center gap-2">
           <CalendarDays aria-hidden className="size-4 text-primary" />
           <h2 className="text-sm font-semibold text-fg-strong" data-testid="deadline-calendar-month">
-            {cursor.year} 年 {cursor.month + 1} 月
+            {locale === 'en' ? `${MONTHS_EN[cursor.month]} ${cursor.year}` : `${cursor.year} 年 ${cursor.month + 1} 月`}
           </h2>
           <div className="flex items-center gap-1">
-            <Button size="xs" variant="outline" onClick={() => stepMonth(-1)} aria-label="上个月" data-testid="deadline-prev-month">
+            <Button size="xs" variant="outline" onClick={() => stepMonth(-1)} aria-label={tr('上个月', 'Previous month')} data-testid="deadline-prev-month">
               <ChevronLeft aria-hidden className="size-3.5" />
             </Button>
             <Button
@@ -106,9 +116,9 @@ export function DeadlineCalendar({ projects }: { projects: ProjectSummary[] }) {
               onClick={() => setCursor({ year: now.getFullYear(), month: now.getMonth() })}
               data-testid="deadline-today"
             >
-              本月
+              {tr('本月', 'Today')}
             </Button>
-            <Button size="xs" variant="outline" onClick={() => stepMonth(1)} aria-label="下个月" data-testid="deadline-next-month">
+            <Button size="xs" variant="outline" onClick={() => stepMonth(1)} aria-label={tr('下个月', 'Next month')} data-testid="deadline-next-month">
               <ChevronRight aria-hidden className="size-3.5" />
             </Button>
           </div>
@@ -122,7 +132,7 @@ export function DeadlineCalendar({ projects }: { projects: ProjectSummary[] }) {
             data-testid="deadline-remind-btn"
           >
             <BellRing aria-hidden className="size-3.5" />
-            {reminding ? '检查中…' : '检查截稿提醒'}
+            {reminding ? tr('检查中…', 'Checking…') : tr('检查截稿提醒', 'Check Deadlines')}
           </Button>
           <Button
             size="xs"
@@ -132,16 +142,16 @@ export function DeadlineCalendar({ projects }: { projects: ProjectSummary[] }) {
             data-testid="deadline-calendar-ics"
           >
             <Download aria-hidden className="size-3.5" />
-            {exporting ? '导出中…' : '导出 .ics 订阅日历'}
+            {exporting ? tr('导出中…', 'Exporting…') : tr('导出 .ics 订阅日历', 'Export .ics Calendar')}
           </Button>
         </div>
       </div>
 
       <div className="overflow-hidden rounded border border-border bg-panel">
         <div className="grid grid-cols-7 border-b border-border bg-sunken text-center text-xs font-medium text-fg-muted">
-          {WEEKDAYS.map((w) => (
+          {(locale === 'en' ? WEEKDAYS_EN : WEEKDAYS_ZH).map((w) => (
             <div key={w} className="py-1.5">
-              周{w}
+              {w}
             </div>
           ))}
         </div>
@@ -163,7 +173,7 @@ export function DeadlineCalendar({ projects }: { projects: ProjectSummary[] }) {
                   <>
                     <div className={cn('mb-1 flex items-center justify-between text-2xs', isToday ? 'font-bold text-primary' : 'text-fg-muted')}>
                       <span>{cell.day}</span>
-                      {isToday && <span>今天</span>}
+                      {isToday && <span>{tr('今天', 'Today')}</span>}
                     </div>
                     <div className="space-y-1">
                       {list.map((p) => {
@@ -179,7 +189,7 @@ export function DeadlineCalendar({ projects }: { projects: ProjectSummary[] }) {
                             key={p.id}
                             href={`#${projectHash(p.id)}`}
                             className={cn('block truncate rounded border px-1 py-0.5 text-2xs hover:underline', toneClass)}
-                            title={`${p.title || p.id}${p.submission?.venue ? ` · ${p.submission.venue}` : ''}（${stageLabel(paperStage(p))}）`}
+                            title={`${p.title || p.id}${p.submission?.venue ? ` · ${p.submission.venue}` : ''}${locale === 'en' ? ` (${stageLabel(paperStage(p), locale)})` : `（${stageLabel(paperStage(p), locale)}）`}`}
                             data-testid={`deadline-pill-${p.id}`}
                           >
                             {p.submission?.venue ? `[${p.submission.venue}] ` : ''}
@@ -198,7 +208,9 @@ export function DeadlineCalendar({ projects }: { projects: ProjectSummary[] }) {
 
       {scheduled.unscheduled.length > 0 && (
         <div className="rounded border border-border bg-panel p-3" data-testid="deadline-unscheduled">
-          <div className="mb-1.5 text-xs font-medium text-fg-strong">待设截稿日期的项目（{scheduled.unscheduled.length} 篇）</div>
+          <div className="mb-1.5 text-xs font-medium text-fg-strong">
+            {tr(`待设截稿日期的项目（${scheduled.unscheduled.length} 篇）`, `Papers without deadline (${scheduled.unscheduled.length})`)}
+          </div>
           <div className="flex flex-wrap gap-1.5">
             {scheduled.unscheduled.map((p) => (
               <a

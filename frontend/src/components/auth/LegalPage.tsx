@@ -1,6 +1,8 @@
 import { ArrowLeft } from 'lucide-react'
 import { BrandMark } from '@/components/auth/AuthFrame'
+import { LanguageToggle } from '@/components/shell/LanguageToggle'
 import { BRAND_NAME } from '@/lib/brand'
+import { brandName, useI18n } from '@/lib/i18n'
 
 /**
  * 法务页（生产级合规内容）：#/legal/terms 用户协议 · #/legal/privacy 隐私政策 ·
@@ -89,28 +91,111 @@ const DOCS: Record<string, { title: string; sections: [string, string[]][] }> = 
   },
 }
 
+const DOCS_EN: Record<string, { title: string; sections: [string, string[]][] }> = {
+  terms: {
+    title: 'Terms of Service',
+    sections: [
+      ['1. General', [
+        'These Terms govern your access to and use of Paper Studio ("the Platform"). By registering, signing in, or using the Platform, you agree to be bound by these Terms.',
+        'The Platform provides a collaborative academic writing and review workspace supporting native Word journal templates, editable equations, LaTeX projects with live PDF preview, review comments, and submission tracking.',
+      ]],
+      ['2. Scope & Academic Responsibility', [
+        'The Platform offers writing, typesetting, and collaboration tools. When AI features are enabled, generated paragraphs, equation notes, or diff proposals must be reviewed and verified by the authors.',
+        'Authors and collaborators are solely responsible for verifying research content, experimental data, citations, authorship, and submission compliance with institutional and venue policies.',
+        'Templates and compiled previews assist manuscript preparation and do not constitute academic evaluation, peer review, or acceptance guarantees.',
+      ]],
+      ['3. Accounts & Acceptable Use', [
+        'Users must safeguard their credentials, use the Platform strictly within granted project permissions, and never access or export manuscripts without authorization. Software use and modification are governed by the repository open-source license.',
+        'In team or institutional deployments, member access, project ownership, and handoff policies are determined by the deploying organization.',
+      ]],
+      ['4. Intellectual Property', [
+        'Manuscripts, figures, datasets, and other materials uploaded by users remain the property of their respective authors or rights holders. The Platform claims no ownership over user manuscripts.',
+        'Platform code and third-party components are subject to their respective licenses and attributions; see LICENSE, NOTICE, and component documentation in the repository.',
+        'Journal and conference templates retain their original provenance and licenses. Before uploading custom templates or assets, ensure you hold the necessary permissions.',
+      ]],
+      ['5. Disclaimers & Limitation of Liability', [
+        'The service is provided "as is". To the extent permitted by law, the Platform makes no warranty of uninterrupted, error-free, or absolute security. Users should maintain regular backups per research data management policies.',
+        'The Platform is not liable for disruptions caused by force majeure or third-party infrastructure (networks, cloud providers, open-source tooling), though reasonable recovery measures will be taken.',
+      ]],
+      ['6. Changes & Governing Law', [
+        'These Terms may be updated and posted on this page. Continued use constitutes acceptance; if you disagree, stop using the Platform and export your data.',
+        'These Terms are governed by the applicable laws of the jurisdiction of the Platform operator, without regard to conflict-of-law principles.',
+      ]],
+    ],
+  },
+  privacy: {
+    title: 'Privacy Policy',
+    sections: [
+      ['1. Information We Process', [
+        'Account information: email/username, display name, salted password hashes, institutional membership, and role permissions.',
+        'Workspace content: paper projects, Word and LaTeX files, figures, attachments, comments, submission plans, and activity logs.',
+        'Technical logs: authentication and audit events plus diagnostic records used for security auditing and troubleshooting.',
+      ]],
+      ['2. Storage & Data Sharing', [
+        'Self-hosted deployments: your data stays on your organization\'s infrastructure; the upstream project does not access or copy workspace content. Managed deployments (if any) specify storage location and retention in separate agreements.',
+        'AI processing: text is sent only through the LLM endpoint configured by your organization or yourself, transmitting only the minimal context required for the requested action.',
+        'We do not sell or share your manuscript content with third parties unless required by law or explicitly authorized by you.',
+      ]],
+      ['3. Your Rights', [
+        'Access & export: download DOCX files, compiled LaTeX PDFs, or portable project archives according to your project permissions.',
+        'Correction & deletion: edit workspace data directly; contact your site administrator for account removal or data deletion.',
+        'Audit trail: key actions are logged for administrator review.',
+      ]],
+      ['4. Security', [
+        'The Platform applies salted password hashing, project-level ACLs, and audit logging. HTTPS/TLS, storage backups, and network access boundaries are configured by your deployment administrator.',
+        'In the event of a security incident affecting user data, affected parties will be notified promptly in accordance with applicable regulations.',
+      ]],
+      ['5. Policy Updates', [
+        'This policy may be updated as regulations or features evolve. Material changes will be highlighted clearly on this page.',
+      ]],
+    ],
+  },
+  copyright: {
+    title: 'Copyright & Disclaimer',
+    sections: [
+      ['Copyright', [
+        `© ${new Date().getFullYear()} Paper Studio. All rights reserved. Built on open-source software (Apache-2.0 with original attributions); see LICENSE and NOTICE in the repository.`,
+        'Embedded editing, typesetting, and UI components are governed by their respective licenses. Paper templates retain their original credits and licenses.',
+      ]],
+      ['Disclaimer', [
+        'The Platform assists with writing and formatting and does not replace researcher judgment, ethics review, or peer review.',
+        'Authors must verify all text, equations, data, citations, and authorship and ensure compliance with venue requirements.',
+        'Research conclusions and submission decisions remain the responsibility of the authors.',
+      ]],
+      ['Third-Party Content', [
+        'Template sources, references, and external links may point to third-party sites whose content and availability are managed by those third parties.',
+        'When citing or reusing third-party papers, datasets, or figures, comply with original licensing and attribution requirements.',
+      ]],
+    ],
+  },
+}
+
 export function LegalPage({ page }: { page: string }) {
-  const doc = DOCS[page] ?? DOCS.terms
+  const { isEn, locale, tr } = useI18n()
+  const doc = (isEn ? DOCS_EN[page] ?? DOCS_EN.terms : DOCS[page] ?? DOCS.terms)
   return (
     <main className="min-h-dvh bg-app">
       <header className="sticky top-0 z-sticky border-b border-border bg-panel/90 backdrop-blur">
         <div className="mx-auto flex h-12 max-w-3xl items-center gap-2.5 px-4">
           <a href="#/" className="flex items-center gap-2">
             <BrandMark size="sm" />
-            <span className="text-sm font-semibold text-fg-strong">{BRAND_NAME}</span>
+            <span className="text-sm font-semibold text-fg-strong">{isEn ? brandName(locale) : BRAND_NAME}</span>
           </a>
-          <a href="#/" className="ml-auto inline-flex items-center gap-1 text-sm text-fg-muted hover:text-fg transition-colors">
-            <ArrowLeft className="size-4" aria-hidden /> 返回
-          </a>
+          <div className="ml-auto flex items-center gap-3">
+            <LanguageToggle />
+            <a href="#/" className="inline-flex items-center gap-1 text-sm text-fg-muted hover:text-fg transition-colors">
+              <ArrowLeft className="size-4" aria-hidden /> {tr('返回', 'Back')}
+            </a>
+          </div>
         </div>
       </header>
       <article className="mx-auto max-w-3xl px-4 py-10">
         <h1 className="text-2xl font-semibold text-fg-strong">{doc.title}</h1>
-        <p className="mt-2 text-xs text-fg-muted">生效日期 {DOC_DATE} · 版本 {DOC_VERSION}</p>
+        <p className="mt-2 text-xs text-fg-muted">{tr(`生效日期 ${DOC_DATE} · 版本 ${DOC_VERSION}`, `Effective ${DOC_DATE} · Version ${DOC_VERSION}`)}</p>
         <nav className="mt-4 flex gap-4 text-xs">
-          <a href="#/legal/terms" className={page === 'terms' ? 'font-semibold text-fg-strong' : 'text-fg-muted hover:text-fg'}>用户协议</a>
-          <a href="#/legal/privacy" className={page === 'privacy' ? 'font-semibold text-fg-strong' : 'text-fg-muted hover:text-fg'}>隐私政策</a>
-          <a href="#/legal/copyright" className={page === 'copyright' ? 'font-semibold text-fg-strong' : 'text-fg-muted hover:text-fg'}>版权与免责声明</a>
+          <a href="#/legal/terms" className={page === 'terms' ? 'font-semibold text-fg-strong' : 'text-fg-muted hover:text-fg'}>{tr('用户协议', 'Terms')}</a>
+          <a href="#/legal/privacy" className={page === 'privacy' ? 'font-semibold text-fg-strong' : 'text-fg-muted hover:text-fg'}>{tr('隐私政策', 'Privacy')}</a>
+          <a href="#/legal/copyright" className={page === 'copyright' ? 'font-semibold text-fg-strong' : 'text-fg-muted hover:text-fg'}>{tr('版权与免责声明', 'Copyright & Disclaimer')}</a>
         </nav>
         <div className="mt-8 space-y-7">
           {doc.sections.map(([h, paras]) => (
@@ -123,7 +208,7 @@ export function LegalPage({ page }: { page: string }) {
           ))}
         </div>
         <p className="mt-10 border-t border-border pt-4 text-xs text-fg-muted">
-          如对本文件有任何疑问，请通过机构管理员或本平台联系渠道反馈。
+          {tr('如对本文件有任何疑问，请通过机构管理员或本平台联系渠道反馈。', 'For questions regarding this document, please contact your organization administrator or platform support.')}
         </p>
       </article>
     </main>

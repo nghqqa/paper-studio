@@ -1,3 +1,4 @@
+import { getLocale, type Locale } from '@/lib/i18n'
 import type { Member, Role } from '@/lib/types'
 
 /** 协作者中心 API 契约 */
@@ -43,9 +44,14 @@ export interface CollabSettings {
 export const DEFAULT_COLLAB_SETTINGS: CollabSettings = { allow_download: true, allow_copy: true, allow_comment: true }
 
 export type CollabCenterTab = 'members' | 'links' | 'access' | 'settings'
-export const COLLAB_CENTER_TABS: { id: CollabCenterTab; label: string }[] = [
-  { id: 'members', label: '协作者' },
-  { id: 'links', label: '链接' },
-  { id: 'access', label: '访问记录' },
-  { id: 'settings', label: '设置' },
+export const COLLAB_CENTER_TABS: { id: CollabCenterTab; label: string; en: string }[] = [
+  { id: 'members', label: '协作者', en: 'Members' },
+  { id: 'links', label: '链接', en: 'Links' },
+  { id: 'access', label: '访问记录', en: 'Access Log' },
+  { id: 'settings', label: '设置', en: 'Settings' },
 ]
+
+export function collabTabLabel(tab: CollabCenterTab, locale: Locale = getLocale()): string {
+  const hit = COLLAB_CENTER_TABS.find((t) => t.id === tab)
+  return hit ? (locale === 'en' ? hit.en : hit.label) : tab
+}

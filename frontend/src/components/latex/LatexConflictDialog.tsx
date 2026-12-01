@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { computeDiff } from '@/components/paper/proposalDiff'
 import { latexApi } from '@/lib/api/latex'
+import { useI18n } from '@/lib/i18n'
 
 /** 409 保存冲突可视化对比与合并弹窗 */
 export function LatexConflictDialog({
@@ -21,6 +22,7 @@ export function LatexConflictDialog({
   onOpenChange: (open: boolean) => void
   onMerged: (file: string, mergedContent: string, newSha: string) => void
 }) {
+  const { tr } = useI18n()
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -90,15 +92,18 @@ export function LatexConflictDialog({
     <Dialog open={open} onOpenChange={(v) => { if (!v && !saving) onOpenChange(false) }}>
       <DialogContent className="max-h-[90dvh] max-w-4xl overflow-y-auto" data-testid="latex-conflict-dialog">
         <DialogHeader>
-          <DialogTitle>解决保存冲突：{file}</DialogTitle>
+          <DialogTitle>{tr(`解决保存冲突：${file}`, `Resolve Save Conflict: ${file}`)}</DialogTitle>
           <DialogDescription>
-            红底删除段为服务器较新内容，绿底新增段为当前本地内容。请在下方编辑最终合并文本并保存。
+            {tr(
+              '红底删除段为服务器较新内容，绿底新增段为当前本地内容。请在下方编辑最终合并文本并保存。',
+              'Red deletions reflect newer server content; green additions reflect your local edits. Edit the merged text below and save.',
+            )}
           </DialogDescription>
         </DialogHeader>
         {loading ? (
           <div className="flex items-center gap-2 py-8 text-sm text-fg-muted">
             <Loader2 aria-hidden className="size-4 animate-spin" />
-            正在读取服务器最新版本…
+            {tr('正在读取服务器最新版本…', 'Loading latest server version…')}
           </div>
         ) : (
           <div className="space-y-3 text-xs">
@@ -114,15 +119,15 @@ export function LatexConflictDialog({
               )}
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <span className="font-medium text-fg-strong">合并结果（可直接编辑）：</span>
+              <span className="font-medium text-fg-strong">{tr('合并结果（可直接编辑）：', 'Merged result (editable):')}</span>
               <Button type="button" size="xs" variant="outline" disabled={loading || saving} onClick={() => void loadServer()}>
-                重新读取服务器版本
+                {tr('重新读取服务器版本', 'Reload server version')}
               </Button>
               <Button type="button" size="xs" variant="outline" onClick={() => setMerged(serverContent)}>
-                填入服务器版本
+                {tr('填入服务器版本', 'Use server version')}
               </Button>
               <Button type="button" size="xs" variant="outline" onClick={() => setMerged(localContent)}>
-                填入本地版本
+                {tr('填入本地版本', 'Use local version')}
               </Button>
               <Button
                 type="button"
@@ -130,11 +135,11 @@ export function LatexConflictDialog({
                 variant="outline"
                 onClick={() =>
                   setMerged(
-                    `% <<<<<<< 服务器版本\n${serverContent}\n% =======\n${localContent}\n% >>>>>>> 本地修改`,
+                    `% <<<<<<< ${tr('服务器版本', 'SERVER')}\n${serverContent}\n% =======\n${localContent}\n% >>>>>>> ${tr('本地修改', 'LOCAL')}`,
                   )
                 }
               >
-                插入冲突对照块
+                {tr('插入冲突对照块', 'Insert conflict markers')}
               </Button>
             </div>
             <textarea
@@ -148,7 +153,7 @@ export function LatexConflictDialog({
         {error && <p role="alert" className="text-xs text-danger-fg">{error}</p>}
         <DialogFooter>
           <Button type="button" variant="outline" disabled={saving} onClick={() => onOpenChange(false)}>
-            取消
+            {tr('取消', 'Cancel')}
           </Button>
           <Button
             type="button"
@@ -156,7 +161,7 @@ export function LatexConflictDialog({
             onClick={() => void saveMerged()}
             data-testid="latex-conflict-save-merged"
           >
-            {saving ? '保存中…' : '保存合并结果'}
+            {saving ? tr('保存中…', 'Saving…') : tr('保存合并结果', 'Save merged result')}
           </Button>
         </DialogFooter>
       </DialogContent>

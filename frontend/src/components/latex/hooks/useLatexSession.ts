@@ -3,6 +3,7 @@ import { glossaryApi, type GlossaryEntry } from '@/lib/api/glossary'
 import { latexApi, type LatexBuildInfo, type LatexBuildOutcome, type LatexFileInfo } from '@/lib/api/latex'
 import { libraryApi } from '@/lib/api/library'
 import { errorKind } from '@/lib/api/net'
+import { tr } from '@/lib/i18n'
 import { useStudio } from '@/store'
 import type { CiteCandidate } from '../citeCompletions'
 import { ProjectContentIndex } from '../editorSearch'
@@ -299,7 +300,7 @@ export function useLatexSession({
   const switchFile = useCallback(
     (rel: string) => {
       if (rel === active) return
-      if (ctrl.isDirty() && !window.confirm('当前文件有未保存修改，放弃并切换？')) return
+      if (ctrl.isDirty() && !window.confirm(tr('当前文件有未保存修改，放弃并切换？', 'Current file has unsaved changes. Discard and switch?'))) return
       void openFile(rel)
     },
     [active, ctrl, openFile],
@@ -322,7 +323,7 @@ export function useLatexSession({
 
   const closeTab = useCallback(
     (rel: string) => {
-      if (rel === active && ctrl.isDirty() && !window.confirm('当前文件有未保存修改，放弃并关闭？')) return
+      if (rel === active && ctrl.isDirty() && !window.confirm(tr('当前文件有未保存修改，放弃并关闭？', 'Current file has unsaved changes. Discard and close?'))) return
       const prev = openTabsRef.current
       const idx = prev.indexOf(rel)
       const next = prev.filter((x) => x !== rel)
@@ -350,7 +351,7 @@ export function useLatexSession({
 
   const handleHistoryRestore = useCallback(
     async (sha: string): Promise<string | null> => {
-      if (ctrl.isDirty() && !window.confirm('当前有未保存的修改，恢复将丢弃这些修改。继续？')) return null
+      if (ctrl.isDirty() && !window.confirm(tr('当前有未保存的修改，恢复将丢弃这些修改。继续？', 'You have unsaved changes that will be discarded on restore. Continue?'))) return null
       const r = await latexApi.restoreVersion(pid, sha)
       refreshIndex()
       const reply = await latexApi.files(pid)
@@ -363,8 +364,11 @@ export function useLatexSession({
       if (target) await openFile(target.path)
       else setActive(null)
       void refreshBuilds()
-      const deletedNote = r.deleted.length ? `，删除 ${r.deleted.length} 个多余文件` : ''
-      return `已恢复 ${r.written} 个文件${deletedNote}${r.changed ? '' : '（与当前内容一致，无变化）'}`
+      const deletedNote = r.deleted.length ? tr(`，删除 ${r.deleted.length} 个多余文件`, `, removed ${r.deleted.length} extra file(s)`) : ''
+      return tr(
+        `已恢复 ${r.written} 个文件${deletedNote}${r.changed ? '' : '（与当前内容一致，无变化）'}`,
+        `Restored ${r.written} file(s)${deletedNote}${r.changed ? '' : ' (identical to current content)'}`,
+      )
     },
     [pid, ctrl, main, refreshIndex, refreshBuilds, openFile],
   )

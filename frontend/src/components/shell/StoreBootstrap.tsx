@@ -2,7 +2,8 @@ import { useEffect } from 'react'
 import { useStudio } from '@/store'
 import { goDashboard, parseHash, readHashPid, writeHashPid } from '@/lib/hash'
 import { dispatchHotkey, matchHotkey, registerHotkeys } from '@/lib/hotkeys'
-import { BRAND_NAME, pageTitle } from '@/lib/brand'
+import { pageTitle } from '@/lib/brand'
+import { brandName, getLocale, tr, useI18n, type Locale } from '@/lib/i18n'
 
 /** 部署能力开关：任何路由挂载即拉取一次 */
 export function MetaBootstrap() {
@@ -33,8 +34,24 @@ function onHashChange() {
   else writeHashPid(pid)
 }
 
+function syncDocumentTitle(locale: Locale = getLocale()) {
+  const r = parseHash()
+  if (r.kind === 'project') {
+    const p = useStudio.getState().project
+    document.title = p ? pageTitle(p.title || p.id, locale) : brandName(locale)
+  } else if (r.kind === 'dashboard') {
+    document.title = brandName(locale)
+  }
+}
+
 /** 无 UI 的启动器：拉取 me/projects/health、同步 hash 路由、document.title、主题与全局快捷键 */
 export function StoreBootstrap() {
+  const { locale } = useI18n()
+
+  useEffect(() => {
+    syncDocumentTitle(locale)
+  }, [locale])
+
   useEffect(() => {
     let alive = true
     void (async () => {
@@ -44,11 +61,11 @@ export function StoreBootstrap() {
       try {
         await st.loadBootstrap()
       } catch (e) {
-        st.toast(`后端不可用：${(e as Error).message}`, 'error')
+        st.toast(tr(`后端不可用：${(e as Error).message}`, `Backend unavailable: ${(e as Error).message}`), 'error')
       }
       if (!alive) return
       const s = useStudio.getState()
-      if (!s.health?.ok && !s.projects.length) s.toast('后端不可用，请确认 :8000 已启动', 'error')
+      if (!s.health?.ok && !s.projects.length) s.toast(tr('后端不可用，请确认 :8000 已启动', 'Backend unavailable. Make sure :8000 is running.'), 'error')
       if (s.authStatus === 'anon') return
       const pid = readHashPid()
       if (pid) void openFromHash(pid)
@@ -56,15 +73,7 @@ export function StoreBootstrap() {
 
     window.addEventListener('hashchange', onHashChange)
 
-    const applyTitle = () => {
-      const r = parseHash()
-      if (r.kind === 'project') {
-        const p = useStudio.getState().project
-        document.title = p ? pageTitle(p.title || p.id) : BRAND_NAME
-      } else if (r.kind === 'dashboard') {
-        document.title = BRAND_NAME
-      }
-    }
+    const applyTitle = () => syncDocumentTitle()
     const unsubTitle = useStudio.subscribe((s) => s.project, applyTitle, { fireImmediately: true })
     window.addEventListener('hashchange', applyTitle)
 

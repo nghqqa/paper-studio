@@ -1,5 +1,6 @@
 import { lazy, Suspense } from 'react'
 import { X } from 'lucide-react'
+import { useI18n } from '@/lib/i18n'
 
 const SimplePdfView = lazy(() => import('@/components/pdf/SimplePdfView'))
 
@@ -13,11 +14,12 @@ export function SourcePreviewOverlay({
   preview: { path: string; kind: 'image' | 'pdf' }
   onClose(): void
 }) {
+  const { tr } = useI18n()
   const url = `/api/projects/${encodeURIComponent(pid)}/latex/raw/${preview.path.split('/').map(encodeURIComponent).join('/')}`
   return (
     <div
       role="dialog"
-      aria-label={`预览 ${preview.path}`}
+      aria-label={tr(`预览 ${preview.path}`, `Preview ${preview.path}`)}
       data-testid="latex-source-preview"
       className="fixed inset-0 z-popover grid place-items-center bg-black/55 p-4"
       onClick={(e) => {
@@ -34,13 +36,13 @@ export function SourcePreviewOverlay({
             href={`${url}?dl=1`}
             data-testid="latex-preview-download"
           >
-            下载
+            {tr('下载', 'Download')}
           </a>
           <button
             type="button"
             className="shrink-0 rounded p-1 text-fg-muted transition-colors hover:bg-hover hover:text-fg"
             onClick={onClose}
-            aria-label="关闭预览"
+            aria-label={tr('关闭预览', 'Close preview')}
             data-testid="latex-preview-close"
           >
             <X aria-hidden className="size-4" />
@@ -57,7 +59,7 @@ export function SourcePreviewOverlay({
           </div>
         ) : (
           <div className="h-[76vh] w-full overflow-auto bg-paper-canvas" data-testid="latex-preview-pdf">
-            <Suspense fallback={<div className="p-3 text-xs text-fg-muted">加载 PDF…</div>}>
+            <Suspense fallback={<div className="p-3 text-xs text-fg-muted">{tr('加载 PDF…', 'Loading PDF…')}</div>}>
               <SimplePdfView url={url} />
             </Suspense>
           </div>

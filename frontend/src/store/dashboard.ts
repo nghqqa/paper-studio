@@ -1,4 +1,5 @@
 import { api } from '@/lib/api'
+import { tr } from '@/lib/i18n'
 import type { ProjectSummary } from '@/lib/types'
 import type { ListState } from '@/types/case'
 import type { Slice } from './types'
@@ -34,7 +35,7 @@ export const dashboardSlice: Slice<DashboardSlice> = (set, get) => {
       try {
         await get().loadProjects()
       } catch (e) {
-        get().toast(`后端不可用：${(e as Error).message}`, 'error')
+        get().toast(tr(`后端不可用：${(e as Error).message}`, `Backend unavailable: ${(e as Error).message}`), 'error')
       } finally {
         set({ dashLoading: false })
       }

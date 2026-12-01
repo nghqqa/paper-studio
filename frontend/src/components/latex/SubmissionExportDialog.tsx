@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { latexApi, type SubmissionPreviewReply } from '@/lib/api/latex'
 import { triggerBlobDownload } from '@/lib/api/net'
+import { useI18n } from '@/lib/i18n'
 
 function fmtBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
@@ -20,6 +21,7 @@ export function SubmissionExportDialog({
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
+  const { tr } = useI18n()
   const [stripComments, setStripComments] = useState(true)
   const [includeBbl, setIncludeBbl] = useState(true)
   const [pruneMedia, setPruneMedia] = useState(true)
@@ -78,10 +80,13 @@ export function SubmissionExportDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-1.5">
             <Package aria-hidden className="size-4 text-primary" />
-            干净投稿源码打包（arXiv / 期刊提交包）
+            {tr('干净投稿源码打包（arXiv / 期刊提交包）', 'Clean Submission Package (arXiv / Journal)')}
           </DialogTitle>
           <p className="text-xs text-fg-muted">
-            自动清理草稿注释、附带编译产物 .bbl 并剔除正文未引用的冗余图片，不会改动原始工作区文件。
+            {tr(
+              '自动清理草稿注释、附带编译产物 .bbl 并剔除正文未引用的冗余图片，不会改动原始工作区文件。',
+              'Strips draft comments, includes compiled .bbl, and prunes unused images without altering your workspace files.',
+            )}
           </p>
         </DialogHeader>
 
@@ -93,7 +98,7 @@ export function SubmissionExportDialog({
               onChange={(e) => setStripComments(e.target.checked)}
               data-testid="sub-opt-comments"
             />
-            <span>剥离 .tex 注释（保留 \% 转义与 verbatim/lstlisting 等代码环境）</span>
+            <span>{tr('剥离 .tex 注释（保留 \\% 转义与 verbatim/lstlisting 等代码环境）', 'Strip .tex comments (preserves \\% escapes and verbatim/lstlisting blocks)')}</span>
           </label>
           <label className="flex cursor-pointer items-center gap-2">
             <input
@@ -102,7 +107,7 @@ export function SubmissionExportDialog({
               onChange={(e) => setIncludeBbl(e.target.checked)}
               data-testid="sub-opt-bbl"
             />
-            <span>自动附带最近一次编译生成的 .bbl 文件</span>
+            <span>{tr('自动附带最近一次编译生成的 .bbl 文件', 'Include .bbl file from the latest build')}</span>
           </label>
           <label className="flex cursor-pointer items-center gap-2">
             <input
@@ -111,7 +116,7 @@ export function SubmissionExportDialog({
               onChange={(e) => setPruneMedia(e.target.checked)}
               data-testid="sub-opt-prune"
             />
-            <span>剔除正文中未被 \includegraphics 引用的冗余图片</span>
+            <span>{tr('剔除正文中未被 \\includegraphics 引用的冗余图片', 'Prune media files not referenced by \\includegraphics')}</span>
           </label>
         </div>
 
@@ -123,28 +128,28 @@ export function SubmissionExportDialog({
 
         {loading && (
           <p className="flex items-center gap-1.5 text-xs text-fg-muted">
-            <Loader2 aria-hidden className="size-3.5 animate-spin" /> 正在统计打包清单…
+            <Loader2 aria-hidden className="size-3.5 animate-spin" /> {tr('正在统计打包清单…', 'Preparing package manifest…')}
           </p>
         )}
 
         {!loading && preview && (
           <div className="space-y-2 rounded border border-border bg-panel p-2.5 text-xs" data-testid="submission-export-preview">
             <div className="flex flex-wrap items-center justify-between gap-2 text-fg">
-              <span>将打包 {preview.included_files.length} 个文件</span>
+              <span>{tr(`将打包 ${preview.included_files.length} 个文件`, `${preview.included_files.length} files to package`)}</span>
               <span className="font-mono text-fg-muted">
-                ZIP {fmtBytes(preview.zip_size_bytes)}（原始 {fmtBytes(preview.total_bytes)}）
+                {tr(`ZIP ${fmtBytes(preview.zip_size_bytes)}（原始 ${fmtBytes(preview.total_bytes)}）`, `ZIP ${fmtBytes(preview.zip_size_bytes)} (raw ${fmtBytes(preview.total_bytes)})`)}
               </span>
             </div>
             <div className="text-fg-muted">
-              {preview.stripped_tex_count > 0 && <span>已净化 {preview.stripped_tex_count} 个 .tex · </span>}
-              <span>{preview.bbl_file ? `已附带 ${preview.bbl_file}` : '未附带 .bbl'}</span>
+              {preview.stripped_tex_count > 0 && <span>{tr(`已净化 ${preview.stripped_tex_count} 个 .tex · `, `Stripped ${preview.stripped_tex_count} .tex · `)}</span>}
+              <span>{preview.bbl_file ? tr(`已附带 ${preview.bbl_file}`, `Included ${preview.bbl_file}`) : tr('未附带 .bbl', 'No .bbl included')}</span>
               {preview.pruned_media.length > 0 && (
-                <span> · 已剔除 {preview.pruned_media.length} 个未引用媒体</span>
+                <span>{tr(` · 已剔除 ${preview.pruned_media.length} 个未引用媒体`, ` · Pruned ${preview.pruned_media.length} unused media`)}</span>
               )}
             </div>
             {preview.pruned_media.length > 0 && (
               <p className="break-all text-2xs text-fg-muted">
-                已裁剪图片：{preview.pruned_media.join('、')}
+                {tr(`已裁剪图片：${preview.pruned_media.join('、')}`, `Pruned images: ${preview.pruned_media.join(', ')}`)}
               </p>
             )}
             {preview.warnings.length > 0 && (
@@ -162,7 +167,7 @@ export function SubmissionExportDialog({
 
         <DialogFooter>
           <Button type="button" variant="outline" size="sm" onClick={() => onOpenChange(false)} disabled={downloading}>
-            取消
+            {tr('取消', 'Cancel')}
           </Button>
           <Button
             type="button"
@@ -172,7 +177,7 @@ export function SubmissionExportDialog({
             data-testid="submission-export-download"
           >
             {downloading ? <Loader2 aria-hidden className="size-3.5 animate-spin" /> : <Download aria-hidden className="size-3.5" />}
-            下载干净投稿 ZIP
+            {tr('下载干净投稿 ZIP', 'Download Submission ZIP')}
           </Button>
         </DialogFooter>
       </DialogContent>

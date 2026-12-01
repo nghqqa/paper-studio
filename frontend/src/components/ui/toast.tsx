@@ -1,6 +1,7 @@
 import * as React from 'react'
 import { cva, type VariantProps } from 'class-variance-authority'
 import { AlertCircle, CheckCircle2, Info, TriangleAlert, X } from 'lucide-react'
+import { useI18n } from '@/lib/i18n'
 import { FOCUS_RING, cn } from '@/lib/utils'
 
 /**
@@ -38,6 +39,7 @@ export interface ToastProps extends React.ComponentProps<'div'>, VariantProps<ty
 }
 
 function Toast({ className, kind = 'info', action, onDismiss, children, ...props }: ToastProps) {
+  const { tr } = useI18n()
   const Icon = ICON[kind]
   return (
     <div
@@ -56,7 +58,7 @@ function Toast({ className, kind = 'info', action, onDismiss, children, ...props
         </button>
       )}
       {onDismiss && (
-        <button type="button" className={cn('shrink-0 rounded-sm p-0.5 opacity-70 hover:opacity-100', FOCUS_RING)} onClick={onDismiss} aria-label="关闭" title="关闭">
+        <button type="button" className={cn('shrink-0 rounded-sm p-0.5 opacity-70 hover:opacity-100', FOCUS_RING)} onClick={onDismiss} aria-label={tr('关闭', 'Close')} title={tr('关闭', 'Close')}>
           <X className="size-3.5" />
         </button>
       )}

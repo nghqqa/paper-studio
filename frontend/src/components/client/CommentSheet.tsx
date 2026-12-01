@@ -9,6 +9,7 @@ import { DiscardDialog } from '@/components/ui/discard-dialog'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { useBeforeUnload } from '@/hooks/useBeforeUnload'
 import { useIsDesktop } from '@/hooks/useMisc'
+import { useI18n } from '@/lib/i18n'
 import { GUEST_NAME_MAX, PUBLIC_COMMENT_BODY_MAX, type PublicComment } from '@/types/public-share'
 import type { PublicAnchor } from './anchor'
 import { CommentThreads } from './CommentThreads'
@@ -31,8 +32,10 @@ export interface CommentSheetProps {
  * 375 从底部滑出（max-h 85dvh，控件 xl 44），1440 右侧抽屉（右栏已常驻线程列表，此处只留撰写区）。
  * 姓名空时禁用发送并聚焦姓名框。内容随 Sheet 挂载 / 卸载，每次打开从 props 重新初始化。
  */
-export function CommentSheet({ open, onOpenChange, ownerLabel = '项目所有者', ...rest }: CommentSheetProps) {
+export function CommentSheet({ open, onOpenChange, ownerLabel, ...rest }: CommentSheetProps) {
+  const { tr } = useI18n()
   const desktop = useIsDesktop()
+  const owner = ownerLabel ?? tr('项目所有者', 'the project owner')
   // 草稿守卫（批67）：意见正文已输入时 Esc/外点隐式关先 DiscardDialog；发送成功与继续编辑直关
   const [dirty, setDirty] = useState(false)
   const [ask, setAsk] = useState(false)
@@ -44,8 +47,8 @@ export function CommentSheet({ open, onOpenChange, ownerLabel = '项目所有者
       <Sheet open={open} onOpenChange={(o) => { if (o) onOpenChange(true); else requestClose() }}>
         <SheetContent side={desktop ? 'right' : 'bottom'} data-density={desktop ? undefined : 'touch'} className="flex flex-col pb-[env(safe-area-inset-bottom)]" data-testid="client-comment-sheet">
           <SheetHeader>
-            <SheetTitle className="text-lg">提出意见</SheetTitle>
-            <SheetDescription>意见会连同引文发给{ownerLabel}，不会改动文件本身。</SheetDescription>
+            <SheetTitle className="text-lg">{tr('提出意见', 'Add Comment')}</SheetTitle>
+            <SheetDescription>{tr(`意见会连同引文发给${owner}，不会改动文件本身。`, `Comments and page references are sent to ${owner} without modifying the manuscript.`)}</SheetDescription>
           </SheetHeader>
           <Composer desktop={desktop} onClose={() => onOpenChange(false)} onDirty={setDirty} {...rest} />
         </SheetContent>
@@ -54,9 +57,10 @@ export function CommentSheet({ open, onOpenChange, ownerLabel = '项目所有者
   )
 }
 
-type ComposerProps = Omit<CommentSheetProps, 'open' | 'onOpenChange'> & { desktop: boolean; onClose: () => void; onDirty: (dirty: boolean) => void }
+type ComposerProps = Omit<CommentSheetProps, 'open' | 'onOpenChange' | 'ownerLabel'> & { desktop: boolean; onClose: () => void; onDirty: (dirty: boolean) => void }
 
 function Composer({ desktop, onClose, onDirty, anchor, comments, guestName, onGuestName, onSubmit }: ComposerProps) {
+  const { tr } = useI18n()
   const uid = useId()
   const [body, setBody] = useState('')
   const [name, setName] = useState(guestName)
@@ -77,7 +81,7 @@ function Composer({ desktop, onClose, onDirty, anchor, comments, guestName, onGu
     const ok = await onSubmit(body.trim())
     setBusy(false)
     if (ok) onClose()
-    else setErr('提交失败，请稍后再试')
+    else setErr(tr('提交失败，请稍后再试', 'Failed to send comment. Please try again.'))
   }
 
   return (
@@ -91,7 +95,7 @@ function Composer({ desktop, onClose, onDirty, anchor, comments, guestName, onGu
         data-testid="client-comment-form"
       >
         <Field id={`${uid}-name`}>
-          <FieldLabel>您的姓名</FieldLabel>
+          <FieldLabel>{tr('您的姓名', 'Your Name')}</FieldLabel>
           <Input
             id={`${uid}-name`}
             size={size}
@@ -99,7 +103,7 @@ function Composer({ desktop, onClose, onDirty, anchor, comments, guestName, onGu
             autoFocus={!nameOk}
             autoComplete="name"
             maxLength={GUEST_NAME_MAX}
-            placeholder="用于标注意见来自谁，只需填一次"
+            placeholder={tr('用于标注意见来自谁，只需填一次', 'Shown on your comment (saved for next time)')}
             onChange={(e) => setName(e.target.value)}
             onBlur={() => name.trim() && name.trim() !== guestName && onGuestName(name.trim())}
             data-testid="client-guest-name"
@@ -110,10 +114,10 @@ function Composer({ desktop, onClose, onDirty, anchor, comments, guestName, onGu
             {anchor.quote}
           </blockquote>
         ) : (
-          <p className="text-xs text-fg-muted" data-testid="client-comment-quote">对整份文件的意见（拖选文字可针对具体位置）</p>
+          <p className="text-xs text-fg-muted" data-testid="client-comment-quote">{tr('对整份文件的意见（拖选文字可针对具体位置）', 'General comment on the manuscript')}</p>
         )}
         <Field id={`${uid}-body`}>
-          <FieldLabel>意见内容</FieldLabel>
+          <FieldLabel>{tr('意见内容', 'Comment')}</FieldLabel>
           <Textarea
             id={`${uid}-body`}
             size={size}
@@ -121,7 +125,7 @@ function Composer({ desktop, onClose, onDirty, anchor, comments, guestName, onGu
             autoFocus={nameOk}
             maxLength={PUBLIC_COMMENT_BODY_MAX}
             value={body}
-            placeholder="例如：第 3.2 节图 2 的符号与正文记号不一致"
+            placeholder={tr('例如：第 3.2 节图 2 的符号与正文记号不一致', 'e.g., Notation in Fig. 2 (Sec. 3.2) differs from the text')}
             onChange={(e) => setBody(e.target.value)}
             data-testid="client-comment-input"
           />
@@ -132,16 +136,16 @@ function Composer({ desktop, onClose, onDirty, anchor, comments, guestName, onGu
             {err}
           </Alert>
         )}
-        <Button type="submit" size={desktop ? 'lg' : 'xl'} disabled={!canSend} loading={busy} loadingLabel="正在发送…" data-testid="client-comment-send">
+        <Button type="submit" size={desktop ? 'lg' : 'xl'} disabled={!canSend} loading={busy} loadingLabel={tr('正在发送…', 'Sending…')} data-testid="client-comment-send">
           <Send aria-hidden />
-          发送意见
+          {tr('发送意见', 'Send Comment')}
         </Button>
       </form>
 
       {!desktop && (
         <section aria-labelledby={`${uid}-list`} className="border-t border-border">
           <h3 id={`${uid}-list`} className="px-4 pt-3 text-xs font-medium text-fg-muted">
-            已提意见 <span className="tabular-nums">{comments.length}</span> 条
+            {tr('已提意见', 'Comments')} <span className="tabular-nums">{comments.length}</span>{tr(' 条', '')}
           </h3>
           <CommentThreads comments={comments} />
         </section>

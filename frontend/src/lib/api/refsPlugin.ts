@@ -1,3 +1,4 @@
+import { tr } from '@/lib/i18n'
 import { req } from './net'
 
 interface WordStateLike { doc_key?: string | null }
@@ -34,7 +35,7 @@ async function pollResult<T>(docKey: string, requestId: string, timeoutMs = 2000
     )
     if (r.result) return r.result
   }
-  throw new Error('插件任务超时（未收到编辑器回执）——请确认 Word 编辑器已打开且为可编辑账号')
+  throw new Error(tr('插件任务超时（未收到编辑器回执）——请确认 Word 编辑器已打开且为可编辑账号', 'Plugin task timed out — ensure the Word editor is open with edit permissions'))
 }
 
 /** 下发任务并等待插件回执（request_id 配对校验 + doc_key 会话绑定）。 */
@@ -47,10 +48,10 @@ export async function runRefsTask<T = Record<string, unknown>>(
 ): Promise<T> {
   const requestId = await postTask(pid, docKey, kind, payload)
   const result = await pollResult<T>(docKey, requestId, timeoutMs)
-  if (result.request_id !== requestId) throw new Error('插件回执与请求不匹配，已丢弃')
+  if (result.request_id !== requestId) throw new Error(tr('插件回执与请求不匹配，已丢弃', 'Plugin response mismatch; discarded'))
   if (!result.ok) {
     const reason = (result.data as { reason?: string } | null)?.reason
-    const err = new Error(result.error || '插件任务失败') as Error & { reason?: string }
+    const err = new Error(result.error || tr('插件任务失败', 'Plugin task failed')) as Error & { reason?: string }
     if (result.data && reason) err.reason = reason
     throw err
   }
@@ -87,7 +88,7 @@ export async function runRefsTaskAuto<T = Record<string, unknown>>(
   timeoutMs = 45000,
 ): Promise<T> {
   const first = getDocKey()
-  if (!first) throw new Error('编辑器会话未就绪（缺少文档会话键）')
+  if (!first) throw new Error(tr('编辑器会话未就绪（缺少文档会话键）', 'Editor session not ready (missing doc key)'))
   try {
     return await runRefsTask<T>(pid, first, kind, payload, timeoutMs)
   } catch (e) {

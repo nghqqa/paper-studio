@@ -3,9 +3,10 @@ import { labelText } from '@/lib/colors'
 import { Button } from '@/components/ui/button'
 import { Field, FieldControl, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
+import { useI18n } from '@/lib/i18n'
 import type { User } from '@/lib/types'
 import { cn, touchHit } from '@/lib/utils'
-import { AVATAR_COLORS, AVATAR_COLOR_HEX, PAPER_USER_TITLES, shownUserTitle, avatarColorFor, type AvatarColor, type MeIn, type UserTitle } from '@/types/account'
+import { AVATAR_COLORS, AVATAR_COLOR_HEX, PAPER_USER_TITLES, shownUserTitle, avatarColorFor, userTitleLabel, type AvatarColor, type MeIn, type UserTitle } from '@/types/account'
 import { validateProfile, type FormErrors } from './formErrors'
 
 export interface ProfileFormProps {
@@ -23,6 +24,7 @@ export interface ProfileFormProps {
  * 只提交改动过的字段；改密码在 PasswordForm。单列 max-w-form（640），375 全宽。
  */
 export function ProfileForm({ user, saving, unavailable, onSave, mobile = false }: ProfileFormProps) {
+  const { locale, tr } = useI18n()
   const initialTitle = shownUserTitle(user.title ?? '')
   const uid = useId()
   const [name, setName] = useState(user.display_name)
@@ -35,7 +37,7 @@ export function ProfileForm({ user, saving, unavailable, onSave, mobile = false 
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
-    const errs = validateProfile({ display_name: name })
+    const errs = validateProfile({ display_name: name }, locale)
     setErrors(errs)
     if (Object.keys(errs).length) return
     const patch: MeIn = {}
@@ -65,28 +67,28 @@ export function ProfileForm({ user, saving, unavailable, onSave, mobile = false 
         </span>
         <div className="min-w-0">
           <div className="truncate text-sm font-medium" title={user.email}>{user.email}</div>
-          <div className="text-xs text-fg-muted">{user.is_superuser ? '超级管理员' : '成员'}</div>
+          <div className="text-xs text-fg-muted">{user.is_superuser ? tr('超级管理员', 'Super Admin') : tr('成员', 'Member')}</div>
         </div>
       </div>
 
       <Field error={errors.display_name} className={mobile ? 'gap-1' : undefined}>
-        <FieldLabel>显示名</FieldLabel>
+        <FieldLabel>{tr('显示名', 'Display Name')}</FieldLabel>
         <FieldControl>
           <Input value={name} maxLength={64} onChange={(e) => setName(e.target.value)} disabled={unavailable} autoComplete="nickname" data-testid="profile-name" />
         </FieldControl>
-        <FieldDescription>出现在成员列表、协作批注和审阅记录中。</FieldDescription>
+        <FieldDescription>{tr('出现在成员列表、协作批注和审阅记录中。', 'Shown in member lists, comments, and review activity.')}</FieldDescription>
         <FieldError data-testid="profile-name-error" />
       </Field>
 
       <fieldset className={cn('grid border-0 p-0', mobile ? 'gap-group-m' : 'gap-1.5')} disabled={unavailable}>
-        <legend className="text-sm font-medium">头衔</legend>
-        <p className={cn('text-xs text-fg-muted', mobile && 'mt-1')}>仅展示（成员列表 / 批注署名），不影响权限。</p>
-        <div className={cn('flex flex-wrap', mobile ? 'gap-group-m' : 'gap-1.5')} role="radiogroup" aria-label="头衔" data-testid="profile-titles">
+        <legend className="text-sm font-medium">{tr('头衔', 'Title')}</legend>
+        <p className={cn('text-xs text-fg-muted', mobile && 'mt-1')}>{tr('仅展示（成员列表 / 批注署名），不影响权限。', 'Display label only (member lists / comments); does not affect permissions.')}</p>
+        <div className={cn('flex flex-wrap', mobile ? 'gap-group-m' : 'gap-1.5')} role="radiogroup" aria-label={tr('头衔', 'Title')} data-testid="profile-titles">
           {(['', ...PAPER_USER_TITLES] as UserTitle[]).map((t) => (
             <label key={t || 'none'} className={cn('relative inline-flex', mobile && touchHit)}>
               <input type="radio" name={`${uid}-title`} value={t} checked={title === t} onChange={() => setTitle(t)} className="peer sr-only" />
               <span className="inline-flex h-sm-control cursor-pointer items-center rounded-full border px-3 text-xs peer-checked:border-primary peer-checked:bg-primary-soft peer-checked:text-link peer-focus-visible:outline-2 peer-focus-visible:outline-solid peer-focus-visible:outline-offset-1 peer-focus-visible:outline-ring peer-disabled:cursor-default peer-disabled:opacity-50">
-                {t || '无'}
+                {t ? userTitleLabel(t, locale) : tr('无', 'None')}
               </span>
             </label>
           ))}
@@ -94,16 +96,16 @@ export function ProfileForm({ user, saving, unavailable, onSave, mobile = false 
       </fieldset>
 
       <fieldset className={cn('grid border-0 p-0', mobile ? 'gap-group-m' : 'gap-1.5')} disabled={unavailable}>
-        <legend className="text-sm font-medium">头像色</legend>
-        <div className={cn(mobile ? 'mt-2 grid justify-items-start gap-group-m' : 'flex flex-wrap items-center gap-1.5')} role="radiogroup" aria-label="头像色" data-testid="profile-colors">
+        <legend className="text-sm font-medium">{tr('头像色', 'Avatar Color')}</legend>
+        <div className={cn(mobile ? 'mt-2 grid justify-items-start gap-group-m' : 'flex flex-wrap items-center gap-1.5')} role="radiogroup" aria-label={tr('头像色', 'Avatar Color')} data-testid="profile-colors">
           <label className={cn('relative inline-flex', mobile && touchHit)}>
-            <input type="radio" name={`${uid}-color`} value="" checked={color === ''} onChange={() => setColor('')} className="peer sr-only" aria-label="自动" />
-            <span className="inline-flex h-sm-control cursor-pointer items-center rounded-full border px-2 text-xs peer-checked:border-primary peer-checked:bg-primary-soft peer-focus-visible:outline-2 peer-focus-visible:outline-solid peer-focus-visible:outline-offset-1 peer-focus-visible:outline-ring">自动</span>
+            <input type="radio" name={`${uid}-color`} value="" checked={color === ''} onChange={() => setColor('')} className="peer sr-only" aria-label={tr('自动', 'Auto')} />
+            <span className="inline-flex h-sm-control cursor-pointer items-center rounded-full border px-2 text-xs peer-checked:border-primary peer-checked:bg-primary-soft peer-focus-visible:outline-2 peer-focus-visible:outline-solid peer-focus-visible:outline-offset-1 peer-focus-visible:outline-ring">{tr('自动', 'Auto')}</span>
           </label>
           <div className={cn('contents', mobile && 'grid w-full grid-cols-8 justify-items-center')} data-testid="profile-color-dots">
             {AVATAR_COLORS.map((c) => (
               <label key={c} className={cn('relative flex cursor-pointer items-center justify-center', mobile ? cn('size-sm-control', touchHit) : 'size-md-control')}>
-                <input type="radio" name={`${uid}-color`} value={c} checked={color === c} onChange={() => setColor(c)} className="peer sr-only" aria-label={`头像色 ${c}`} />
+                <input type="radio" name={`${uid}-color`} value={c} checked={color === c} onChange={() => setColor(c)} className="peer sr-only" aria-label={tr(`头像色 ${c}`, `Avatar color ${c}`)} />
                 <span
                   className={cn('block rounded-full ring-offset-2 ring-offset-panel peer-checked:ring-2 peer-checked:ring-fg peer-focus-visible:outline-2 peer-focus-visible:outline-solid peer-focus-visible:outline-offset-1 peer-focus-visible:outline-ring', mobile ? 'size-sm-control' : 'size-6')}
                   style={{ backgroundColor: AVATAR_COLOR_HEX[c] }}
@@ -117,9 +119,9 @@ export function ProfileForm({ user, saving, unavailable, onSave, mobile = false 
 
       <div className={cn('flex flex-wrap items-center gap-2', unavailable && 'text-xs text-fg-muted')}>
         <Button type="submit" disabled={!dirty || saving || unavailable} data-testid="profile-save">
-          {saving ? '保存中…' : '保存'}
+          {saving ? tr('保存中…', 'Saving…') : tr('保存', 'Save')}
         </Button>
-        {unavailable && <span data-testid="profile-unavailable">资料接口当前不可用（501），暂不可保存</span>}
+        {unavailable && <span data-testid="profile-unavailable">{tr('资料接口当前不可用（501），暂不可保存', 'Profile API is unavailable (501); changes cannot be saved.')}</span>}
       </div>
     </form>
   )

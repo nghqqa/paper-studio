@@ -1,9 +1,22 @@
 /** 账户 / 机构管理契约（后端 app/auth/users_me.py、routes_admin.py） */
 import { AVATAR_COLOR_NAMES, PEER_COLORS, PEER_COLOR_BY_NAME, colorFor, type AvatarColorName, type PeerColor } from '@/lib/colors'
+import { getLocale, type Locale } from '@/lib/i18n'
 
 /** 头衔只是展示文案；权限仍由 is_superuser + 项目 ACL 决定 */
 export type UserTitle = '' | '研究生' | '导师' | '研究员' | '管理员' | '助理' | '代理师' | '发明人'
 export const PAPER_USER_TITLES: readonly Exclude<UserTitle, ''>[] = ['研究生', '导师', '研究员', '管理员', '助理']
+const USER_TITLE_EN: Record<Exclude<UserTitle, ''>, string> = {
+  研究生: 'Graduate Student',
+  导师: 'Advisor',
+  研究员: 'Researcher',
+  管理员: 'Administrator',
+  助理: 'Research Assistant',
+  代理师: 'Patent Attorney',
+  发明人: 'Inventor',
+}
+export function userTitleLabel(title: Exclude<UserTitle, ''>, locale: Locale = getLocale()): string {
+  return locale === 'en' ? USER_TITLE_EN[title] : title
+}
 export function shownUserTitle(title: string): UserTitle {
   return PAPER_USER_TITLES.includes(title as Exclude<UserTitle, ''>) ? (title as UserTitle) : ''
 }

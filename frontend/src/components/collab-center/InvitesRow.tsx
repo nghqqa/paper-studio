@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { Mail, X } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { ROLE_LABEL, type Role } from '@/lib/types'
+import { useI18n } from '@/lib/i18n'
+import { roleLabel, type Role } from '@/lib/types'
 import type { Invite } from '@/types/collab-center'
 import { RoleSelect } from './RoleSelect'
 import { SHARE_ROLES, fmtSeen } from './format'
@@ -19,8 +20,9 @@ export interface InvitesRowProps {
 }
 
 export function InvitesRow({ invite, canManage, onSetRole, onRevoke }: InvitesRowProps) {
+  const { locale, tr } = useI18n()
   const [confirming, setConfirming] = useState(false)
-  const since = fmtSeen(invite.created_at)
+  const since = fmtSeen(invite.created_at, undefined, locale)
   return (
     <li
       className="flex min-h-row-mobile items-center gap-2 py-1"
@@ -34,9 +36,9 @@ export function InvitesRow({ invite, canManage, onSetRole, onRevoke }: InvitesRo
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5 truncate text-sm text-fg">
           <span className="truncate" title={invite.email}>{invite.email}</span>
-          <Badge tone="warn" className="shrink-0">待接受</Badge>
+          <Badge tone="warn" className="shrink-0">{tr('待接受', 'Pending')}</Badge>
         </div>
-        {since && <div className="truncate text-xs text-fg-muted" title={`邀请于 ${since}`}>邀请于 {since}</div>}
+        {since && <div className="truncate text-xs text-fg-muted" title={tr(`邀请于 ${since}`, `Invited ${since}`)}>{tr(`邀请于 ${since}`, `Invited ${since}`)}</div>}
       </div>
       {canManage ? (
         <>
@@ -44,18 +46,18 @@ export function InvitesRow({ invite, canManage, onSetRole, onRevoke }: InvitesRo
             value={invite.role}
             options={SHARE_ROLES}
             onChange={onSetRole}
-            label={`${invite.email} 的角色`}
+            label={tr(`${invite.email} 的角色`, `Role for ${invite.email}`)}
             size="sm"
             className="w-24 shrink-0"
             testId={`collab-invite-role-${invite.email}`}
           />
           {confirming ? (
-            <span className="flex shrink-0 items-center gap-1" role="group" aria-label={`确认撤销对 ${invite.email} 的邀请`}>
-              <span className="text-xs text-danger-fg">撤销？</span>
+            <span className="flex shrink-0 items-center gap-1" role="group" aria-label={tr(`确认撤销对 ${invite.email} 的邀请`, `Confirm revoking invite for ${invite.email}`)}>
+              <span className="text-xs text-danger-fg">{tr('撤销？', 'Revoke?')}</span>
               <Button variant="danger" size="xs" onClick={() => { setConfirming(false); onRevoke() }} data-testid={`collab-invite-revoke-confirm-${invite.email}`}>
-                确认
+                {tr('确认', 'Confirm')}
               </Button>
-              <Button variant="ghost" size="icon-xs" aria-label="取消" onClick={() => setConfirming(false)} data-testid={`collab-invite-revoke-cancel-${invite.email}`}>
+              <Button variant="ghost" size="icon-xs" aria-label={tr('取消', 'Cancel')} onClick={() => setConfirming(false)} data-testid={`collab-invite-revoke-cancel-${invite.email}`}>
                 <X aria-hidden />
               </Button>
             </span>
@@ -64,8 +66,8 @@ export function InvitesRow({ invite, canManage, onSetRole, onRevoke }: InvitesRo
               variant="ghost"
               size="icon-xs"
               className="text-fg-muted hover:text-danger-fg"
-              aria-label={`撤销对 ${invite.email} 的邀请`}
-              title="撤销邀请"
+              aria-label={tr(`撤销对 ${invite.email} 的邀请`, `Revoke invite for ${invite.email}`)}
+              title={tr('撤销邀请', 'Revoke invite')}
               onClick={() => setConfirming(true)}
               data-testid={`collab-invite-revoke-${invite.email}`}
             >
@@ -74,7 +76,7 @@ export function InvitesRow({ invite, canManage, onSetRole, onRevoke }: InvitesRo
           )}
         </>
       ) : (
-        <Badge tone="neutral">{ROLE_LABEL[invite.role]}</Badge>
+        <Badge tone="neutral">{roleLabel(invite.role, locale)}</Badge>
       )}
     </li>
   )

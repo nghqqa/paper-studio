@@ -1,5 +1,6 @@
 import { BookOpen, Loader2, PenLine, Sparkles, Wand2, X } from 'lucide-react'
-import { PROPOSAL_ACTION_LABELS, type ProposalAction } from '@/lib/api/paperProposals'
+import { proposalActionLabel, type ProposalAction } from '@/lib/api/paperProposals'
+import { useI18n } from '@/lib/i18n'
 
 function QuickTaskCard({
   testid,
@@ -50,6 +51,7 @@ function ReadingOutput({
   onStop(): void
   onClear(): void
 }) {
+  const { tr } = useI18n()
   if (!reading && !readingError) return null
   return (
     <div className="mt-2 overflow-hidden rounded-lg border border-line bg-panel shadow-sm" data-testid="assistant-reading">
@@ -57,7 +59,7 @@ function ReadingOutput({
         <span className="grid size-4.5 place-items-center rounded bg-info-bg text-info-fg">
           <BookOpen aria-hidden className="size-3" />
         </span>
-        <span className="font-semibold text-fg-strong">精读分析</span>
+        <span className="font-semibold text-fg-strong">{tr('精读分析', 'Deep Reading')}</span>
         {reading && <span className="text-2xs text-fg-muted">· {reading.model}</span>}
         {readingBusy && (
           <button
@@ -66,19 +68,19 @@ function ReadingOutput({
             onClick={onStop}
             data-testid="assistant-reading-stop"
           >
-            停止
+            {tr('停止', 'Stop')}
           </button>
         )}
         <button
           className={`${readingBusy ? 'ml-1' : 'ml-auto'} rounded p-0.5 text-fg-muted transition-colors hover:bg-hover hover:text-fg`}
           onClick={onClear}
-          aria-label="收起精读"
+          aria-label={tr('收起精读', 'Close reading')}
         >
           <X aria-hidden className="size-3" />
         </button>
       </div>
       {readingError && <div role="alert" className="px-2 py-1.5 text-xs text-danger">{readingError}</div>}
-      {reading && <div className="max-h-72 overflow-auto whitespace-pre-wrap px-2.5 py-2 text-xs leading-5">{reading.answer || '思考中…'}</div>}
+      {reading && <div className="max-h-72 overflow-auto whitespace-pre-wrap px-2.5 py-2 text-xs leading-5">{reading.answer || tr('思考中…', 'Thinking…')}</div>}
     </div>
   )
 }
@@ -112,12 +114,13 @@ export function AssistantQuickActions({
   onGenerate: (action: ProposalAction) => void
   onClearReading: () => void
 }) {
+  const { tr, locale } = useI18n()
   return (
     <div className="shrink-0 border-b border-line px-2.5 pb-2.5 pt-2" data-testid="proposal-generate">
       {showHeroTitle && (
         <div className="mb-2 flex items-center justify-center gap-1.5 text-sm font-medium text-fg-strong" data-testid="assistant-hero-title">
           <Sparkles aria-hidden className="size-4 text-primary" />
-          从一个快捷任务开始
+          {tr('从一个快捷任务开始', 'Start with a Quick Action')}
         </div>
       )}
       <div className="grid grid-cols-2 gap-2" data-testid="assistant-hero">
@@ -125,8 +128,8 @@ export function AssistantQuickActions({
           testid="assistant-card-read"
           chip="bg-info-bg text-info-fg"
           icon={<BookOpen aria-hidden className="size-4" />}
-          title="论文精读"
-          desc="解读选中文段并给出分析建议"
+          title={tr('论文精读', 'Deep Read')}
+          desc={tr('解读选中文段并给出分析建议', 'Analyze selected passage and offer suggestions')}
           loading={activeTask === 'read'}
           disabled={busy || readingBusy}
           onClick={onRunReading}
@@ -135,8 +138,8 @@ export function AssistantQuickActions({
           testid="assistant-card-writing"
           chip="bg-violet-bg text-violet-fg"
           icon={<PenLine aria-hidden className="size-4" />}
-          title="论文写作"
-          desc="起草段落或规划论证结构"
+          title={tr('论文写作', 'Write Draft')}
+          desc={tr('起草段落或规划论证结构', 'Draft paragraphs or outline arguments')}
           loading={false}
           disabled={busy || readingBusy || !canEdit}
           onClick={onStartWriting}
@@ -145,8 +148,8 @@ export function AssistantQuickActions({
           testid="assistant-card-polish"
           chip="bg-primary-soft text-primary"
           icon={<Sparkles aria-hidden className="size-4" />}
-          title="论文润色"
-          desc="润色选中文本，保留原意"
+          title={tr('论文润色', 'Polish')}
+          desc={tr('润色选中文本，保留原意', 'Polish selection while preserving meaning')}
           loading={activeTask === 'polish'}
           disabled={busy || readingBusy}
           onClick={() => onGenerate('polish')}
@@ -155,8 +158,8 @@ export function AssistantQuickActions({
           testid="assistant-card-deai"
           chip="bg-orange-bg text-orange-fg"
           icon={<Wand2 aria-hidden className="size-4" />}
-          title="去 AI 味"
-          desc="让选中的学术表达更自然"
+          title={tr('去 AI 味', 'De-AI')}
+          desc={tr('让选中的学术表达更自然', 'Make selected academic prose sound natural')}
           loading={activeTask === 'deai'}
           disabled={busy || readingBusy}
           onClick={() => onGenerate('deai')}
@@ -165,7 +168,7 @@ export function AssistantQuickActions({
       {!hideSectionOption && (
         <div className="mt-1.5 space-y-1 px-0.5 text-2xs text-fg-muted">
           <div className="flex flex-wrap items-center gap-1">
-            <span className="shrink-0">学术改写</span>
+            <span className="shrink-0">{tr('学术改写', 'Rewrite')}</span>
             {(['academic', 'condense', 'expand'] as ProposalAction[]).map((a) => (
               <button
                 key={a}
@@ -176,11 +179,11 @@ export function AssistantQuickActions({
                 data-testid={`proposal-gen-${a}`}
               >
                 {activeTask === a && <Loader2 aria-hidden className="mr-0.5 inline size-3 animate-spin" />}
-                {PROPOSAL_ACTION_LABELS[a]}
+                {proposalActionLabel(a, locale)}
               </button>
             ))}
             <span className="mx-0.5 text-line">|</span>
-            <span className="shrink-0">双语互译</span>
+            <span className="shrink-0">{tr('双语互译', 'Translate')}</span>
             {(['translate_en', 'translate_zh'] as ProposalAction[]).map((a) => (
               <button
                 key={a}
@@ -191,7 +194,7 @@ export function AssistantQuickActions({
                 data-testid={`proposal-gen-${a}`}
               >
                 {activeTask === a && <Loader2 aria-hidden className="mr-0.5 inline size-3 animate-spin" />}
-                {PROPOSAL_ACTION_LABELS[a]}
+                {proposalActionLabel(a, locale)}
               </button>
             ))}
           </div>

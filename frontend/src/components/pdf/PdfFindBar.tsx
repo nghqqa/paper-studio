@@ -1,6 +1,7 @@
 import type { RefObject } from 'react'
 import { ChevronLeft, ChevronRight, Search, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { useI18n } from '@/lib/i18n'
 
 export interface PdfFindBarProps {
   inputRef: RefObject<HTMLInputElement | null>
@@ -24,6 +25,7 @@ export default function PdfFindBar({
   onStepMatch,
   onClose,
 }: PdfFindBarProps) {
+  const { tr } = useI18n()
   return (
     <div
       className="flex shrink-0 items-center gap-1.5 border-b border-line bg-surface px-2 py-1 text-xs"
@@ -43,18 +45,18 @@ export default function PdfFindBar({
             onClose()
           }
         }}
-        placeholder="在 PDF 中查找…"
-        aria-label="在 PDF 中查找"
+        placeholder={tr('在 PDF 中查找…', 'Find in PDF…')}
+        aria-label={tr('在 PDF 中查找', 'Find in PDF')}
         data-testid="latex-pdf-find-input"
         className="h-xs min-w-0 flex-1 rounded border border-line bg-panel px-2 text-xs text-fg focus:border-accent focus:outline-none"
       />
       <span className="shrink-0 text-2xs tabular-nums text-fg-muted" data-testid="latex-pdf-find-count">
-        {normalizedQuery ? (matchCount ? `${currentIndex + 1} / ${matchCount}` : '0 命中') : ''}
+        {normalizedQuery ? (matchCount ? `${currentIndex + 1} / ${matchCount}` : tr('0 命中', '0 matches')) : ''}
       </span>
       <Button
         variant="ghost"
         size="icon-xs"
-        aria-label="上一处"
+        aria-label={tr('上一处', 'Previous match')}
         disabled={matchCount === 0}
         onClick={() => onStepMatch(-1)}
         data-testid="latex-pdf-find-prev"
@@ -64,7 +66,7 @@ export default function PdfFindBar({
       <Button
         variant="ghost"
         size="icon-xs"
-        aria-label="下一处"
+        aria-label={tr('下一处', 'Next match')}
         disabled={matchCount === 0}
         onClick={() => onStepMatch(1)}
         data-testid="latex-pdf-find-next"
@@ -74,7 +76,7 @@ export default function PdfFindBar({
       <Button
         variant="ghost"
         size="icon-xs"
-        aria-label="关闭查找"
+        aria-label={tr('关闭查找', 'Close find bar')}
         onClick={onClose}
       >
         <X aria-hidden />

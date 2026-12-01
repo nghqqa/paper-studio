@@ -2,6 +2,7 @@ import * as React from 'react'
 import { Slot } from '@radix-ui/react-slot'
 import { cva, type VariantProps } from 'class-variance-authority'
 import { ChevronDown, Loader2 } from 'lucide-react'
+import { useI18n } from '@/lib/i18n'
 import { DISABLED, FOCUS_RING, TRANSITION_COLOR, cn, touchHit } from '@/lib/utils'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from './dropdown'
 
@@ -59,7 +60,9 @@ export interface ButtonProps extends React.ComponentProps<'button'>, VariantProp
   loadingLabel?: string
 }
 
-function Button({ className, variant, size, asChild = false, loading = false, loadingLabel = '处理中', disabled, children, ...props }: ButtonProps) {
+function Button({ className, variant, size, asChild = false, loading = false, loadingLabel, disabled, children, ...props }: ButtonProps) {
+  const { tr } = useI18n()
+  const resolvedLoadingLabel = loadingLabel ?? tr('处理中', 'Processing')
   const Comp = asChild ? Slot : 'button'
   return (
     <Comp
@@ -78,7 +81,7 @@ function Button({ className, variant, size, asChild = false, loading = false, lo
           <span className="absolute inset-0 flex items-center justify-center" aria-hidden>
             <Loader2 className="animate-spin" />
           </span>
-          <span className="sr-only">{loadingLabel}</span>
+          <span className="sr-only">{resolvedLoadingLabel}</span>
         </>
       ) : (
         children
@@ -104,7 +107,9 @@ export interface SplitButtonProps extends Omit<ButtonProps, 'asChild' | 'childre
 
 const SPLIT_TRIGGER_SIZE = { sm: 'icon-sm', md: 'icon', lg: 'icon-lg', xl: 'icon-xl' } as const
 
-function SplitButton({ children, menu, menuLabel = '更多操作', size = 'md', variant = 'primary', menuAlign = 'end', className, loading, disabled, 'data-testid': testId, ...props }: SplitButtonProps) {
+function SplitButton({ children, menu, menuLabel, size = 'md', variant = 'primary', menuAlign = 'end', className, loading, disabled, 'data-testid': testId, ...props }: SplitButtonProps) {
+  const { tr } = useI18n()
+  const resolvedMenuLabel = menuLabel ?? tr('更多操作', 'More actions')
   return (
     <div data-slot="split-button" data-variant={variant} className={cn('inline-flex items-stretch', className)} data-testid={testId}>
       <Button
@@ -124,7 +129,7 @@ function SplitButton({ children, menu, menuLabel = '更多操作', size = 'md', 
             variant={variant}
             size={SPLIT_TRIGGER_SIZE[size]}
             disabled={disabled || loading}
-            aria-label={menuLabel} title={menuLabel}
+            aria-label={resolvedMenuLabel} title={resolvedMenuLabel}
             data-slot="split-button-trigger"
             className={cn('rounded-l-none border-l', variant === 'primary' || variant === 'default' ? 'border-l-primary-active' : variant === 'danger' ? 'border-l-danger-dot' : 'border-l-border')}
           >

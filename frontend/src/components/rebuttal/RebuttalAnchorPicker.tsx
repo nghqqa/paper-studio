@@ -3,6 +3,7 @@ import { commentsApi } from '@/lib/api/comments'
 import { latexApi } from '@/lib/api/latex'
 import { rebuttalApi, type RebuttalItem, type RebuttalSnapshot } from '@/lib/api/rebuttal'
 import { wordApi } from '@/lib/api/word'
+import { useI18n } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 import { FIELD_CLS, msgOf } from './rebuttalHelpers'
 
@@ -20,8 +21,9 @@ export function RebuttalAnchorPicker({
   canEdit: boolean
   onChanged: () => void
 }) {
+  const { tr, locale } = useI18n()
   const [comments, setComments] = useState<{ id: string; body?: string }[] | null>(null)
-  const [versions, setVersions] = useState<{ value: string; label: string; sha: string }[] | null>(null)
+  const [versions, setVersions] = useState<{ value: string; prefix: string; date: Date; sha: string }[] | null>(null)
   const [err, setErr] = useState('')
 
   useEffect(() => {
@@ -46,7 +48,8 @@ export function RebuttalAnchorPicker({
               const dt = typeof rawAt === 'number' ? new Date(rawAt < 1e12 ? rawAt * 1000 : rawAt) : new Date(String(rawAt))
               return {
                 value: String(v.sha),
-                label: `${String(v.sha).slice(0, 10)} · ${dt.toLocaleString('zh-CN')}`,
+                prefix: String(v.sha).slice(0, 10),
+                date: dt,
                 sha: String(v.sha),
               }
             })
@@ -63,7 +66,8 @@ export function RebuttalAnchorPicker({
             setVersions(
               (st.versions ?? []).map((v) => ({
                 value: v.id,
-                label: `${v.id} · ${new Date(v.created_at).toLocaleString('zh-CN')}`,
+                prefix: v.id,
+                date: new Date(v.created_at),
                 sha: v.sha,
               })),
             )
@@ -104,7 +108,7 @@ export function RebuttalAnchorPicker({
 
   return (
     <div className="space-y-1 rounded-md border border-line p-2" data-testid="rebuttal-anchors">
-      <span className="text-2xs text-fg-muted">工程锚点</span>
+      <span className="text-2xs text-fg-muted">{tr('工程锚点', 'Project Anchors')}</span>
       {err && (
         <p role="alert" className="text-2xs text-danger">
           {err}
@@ -112,8 +116,8 @@ export function RebuttalAnchorPicker({
       )}
       {mode === 'latex' && comments !== null && (
         <div>
-          <p className="text-2xs text-fg-muted">关联批注（平台批注线程）</p>
-          {comments.length === 0 && <p className="text-2xs text-fg-muted">工程内暂无批注线程。</p>}
+          <p className="text-2xs text-fg-muted">{tr('关联批注（平台批注线程）', 'Linked Comments (Platform Threads)')}</p>
+          {comments.length === 0 && <p className="text-2xs text-fg-muted">{tr('工程内暂无批注线程。', 'No comment threads in project.')}</p>}
           {comments.slice(0, 12).map((c) => (
             <label key={c.id} className="flex items-center gap-1 py-0.5">
               <input
@@ -130,7 +134,7 @@ export function RebuttalAnchorPicker({
         </div>
       )}
       <div>
-        <p className="text-2xs text-fg-muted">{mode === 'word' ? '关联 Word 版本快照' : '关联 LaTeX 历史快照'}</p>
+        <p className="text-2xs text-fg-muted">{mode === 'word' ? tr('关联 Word 版本快照', 'Linked Word Version') : tr('关联 LaTeX 历史快照', 'Linked LaTeX Snapshot')}</p>
         <select
           className={cn(FIELD_CLS, 'py-1')}
           value={snap ? snap.vid || snap.sha : ''}
@@ -146,10 +150,10 @@ export function RebuttalAnchorPicker({
           }}
           data-testid="rebuttal-anchor-snapshot"
         >
-          <option value="">未关联快照</option>
+          <option value="">{tr('未关联快照', 'No snapshot linked')}</option>
           {(versions ?? []).map((v) => (
             <option key={v.value} value={v.value}>
-              {v.label}
+              {`${v.prefix} · ${v.date.toLocaleString(locale === 'en' ? 'en-US' : 'zh-CN')}`}
             </option>
           ))}
         </select>

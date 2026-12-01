@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useI18n } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 
 interface Props {
@@ -11,6 +12,7 @@ interface Props {
 
 /** 桌面端可拖拽左右分栏（比例持久化到 localStorage）。 */
 export function SplitPane({ left, right, storageKey = 'split', min = 0.2, className }: Props) {
+  const { tr } = useI18n()
   const ref = useRef<HTMLDivElement>(null)
   const [ratio, setRatio] = useState(() => {
     try {
@@ -81,11 +83,11 @@ export function SplitPane({ left, right, storageKey = 'split', min = 0.2, classN
       <div
         role="separator"
         aria-orientation="vertical"
-        aria-label="拖拽调整分栏"
+        aria-label={tr('拖拽调整分栏', 'Resize split pane')}
         aria-valuenow={Math.round(ratio * 100)}
         aria-valuemin={Math.round(min * 100)}
         aria-valuemax={Math.round((1 - min) * 100)}
-        aria-valuetext={`左栏 ${Math.round(ratio * 100)}%`}
+        aria-valuetext={tr(`左栏 ${Math.round(ratio * 100)}%`, `Left pane ${Math.round(ratio * 100)}%`)}
         tabIndex={0}
         onMouseDown={start}
         onTouchStart={start}

@@ -1,4 +1,5 @@
 import { goDashboard, readHashShareToken, takeShareToken } from '@/lib/hash'
+import { getLocale, type Locale } from '@/lib/i18n'
 import { useStudio } from '@/store'
 
 export const PASSWORD_MIN = 8
@@ -13,8 +14,17 @@ const AUTH_ERROR_TEXT: Record<string, string> = {
   UPDATE_USER_EMAIL_ALREADY_EXISTS: '该邮箱已被其他账号使用',
 }
 
-export function authErrorText(raw: string): string {
-  return AUTH_ERROR_TEXT[raw] ?? raw
+const AUTH_ERROR_TEXT_EN: Record<string, string> = {
+  LOGIN_BAD_CREDENTIALS: 'Incorrect email or password',
+  LOGIN_USER_NOT_VERIFIED: 'This account is inactive. Please contact an administrator.',
+  REGISTER_USER_ALREADY_EXISTS: 'This email is already registered. Please sign in.',
+  REGISTER_INVALID_PASSWORD: `Password does not meet requirements (at least ${PASSWORD_MIN} characters)`,
+  UPDATE_USER_INVALID_PASSWORD: `Password does not meet requirements (at least ${PASSWORD_MIN} characters)`,
+  UPDATE_USER_EMAIL_ALREADY_EXISTS: 'This email is already used by another account',
+}
+
+export function authErrorText(raw: string, locale: Locale = getLocale()): string {
+  return (locale === 'en' ? AUTH_ERROR_TEXT_EN[raw] : AUTH_ERROR_TEXT[raw]) ?? raw
 }
 
 /** 登录成功后的去向：分享链接 → 留在 / 恢复 #/share/<token>（ShareAccept 接手）；来处是可见案卷（深链接）→ 回该案；否则落地面板 #/（13 §5） */

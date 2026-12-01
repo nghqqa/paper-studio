@@ -1,10 +1,14 @@
 import type { RebuttalRoundDetail, RebuttalStatus } from '@/lib/api/rebuttal'
+import { useI18n } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
+import { statusLabel } from './rebuttalHelpers'
 
 export function StatusBadge({ status }: { status: RebuttalStatus }) {
-  if (status === 'addressed') return <span className="rounded bg-ok/10 px-1.5 py-0.5 text-2xs text-ok">已修改</span>
-  if (status === 'drafted') return <span className="rounded bg-primary-soft px-1.5 py-0.5 text-2xs text-primary">草稿</span>
-  return <span className="rounded bg-sunken px-1.5 py-0.5 text-2xs text-fg-muted">待处理</span>
+  const { locale } = useI18n()
+  const label = statusLabel(status, locale)
+  if (status === 'addressed') return <span className="rounded bg-ok/10 px-1.5 py-0.5 text-2xs text-ok">{label}</span>
+  if (status === 'drafted') return <span className="rounded bg-primary-soft px-1.5 py-0.5 text-2xs text-primary">{label}</span>
+  return <span className="rounded bg-sunken px-1.5 py-0.5 text-2xs text-fg-muted">{label}</span>
 }
 
 export function RebuttalPill({
@@ -38,9 +42,10 @@ export function RebuttalPill({
 }
 
 export function RebuttalArchiveView({ roundDetail }: { roundDetail: RebuttalRoundDetail }) {
+  const { tr } = useI18n()
   return (
     <div className="space-y-2" data-testid="rebuttal-round-readonly">
-      <p className="text-2xs text-fg-muted">第 {roundDetail.round} 轮归档（只读；不提供恢复到当前）</p>
+      <p className="text-2xs text-fg-muted">{tr(`第 ${roundDetail.round} 轮归档（只读；不提供恢复到当前）`, `Round ${roundDetail.round} Archive (Read-only)`)}</p>
       {roundDetail.items.map((it) => (
         <div key={it.id} className="rounded-md border border-line p-2">
           <div className="flex items-center gap-1">
@@ -53,9 +58,10 @@ export function RebuttalArchiveView({ roundDetail }: { roundDetail: RebuttalRoun
           {it.edits_summary && <p className="mt-1 text-2xs text-fg-muted">Changes: {it.edits_summary}</p>}
           {(it.comment_ids?.length || it.snapshot) && (
             <p className="mt-1 text-2xs text-fg-muted">
-              锚点：{it.comment_ids?.length ? `批注 ${it.comment_ids.length} 条` : ''}
-              {it.comment_ids?.length && it.snapshot ? '；' : ''}
-              {it.snapshot ? `快照 ${it.snapshot.type} ${it.snapshot.vid || it.snapshot.sha.slice(0, 12)}` : ''}
+              {tr('锚点：', 'Anchors: ')}
+              {it.comment_ids?.length ? tr(`批注 ${it.comment_ids.length} 条`, `${it.comment_ids.length} comment(s)`) : ''}
+              {it.comment_ids?.length && it.snapshot ? tr('；', '; ') : ''}
+              {it.snapshot ? tr(`快照 ${it.snapshot.type} ${it.snapshot.vid || it.snapshot.sha.slice(0, 12)}`, `Snapshot ${it.snapshot.type} ${it.snapshot.vid || it.snapshot.sha.slice(0, 12)}`) : ''}
             </p>
           )}
         </div>

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowUp, Loader2 } from 'lucide-react'
+import { useI18n } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 
 export function InstructionBar({
@@ -19,6 +20,7 @@ export function InstructionBar({
   section: React.ReactNode
   onSend(text: string, mode: 'custom' | 'writing'): void
 }) {
+  const { tr } = useI18n()
   const inputRef = useRef<HTMLInputElement | null>(null)
   const [text, setText] = useState('')
   useEffect(() => {
@@ -46,7 +48,7 @@ export function InstructionBar({
             aria-pressed={mode === 'custom'}
             data-testid="assistant-mode-custom"
           >
-            润色 / 修改指令
+            {tr('润色 / 修改指令', 'Edit / Rewrite')}
           </button>
           <button
             type="button"
@@ -58,7 +60,7 @@ export function InstructionBar({
             aria-pressed={mode === 'writing'}
             data-testid="assistant-mode-writing"
           >
-            论文写作
+            {tr('论文写作', 'Write')}
           </button>
         </div>
         {section}
@@ -67,7 +69,11 @@ export function InstructionBar({
         <input
           ref={inputRef}
           className="h-6 min-w-0 flex-1 border-0 bg-transparent text-xs outline-none"
-          placeholder={mode === 'writing' ? '想让 AI 写什么？（如：写一段引言的研究背景）' : '修改指令（如：把这段改成方法描述的语气）'}
+          placeholder={
+            mode === 'writing'
+              ? tr('想让 AI 写什么？（如：写一段引言的研究背景）', 'What should AI write? (e.g., draft background for Intro)')
+              : tr('修改指令（如：把这段改成方法描述的语气）', 'Edit instruction (e.g., rewrite in methodology tone)')
+          }
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
@@ -80,7 +86,7 @@ export function InstructionBar({
           className="grid size-7 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground transition-colors hover:bg-primary-hover active:bg-primary-active disabled:bg-sunken disabled:text-fg-disabled"
           disabled={busy || !canEdit || !text.trim()}
           onClick={send}
-          aria-label={mode === 'writing' ? '生成' : '执行'}
+          aria-label={mode === 'writing' ? tr('生成', 'Generate') : tr('执行', 'Run')}
           data-testid="proposal-custom-go"
         >
           {busy ? <Loader2 aria-hidden className="size-4 animate-spin" /> : <ArrowUp aria-hidden className="size-4" />}

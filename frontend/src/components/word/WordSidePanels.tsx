@@ -4,6 +4,7 @@ import { LibraryPanel, type CitationStyle } from '@/components/paper/LibraryPane
 import { ProposalPanel } from '@/components/paper/ProposalPanel'
 import { RebuttalPanel } from '@/components/rebuttal/RebuttalPanel'
 import type { WordRenumberResult } from '@/lib/api/word'
+import { useI18n } from '@/lib/i18n'
 import { compressCitationNumbers, mergeCitationBrackets } from './citationBrackets'
 import { useWordRefsBridge } from './useWordRefsBridge'
 import { WordCommentsPanel } from './WordCommentsPanel'
@@ -38,6 +39,7 @@ export function WordSidePanels({
   onRenumberCitations,
   renumberBusy = false,
 }: Props) {
+  const { tr } = useI18n()
   const br = useWordRefsBridge({ pid, docKeyProp, onRenumberCitations })
 
   return (
@@ -45,20 +47,20 @@ export function WordSidePanels({
       <div className="flex h-panel-header shrink-0 items-center gap-1 border-b border-border px-2">
         <span className="inline-flex items-center gap-1 text-xs font-medium text-fg-strong" data-testid="word-panel-title">
           {open === 'library' ? (
-            <><BookOpen aria-hidden className="size-3.5" />文献</>
+            <><BookOpen aria-hidden className="size-3.5" />{tr('文献', 'References')}</>
           ) : open === 'glossary' ? (
-            <><BookA aria-hidden className="size-3.5" />术语表</>
+            <><BookA aria-hidden className="size-3.5" />{tr('术语表', 'Glossary')}</>
           ) : open === 'preflight' ? (
-            <><ShieldCheck aria-hidden className="size-3.5" />投稿检查</>
+            <><ShieldCheck aria-hidden className="size-3.5" />{tr('投稿检查', 'Preflight')}</>
           ) : open === 'rebuttal' ? (
-            <><MessageSquareQuote aria-hidden className="size-3.5" />回复信</>
+            <><MessageSquareQuote aria-hidden className="size-3.5" />{tr('回复信', 'Rebuttal')}</>
           ) : open === 'comments' ? (
-            <><MessageSquareText aria-hidden className="size-3.5" />批注</>
+            <><MessageSquareText aria-hidden className="size-3.5" />{tr('批注', 'Comments')}</>
           ) : (
-            <><Sparkles aria-hidden className="size-3.5" />论文助手</>
+            <><Sparkles aria-hidden className="size-3.5" />{tr('论文助手', 'Assistant')}</>
           )}
         </span>
-        <button className="ml-auto rounded p-1 text-fg-muted hover:bg-hover" onClick={onClose} aria-label="收起面板" data-testid="word-panel-close">
+        <button className="ml-auto rounded p-1 text-fg-muted hover:bg-hover" onClick={onClose} aria-label={tr('收起面板', 'Collapse panel')} data-testid="word-panel-close">
           <X aria-hidden className="size-4" />
         </button>
       </div>
@@ -67,17 +69,17 @@ export function WordSidePanels({
         <div className="flex shrink-0 items-center gap-1.5 border-b border-border px-2 py-1.5 text-xs" data-testid="word-bridge-status">
           {br.ready ? (
             <span className="inline-flex items-center gap-1 text-ok">
-              <Plug aria-hidden className="size-3" />文献桥已就绪
+              <Plug aria-hidden className="size-3" />{tr('文献桥已就绪', 'Reference bridge ready')}
             </span>
           ) : br.checking ? (
             <span className="inline-flex items-center gap-1 text-fg-muted">
-              <Loader2 aria-hidden className="size-3 animate-spin" />探测插件…
+              <Loader2 aria-hidden className="size-3 animate-spin" />{tr('探测插件…', 'Checking plugin…')}
             </span>
           ) : (
             <span className="inline-flex items-center gap-1 text-warning">
-              <Plug aria-hidden className="size-3" />文献桥未就绪——插入/更新不可用
+              <Plug aria-hidden className="size-3" />{tr('文献桥未就绪——插入/更新不可用', 'Reference bridge not ready — insert/update unavailable')}
               <button className="rounded border border-line px-1 hover:bg-hover" onClick={br.retryBridge} data-testid="word-bridge-retry">
-                重试探测
+                {tr('重试探测', 'Retry')}
               </button>
             </span>
           )}
@@ -103,7 +105,7 @@ export function WordSidePanels({
               onClick={() => void br.renumberCitations(br.citationStyle)}
               data-testid="word-warning-renumber-btn"
             >
-              {renumberBusy ? '正在重排…' : '一键按正文出现顺序重排编号'}
+              {renumberBusy ? tr('正在重排…', 'Renumbering…') : tr('一键按正文出现顺序重排编号', 'Renumber citations in appearance order')}
             </button>
           )}
         </div>
@@ -117,7 +119,10 @@ export function WordSidePanels({
 
       {br.mode === 'plain' && (
         <div role="status" className="shrink-0 border-b border-border px-2 py-1.5 text-xs text-fg-muted">
-          当前文档服务不支持引用内容控件——已插入静态文本标签（未绑定引用对象；重编号需删除后重新插入）。如实提示，非自动管理闭环。
+          {tr(
+            '当前文档服务不支持引用内容控件——已插入静态文本标签（未绑定引用对象；重编号需删除后重新插入）。如实提示，非自动管理闭环。',
+            'Current document server does not support citation content controls — inserted plain-text tags (unmanaged; delete and reinsert to renumber).',
+          )}
         </div>
       )}
 
@@ -125,7 +130,10 @@ export function WordSidePanels({
         <label
           className="flex shrink-0 cursor-pointer items-center gap-1.5 border-b border-border px-2 py-1.5 text-xs text-fg-muted"
           data-testid="word-ref-superscript-row"
-          title="勾选后插入的引用为上标格式，多个引用合并为一个编号（GB/T 7714 惯例）"
+          title={tr(
+            '勾选后插入的引用为上标格式，多个引用合并为一个编号（GB/T 7714 惯例）',
+            'Insert citations as superscripts and merge consecutive numbers (GB/T 7714 convention)',
+          )}
         >
           <input
             className="size-4"
@@ -134,7 +142,7 @@ export function WordSidePanels({
             onChange={(e) => br.setSuperscript(e.target.checked)}
             data-testid="word-ref-superscript"
           />
-          上标引用（[1-3] 连号压缩，GB/T 7714）
+          {tr('上标引用（[1-3] 连号压缩，GB/T 7714）', 'Superscript citations ([1-3] range compression, GB/T 7714)')}
         </label>
       )}
 
@@ -180,7 +188,10 @@ export function WordSidePanels({
           applyProposal={br.applyWordProposal}
           revertProposal={br.revertWordProposal}
           locateProposal={() => {}}
-          headerNote={`Word 采纳为「原文全文精确检索 + 纯文本替换」（与采纳时的选区无关；保留段落样式，字符级格式不保留）；原文变化/多处命中/跨段一律阻断。${br.selection.trim() ? `已捕获选区 ${br.selection.trim().length} 字。` : '在左侧正文选中文字后生成。'}`}
+          headerNote={tr(
+            `Word 采纳为「原文全文精确检索 + 纯文本替换」（与采纳时的选区无关；保留段落样式，字符级格式不保留）；原文变化/多处命中/跨段一律阻断。${br.selection.trim() ? `已捕获选区 ${br.selection.trim().length} 字。` : '在左侧正文选中文字后生成。'}`,
+            `Word apply uses exact full-text search & plain-text replacement (preserves paragraph style, not inline formatting); blocked if text changed, ambiguous, or multi-paragraph. ${br.selection.trim() ? `Captured selection: ${br.selection.trim().length} chars.` : 'Select text in the document to generate.'}`,
+          )}
         />
       )}
     </aside>

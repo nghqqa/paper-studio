@@ -9,6 +9,7 @@ import {
   type AppNotification,
 } from '@/lib/api/notifications'
 import { fmtRelativeWords } from '@/lib/format'
+import { useI18n } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 import { useStudio } from '@/store'
 
@@ -24,6 +25,7 @@ function kindIcon(kind: AppNotification['kind']) {
  * 提醒项目邀请、批注 @提及、新批注及外部审阅定稿确认。
  */
 export function NotificationBell({ className }: { className?: string }) {
+  const { locale, tr } = useI18n()
   const status = useStudio((s) => s.authStatus)
   const user = useStudio((s) => s.user)
   const [open, setOpen] = useState(false)
@@ -106,7 +108,7 @@ export function NotificationBell({ className }: { className?: string }) {
           variant="ghost"
           size="icon-md"
           className={cn('relative shrink-0 in-data-[density=touch]:size-touch', className)}
-          aria-label={unread > 0 ? `通知（${unread} 条未读）` : '通知'}
+          aria-label={unread > 0 ? tr(`通知（${unread} 条未读）`, `Notifications (${unread} unread)`) : tr('通知', 'Notifications')}
           data-testid="notification-bell"
         >
           <Bell className="size-4" aria-hidden />
@@ -121,9 +123,9 @@ export function NotificationBell({ className }: { className?: string }) {
           )}
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" aria-label="站内通知" className="w-80 p-0" data-testid="notification-popover">
+      <PopoverContent align="end" aria-label={tr('站内通知', 'Notifications')} className="w-80 p-0" data-testid="notification-popover">
         <div className="flex items-center justify-between border-b border-border px-3 py-2">
-          <span className="text-xs font-semibold text-fg-strong">站内通知</span>
+          <span className="text-xs font-semibold text-fg-strong">{tr('站内通知', 'Notifications')}</span>
           <button
             type="button"
             disabled={unread === 0}
@@ -132,16 +134,16 @@ export function NotificationBell({ className }: { className?: string }) {
             className="inline-flex items-center gap-1 text-xs text-link hover:underline disabled:cursor-default disabled:text-fg-muted disabled:no-underline"
           >
             <Check className="size-3" aria-hidden />
-            全部已读
+            {tr('全部已读', 'Mark all read')}
           </button>
         </div>
 
         <div className="max-h-80 overflow-y-auto divide-y divide-border" data-testid="notification-list">
           {loading && items.length === 0 ? (
-            <p className="px-3 py-6 text-center text-xs text-fg-muted">加载中…</p>
+            <p className="px-3 py-6 text-center text-xs text-fg-muted">{tr('加载中…', 'Loading…')}</p>
           ) : items.length === 0 ? (
             <p className="px-3 py-6 text-center text-xs text-fg-muted" data-testid="notification-empty">
-              暂无通知
+              {tr('暂无通知', 'No notifications')}
             </p>
           ) : (
             items.map((item) => (
@@ -166,7 +168,7 @@ export function NotificationBell({ className }: { className?: string }) {
                   </span>
                   {item.body && <span className="mt-0.5 line-clamp-2 block text-2xs text-fg-muted">{item.body}</span>}
                   {item.created_at > 0 && (
-                    <span className="mt-1 block text-2xs text-fg-muted">{fmtRelativeWords(item.created_at * 1000)}</span>
+                    <span className="mt-1 block text-2xs text-fg-muted">{fmtRelativeWords(item.created_at * 1000, Date.now(), locale)}</span>
                   )}
                 </span>
               </button>

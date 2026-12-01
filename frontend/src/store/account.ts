@@ -1,5 +1,6 @@
 import { formErrorsFrom } from '@/components/account/formErrors'
 import { api, ApiError } from '@/lib/api'
+import { tr } from '@/lib/i18n'
 import type { AdminUser, AdminUserIn, MeIn, Org } from '@/types/account'
 import type { Slice } from './types'
 
@@ -50,10 +51,10 @@ export const accountSlice: Slice<AccountSlice> = (set, get) => {
         const u = await api.putMe(patch)
         set({ user: u, meUnavailable: false })
         if (patch.password) {
-          get().toast('密码已修改，请重新登录', 'success')
+          get().toast(tr('密码已修改，请重新登录', 'Password updated. Please sign in again.'), 'success')
           await get().logout()
         } else {
-          get().toast('个人资料已保存', 'success')
+          get().toast(tr('个人资料已保存', 'Profile saved'), 'success')
         }
         return null
       } catch (e) {
@@ -100,7 +101,7 @@ export const accountSlice: Slice<AccountSlice> = (set, get) => {
       try {
         const org = await api.putOrg({ name })
         set({ org })
-        get().toast('机构名称已保存', 'success')
+        get().toast(tr('机构名称已保存', 'Organization name saved'), 'success')
         return true
       } catch (e) {
         return fail(e, { adminUnavailable: true })

@@ -7,12 +7,23 @@ import {
   type GlossaryCategory,
   type GlossaryEntry,
 } from '@/lib/api/glossary'
+import { useI18n, type Locale } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 
 const CAT_LABELS: Record<GlossaryCategory, string> = {
   term: '术语',
   notation: '符号',
   acronym: '缩略语',
+}
+
+const CAT_LABELS_EN: Record<GlossaryCategory, string> = {
+  term: 'Term',
+  notation: 'Notation',
+  acronym: 'Acronym',
+}
+
+function catLabel(cat: GlossaryCategory, locale: Locale): string {
+  return locale === 'en' ? CAT_LABELS_EN[cat] : CAT_LABELS[cat]
 }
 
 function errMsg(e: unknown): string {
@@ -31,6 +42,7 @@ export function GlossaryPanel({
   onInsertText?: (text: string) => void
   onChanged?: () => void
 }) {
+  const { tr, locale } = useI18n()
   const [entries, setEntries] = useState<GlossaryEntry[]>([])
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -108,7 +120,7 @@ export function GlossaryPanel({
       })
       setEntries(reply.entries)
       onChanged?.()
-      setNotice(editingId ? '已更新术语条目' : '已添加术语条目')
+      setNotice(editingId ? tr('已更新术语条目', 'Updated glossary entry') : tr('已添加术语条目', 'Added glossary entry'))
       resetForm()
     } catch (e) {
       setErr(errMsg(e))
@@ -148,7 +160,7 @@ export function GlossaryPanel({
           : null,
       )
       onChanged?.()
-      setNotice(`已移除「${e.term}」`)
+      setNotice(tr(`已移除「${e.term}」`, `Removed "${e.term}"`))
     } catch (ex) {
       setErr(errMsg(ex))
     } finally {
@@ -179,7 +191,7 @@ export function GlossaryPanel({
             )
           : null,
       )
-      setNotice(`已收入「${c.term}」`)
+      setNotice(tr(`已收入「${c.term}」`, `Added "${c.term}"`))
     } catch (ex) {
       setErr(errMsg(ex))
     } finally {
@@ -197,7 +209,7 @@ export function GlossaryPanel({
       setEntries(r.entries)
       if (commit) {
         onChanged?.()
-        setNotice(`已自动导入 ${r.added} 条源码术语/符号`)
+        setNotice(tr(`已自动导入 ${r.added} 条源码术语/符号`, `Auto-imported ${r.added} source term(s)/notation(s)`))
         setCandidates(null)
       } else {
         setCandidates(r.candidates)
@@ -228,7 +240,7 @@ export function GlossaryPanel({
       <div className="shrink-0 space-y-1.5 border-b border-line p-2">
         <div className="flex flex-wrap items-center gap-1">
           <span className="inline-flex items-center gap-1 font-medium text-fg-strong">
-            <BookA aria-hidden className="size-3.5" /> 术语与符号表
+            <BookA aria-hidden className="size-3.5" /> {tr('术语与符号表', 'Glossary & Notations')}
           </span>
           <span className="text-2xs text-fg-muted">({entries.length})</span>
           <div className="ml-auto flex items-center gap-1">
@@ -240,9 +252,9 @@ export function GlossaryPanel({
                   disabled={busy}
                   onClick={() => void handleExtract(false)}
                   data-testid="glossary-extract-btn"
-                  title="扫描 .tex 源码中的缩略语与自定义数学宏"
+                  title={tr('扫描 .tex 源码中的缩略语与自定义数学宏', 'Scan .tex source files for acronyms and custom math macros')}
                 >
-                  <Sparkles aria-hidden className="size-3" /> 扫描提取
+                  <Sparkles aria-hidden className="size-3" /> {tr('扫描提取', 'Extract')}
                 </Button>
                 <Button
                   size="xs"
@@ -256,11 +268,11 @@ export function GlossaryPanel({
                   }}
                   data-testid="glossary-new-btn"
                 >
-                  <Plus aria-hidden className="size-3" /> 新增
+                  <Plus aria-hidden className="size-3" /> {tr('新增', 'Add')}
                 </Button>
               </>
             )}
-            <Button size="icon-xs" variant="ghost" disabled={loading} onClick={() => void refresh()} aria-label="刷新术语表">
+            <Button size="icon-xs" variant="ghost" disabled={loading} onClick={() => void refresh()} aria-label={tr('刷新术语表', 'Refresh glossary')}>
               <RefreshCw aria-hidden className={cn('size-3', loading && 'animate-spin')} />
             </Button>
           </div>
@@ -276,7 +288,7 @@ export function GlossaryPanel({
                 filterCat === cat ? 'bg-primary-soft font-medium text-primary' : 'text-fg-muted hover:bg-hover',
               )}
             >
-              {cat === 'all' ? '全部' : CAT_LABELS[cat]}
+              {cat === 'all' ? tr('全部', 'All') : catLabel(cat, locale)}
             </button>
           ))}
         </div>
@@ -284,8 +296,8 @@ export function GlossaryPanel({
           type="search"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="搜索术语、符号或别名…"
-          aria-label="搜索术语表"
+          placeholder={tr('搜索术语、符号或别名…', 'Search terms, symbols, or aliases…')}
+          aria-label={tr('搜索术语表', 'Search glossary')}
           className="w-full rounded border border-line bg-app px-2 py-1 text-xs"
           data-testid="glossary-search"
         />
@@ -297,28 +309,28 @@ export function GlossaryPanel({
       {candidates !== null && (
         <div className="shrink-0 space-y-1 border-b border-line bg-sunken p-2" data-testid="glossary-candidates">
           <div className="flex items-center justify-between gap-1">
-            <span className="font-medium text-fg-strong">源码发现候选 ({candidates.length})</span>
+            <span className="font-medium text-fg-strong">{tr(`源码发现候选 (${candidates.length})`, `Candidates from source (${candidates.length})`)}</span>
             <div className="flex items-center gap-1">
               {candidates.some((c) => !c.exists) && (
                 <Button size="xs" disabled={busy} onClick={() => void handleExtract(true)} data-testid="glossary-commit-candidates">
-                  全部入库
+                  {tr('全部入库', 'Import All')}
                 </Button>
               )}
-              <Button size="xs" variant="ghost" onClick={() => setCandidates(null)}>收起</Button>
+              <Button size="xs" variant="ghost" onClick={() => setCandidates(null)}>{tr('收起', 'Collapse')}</Button>
             </div>
           </div>
           {candidates.length === 0 ? (
-            <p className="text-fg-muted">未从可编辑 .tex 源码中扫描到新的缩略语或宏定义。</p>
+            <p className="text-fg-muted">{tr('未从可编辑 .tex 源码中扫描到新的缩略语或宏定义。', 'No new acronyms or macros detected in editable .tex files.')}</p>
           ) : (
             <ul className="max-h-36 space-y-1 overflow-auto">
               {candidates.map((c, idx) => (
                 <li key={`${c.category}:${c.term}:${idx}`} className="flex items-center justify-between gap-1 rounded border border-line bg-panel px-1.5 py-1">
                   <div className="min-w-0">
                     <span className="font-medium text-fg-strong">{c.term}</span>
-                    <span className="ml-1 text-2xs text-fg-muted">[{CAT_LABELS[c.category]}] {c.definition}</span>
+                    <span className="ml-1 text-2xs text-fg-muted">[{catLabel(c.category, locale)}] {c.definition}</span>
                   </div>
                   {c.exists ? (
-                    <span className="shrink-0 text-2xs text-fg-muted">已在库</span>
+                    <span className="shrink-0 text-2xs text-fg-muted">{tr('已在库', 'In glossary')}</span>
                   ) : (
                     <Button
                       size="xs"
@@ -326,7 +338,7 @@ export function GlossaryPanel({
                       disabled={busy}
                       onClick={() => void handleAddCandidate(c)}
                     >
-                      收入
+                      {tr('收入', 'Add')}
                     </Button>
                   )}
                 </li>
@@ -342,18 +354,18 @@ export function GlossaryPanel({
             <select
               value={category}
               onChange={(e) => setCategory(e.target.value as GlossaryCategory)}
-              aria-label="条目类别"
+              aria-label={tr('条目类别', 'Entry category')}
               className="rounded border border-line bg-app px-1.5 py-1 text-xs"
             >
-              <option value="term">术语</option>
-              <option value="notation">符号</option>
-              <option value="acronym">缩略语</option>
+              <option value="term">{tr('术语', 'Term')}</option>
+              <option value="notation">{tr('符号', 'Notation')}</option>
+              <option value="acronym">{tr('缩略语', 'Acronym')}</option>
             </select>
             <input
               type="text"
               value={term}
               onChange={(e) => setTerm(e.target.value)}
-              placeholder="规范术语 / 缩写"
+              placeholder={tr('规范术语 / 缩写', 'Canonical term / acronym')}
               className="min-w-0 flex-1 rounded border border-line bg-app px-2 py-1 text-xs"
               data-testid="glossary-input-term"
             />
@@ -362,7 +374,7 @@ export function GlossaryPanel({
             type="text"
             value={symbol}
             onChange={(e) => setSymbol(e.target.value)}
-            placeholder="LaTeX 符号（可选，如 \mathcal{L}）"
+            placeholder={tr('LaTeX 符号（可选，如 \\mathcal{L}）', 'LaTeX symbol (optional, e.g. \\mathcal{L})')}
             className="w-full rounded border border-line bg-app px-2 py-1 text-xs"
             data-testid="glossary-input-symbol"
           />
@@ -370,7 +382,7 @@ export function GlossaryPanel({
             type="text"
             value={aliasesRaw}
             onChange={(e) => setAliasesRaw(e.target.value)}
-            placeholder="弃用别名（逗号分隔，投稿检查将标黄警告）"
+            placeholder={tr('弃用别名（逗号分隔，投稿检查将标黄警告）', 'Deprecated aliases (comma-separated; flagged in preflight)')}
             className="w-full rounded border border-line bg-app px-2 py-1 text-xs"
             data-testid="glossary-input-aliases"
           />
@@ -378,19 +390,19 @@ export function GlossaryPanel({
             type="text"
             value={definition}
             onChange={(e) => setDefinition(e.target.value)}
-            placeholder="含义与用法说明"
+            placeholder={tr('含义与用法说明', 'Definition and usage notes')}
             className="w-full rounded border border-line bg-app px-2 py-1 text-xs"
             data-testid="glossary-input-definition"
           />
           <div className="flex items-center justify-between gap-2">
             <label className="flex cursor-pointer items-center gap-1 text-xs text-fg-muted">
               <input type="checkbox" checked={enforce} onChange={(e) => setEnforce(e.target.checked)} className="accent-primary" />
-              投稿体检拦截弃用别名
+              {tr('投稿体检拦截弃用别名', 'Flag deprecated aliases in preflight')}
             </label>
             <div className="flex items-center gap-1">
-              <Button size="xs" variant="ghost" onClick={resetForm}>取消</Button>
+              <Button size="xs" variant="ghost" onClick={resetForm}>{tr('取消', 'Cancel')}</Button>
               <Button size="xs" disabled={busy || !term.trim()} onClick={() => void handleSave()} data-testid="glossary-save-btn">
-                <Check aria-hidden className="size-3" /> 保存
+                <Check aria-hidden className="size-3" /> {tr('保存', 'Save')}
               </Button>
             </div>
           </div>
@@ -399,21 +411,21 @@ export function GlossaryPanel({
 
       <div className="min-h-0 flex-1 overflow-auto p-2">
         {loading && entries.length === 0 ? (
-          <p className="text-fg-muted">正在读取术语表…</p>
+          <p className="text-fg-muted">{tr('正在读取术语表…', 'Loading glossary…')}</p>
         ) : visible.length === 0 ? (
-          <p className="text-fg-muted">暂无术语或符号条目。可点击上方「扫描提取」从源码收集，或手动「新增」。</p>
+          <p className="text-fg-muted">{tr('暂无术语或符号条目。可点击上方「扫描提取」从源码收集，或手动「新增」。', 'No glossary entries yet. Click Extract to scan source files, or Add manually.')}</p>
         ) : (
           <ul className="space-y-1.5">
             {visible.map((e) => (
               <li key={e.id} className="space-y-1 rounded border border-line bg-panel p-2" data-testid={`glossary-item-${e.id}`}>
                 <div className="flex items-center gap-1.5">
-                  <span className="rounded bg-sunken px-1.5 py-0.5 text-2xs text-fg-muted">{CAT_LABELS[e.category]}</span>
+                  <span className="rounded bg-sunken px-1.5 py-0.5 text-2xs text-fg-muted">{catLabel(e.category, locale)}</span>
                   <strong className="min-w-0 truncate text-fg-strong">{e.term}</strong>
                   {e.symbol && <code className="rounded bg-app px-1 py-0.5 font-mono text-2xs text-primary">{e.symbol}</code>}
                 </div>
                 {e.definition && <p className="text-fg-muted">{e.definition}</p>}
                 {e.aliases.length > 0 && (
-                  <p className="text-2xs text-warning">禁止别名：{e.aliases.join('、')}</p>
+                  <p className="text-2xs text-warning">{tr('禁止别名：', 'Forbidden aliases: ')}{e.aliases.join(tr('、', ', '))}</p>
                 )}
                 <div className="flex flex-wrap items-center gap-1 pt-0.5">
                   {onInsertText && (
@@ -421,9 +433,9 @@ export function GlossaryPanel({
                       size="xs"
                       variant="outline"
                       onClick={() => onInsertText(e.symbol || e.term)}
-                      title="插入到编辑器光标位置"
+                      title={tr('插入到编辑器光标位置', 'Insert at editor cursor')}
                     >
-                      <CornerDownLeft aria-hidden className="size-3" /> 插入
+                      <CornerDownLeft aria-hidden className="size-3" /> {tr('插入', 'Insert')}
                     </Button>
                   )}
                   {canEdit && (
@@ -436,10 +448,10 @@ export function GlossaryPanel({
                           e.enforce ? 'border-primary/40 bg-primary-soft text-primary' : 'border-line text-fg-muted',
                         )}
                       >
-                        {e.enforce ? '体检启用' : '体检关闭'}
+                        {e.enforce ? tr('体检启用', 'Enforced') : tr('体检关闭', 'Ignored')}
                       </button>
-                      <Button size="xs" variant="ghost" onClick={() => startEdit(e)}>编辑</Button>
-                      <Button size="xs" variant="ghost" className="text-danger" onClick={() => void handleDelete(e)} aria-label={`删除 ${e.term}`}>
+                      <Button size="xs" variant="ghost" onClick={() => startEdit(e)}>{tr('编辑', 'Edit')}</Button>
+                      <Button size="xs" variant="ghost" className="text-danger" onClick={() => void handleDelete(e)} aria-label={tr(`删除 ${e.term}`, `Delete ${e.term}`)}>
                         <Trash2 aria-hidden className="size-3" />
                       </Button>
                     </>

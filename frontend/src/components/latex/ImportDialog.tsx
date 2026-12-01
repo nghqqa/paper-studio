@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { latexApi } from '@/lib/api/latex'
+import { useI18n } from '@/lib/i18n'
 
 /**
  * 受限工程导入对话框（ZIP / Word 双模式，v0.6.8）：
@@ -37,6 +38,7 @@ export function ImportDialog({
   const [err, setErr] = useState('')
   const [creating, setCreating] = useState(false)
   const inputRef = useRef<HTMLInputElement | null>(null)
+  const { tr } = useI18n()
 
   if (!open) return null
 
@@ -66,7 +68,7 @@ export function ImportDialog({
         if (m.main_candidates.length === 1) setMain(m.main_candidates[0])
       }
     } catch (e) {
-      setErr(e instanceof Error ? e.message : '上传失败')
+      setErr(e instanceof Error ? e.message : tr('上传失败', 'Upload failed'))
     } finally {
       setStaging(false)
     }
@@ -85,7 +87,7 @@ export function ImportDialog({
       reset()
       onCreated(m.id)
     } catch (e) {
-      setErr(e instanceof Error ? e.message : '创建失败')
+      setErr(e instanceof Error ? e.message : tr('创建失败', 'Creation failed'))
     } finally {
       setCreating(false)
     }
@@ -99,7 +101,7 @@ export function ImportDialog({
   return (
     <div
       role="dialog"
-      aria-label={mode === 'docx' ? '导入 Word 论文' : '导入 LaTeX 工程（ZIP）'}
+      aria-label={mode === 'docx' ? tr('导入 Word 论文', 'Import Word Document') : tr('导入 LaTeX 工程（ZIP）', 'Import LaTeX Project (ZIP)')}
       data-testid="import-dialog"
       className="fixed inset-0 z-popover grid place-items-center bg-black/50 px-4"
       onClick={(e) => {
@@ -109,9 +111,9 @@ export function ImportDialog({
       <div className="w-full max-w-lg rounded-xl bg-panel p-6 shadow-md">
         <div className="flex items-center gap-2">
           <h2 className="text-lg font-semibold text-fg-strong">
-            {mode === 'docx' ? '导入 Word 论文' : '导入 LaTeX 工程（ZIP）'}
+            {mode === 'docx' ? tr('导入 Word 论文', 'Import Word Document') : tr('导入 LaTeX 工程（ZIP）', 'Import LaTeX Project (ZIP)')}
           </h2>
-          <span className="ml-auto flex gap-1" role="tablist" aria-label="导入类型">
+          <span className="ml-auto flex gap-1" role="tablist" aria-label={tr('导入类型', 'Import type')}>
             {(['zip', 'docx'] as const).map((m) => (
               <button
                 key={m}
@@ -120,7 +122,7 @@ export function ImportDialog({
                 onClick={() => switchMode(m)}
                 data-testid={`import-mode-${m}`}
               >
-                {m === 'zip' ? 'ZIP 工程' : 'Word 文档'}
+                {m === 'zip' ? tr('ZIP 工程', 'ZIP Project') : tr('Word 文档', 'Word Document')}
               </button>
             ))}
           </span>
@@ -128,13 +130,17 @@ export function ImportDialog({
 
         {mode === 'zip' ? (
           <p className="mt-1 text-xs text-fg-muted">
-            上传 .zip（≤50MB，解压 ≤200MB / ≤500 文件）。不执行脚本、不联网装包；
-            缺宏包或语法错误可在工作台诊断。含 .documentclass 的 .tex 为主文件候选；多个候选时请选择。
+            {tr(
+              '上传 .zip（≤50MB，解压 ≤200MB / ≤500 文件）。不执行脚本、不联网装包； 缺宏包或语法错误可在工作台诊断。含 .documentclass 的 .tex 为主文件候选；多个候选时请选择。',
+              'Upload a .zip (≤50MB; extracted ≤200MB / ≤500 files). No scripts executed or remote packages installed; missing packages or syntax errors can be diagnosed in the workbench. .tex files with \\documentclass are main-file candidates.',
+            )}
           </p>
         ) : (
           <p className="mt-1 text-xs text-fg-muted">
-            上传 .docx（≤25MB），pandoc 转换为 LaTeX：公式与正文转为 LaTeX 语义，样式/页眉页脚/自动编号不保留；
-            转换后请在工作台编译并按诊断修正。中文论文自动使用 ctexart + xelatex。
+            {tr(
+              '上传 .docx（≤25MB），pandoc 转换为 LaTeX：公式与正文转为 LaTeX 语义，样式/页眉页脚/自动编号不保留； 转换后请在工作台编译并按诊断修正。中文论文自动使用 ctexart + xelatex。',
+              'Upload a .docx (≤25MB) to convert via pandoc: equations and body become LaTeX semantics while styles, headers/footers, and auto-numbering are not preserved. Compile and fix any diagnostics in the workbench. Chinese manuscripts automatically use ctexart + xelatex.',
+            )}
           </p>
         )}
 
@@ -150,9 +156,11 @@ export function ImportDialog({
             />
             {err && <p className="text-sm text-danger" data-testid="import-err">{err}</p>}
             <div className="flex justify-end gap-2">
-              <Button variant="ghost" onClick={() => onOpenChange(false)}>取消</Button>
+              <Button variant="ghost" onClick={() => onOpenChange(false)}>{tr('取消', 'Cancel')}</Button>
               <Button onClick={doUpload} disabled={!file || staging} data-testid="import-upload">
-                {staging ? (mode === 'docx' ? '转换中…' : '上传校验中…') : (mode === 'docx' ? '上传并转换' : '上传并预览')}
+                {staging
+                  ? (mode === 'docx' ? tr('转换中…', 'Converting…') : tr('上传校验中…', 'Uploading & validating…'))
+                  : (mode === 'docx' ? tr('上传并转换', 'Upload & Convert') : tr('上传并预览', 'Upload & Preview'))}
               </Button>
             </div>
           </div>
@@ -167,7 +175,7 @@ export function ImportDialog({
               ))}
             </div>
             {staged.skipped.length > 0 && (
-              <p className="text-xs text-fg-muted">已跳过系统垃圾文件：{staged.skipped.join('、')}</p>
+              <p className="text-xs text-fg-muted">{tr(`已跳过系统垃圾文件：${staged.skipped.join('、')}`, `Skipped system files: ${staged.skipped.join(', ')}`)}</p>
             )}
             {staged.warnings && staged.warnings.length > 0 && (
               <ul className="text-xs text-warning">
@@ -179,13 +187,13 @@ export function ImportDialog({
             {staged.excluded.length > 0 && (
               <ul className="text-xs text-warning">
                 {staged.excluded.map((x, i) => (
-                  <li key={i}>· {x.path}：{x.reason}</li>
+                  <li key={i}>{tr(`· ${x.path}：${x.reason}`, `· ${x.path}: ${x.reason}`)}</li>
                 ))}
               </ul>
             )}
             {mode === 'zip' && (
               <label className="block text-sm">
-                主文件
+                {tr('主文件', 'Main file')}
                 <select
                   className="mt-1 w-full rounded-md border border-border bg-app px-2 py-1.5"
                   value={main}
@@ -194,7 +202,7 @@ export function ImportDialog({
                 >
                   {!main && (
                     <option value="" disabled>
-                      请选择主文件（多个候选时人工确认）
+                      {tr('请选择主文件（多个候选时人工确认）', 'Select main file (multiple candidates found)')}
                     </option>
                   )}
                   {staged.main_candidates.map((c) => (
@@ -204,7 +212,7 @@ export function ImportDialog({
               </label>
             )}
             <label className="block text-sm">
-              编译引擎{mode === 'docx' && staged.cjk ? '（已按中文检测推荐 xelatex）' : ''}
+              {tr('编译引擎', 'Compiler engine')}{mode === 'docx' && staged.cjk ? tr('（已按中文检测推荐 xelatex）', ' (xelatex recommended for CJK)') : ''}
               <select
                 className="mt-1 w-full rounded-md border border-border bg-app px-2 py-1.5"
                 value={engine}
@@ -212,24 +220,24 @@ export function ImportDialog({
                 data-testid="import-engine"
               >
                 <option value="pdflatex">pdflatex</option>
-                <option value="xelatex">xelatex（中文推荐）</option>
+                <option value="xelatex">{tr('xelatex（中文推荐）', 'xelatex (recommended for CJK)')}</option>
               </select>
             </label>
             <label className="block text-sm">
-              项目名称（可选）
+              {tr('项目名称（可选）', 'Project title (optional)')}
               <input
                 className="mt-1 w-full rounded-md border border-border bg-app px-2 py-1.5"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder={mode === 'docx' ? '导入的 Word 论文' : '导入的 LaTeX 工程'}
+                placeholder={mode === 'docx' ? tr('导入的 Word 论文', 'Imported Word paper') : tr('导入的 LaTeX 工程', 'Imported LaTeX project')}
                 data-testid="import-title"
               />
             </label>
             {err && <p className="text-sm text-danger" data-testid="import-err">{err}</p>}
             <div className="flex justify-end gap-2">
-              <Button variant="ghost" onClick={() => { reset(); onOpenChange(false) }}>取消</Button>
+              <Button variant="ghost" onClick={() => { reset(); onOpenChange(false) }}>{tr('取消', 'Cancel')}</Button>
               <Button onClick={doCreate} disabled={(mode === 'zip' && !main) || creating} data-testid="import-create">
-                {creating ? '创建中…' : '创建项目'}
+                {creating ? tr('创建中…', 'Creating…') : tr('创建项目', 'Create project')}
               </Button>
             </div>
           </div>

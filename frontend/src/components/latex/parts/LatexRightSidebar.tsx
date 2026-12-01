@@ -4,6 +4,7 @@ import { LibraryPanel } from '@/components/paper/LibraryPanel'
 import { ProposalPanel } from '@/components/paper/ProposalPanel'
 import type { AnchorLike, ApplyOutcome } from '@/components/paper/proposalApply'
 import type { FixVerification } from '@/lib/api/paperProposals'
+import { useI18n } from '@/lib/i18n'
 import { CommentsSidebar } from '../CommentsSidebar'
 import { RebuttalPanel } from '../../rebuttal/RebuttalPanel'
 import type { LatexSideTab } from './LatexTopBar'
@@ -56,6 +57,7 @@ export function LatexRightSidebar({
   locateProposal: (anchor: AnchorLike & { file: string }) => void
   verifyProposalFix?: (proposalId: string) => Promise<FixVerification>
 }) {
+  const { tr } = useI18n()
   const [width, setWidth] = useState(() => {
     try {
       const v = Number(window.localStorage.getItem(WIDTH_KEY))
@@ -121,10 +123,10 @@ export function LatexRightSidebar({
         <div
           className="absolute inset-y-0 left-0 hidden w-1.5 -translate-x-1/2 cursor-col-resize hover:bg-primary/30 md:block"
           onPointerDown={onResizeStart}
-          title="拖拽调整侧栏宽度"
+          title={tr('拖拽调整侧栏宽度', 'Drag to resize sidebar')}
           role="separator"
           aria-orientation="vertical"
-          aria-label="调整侧栏宽度"
+          aria-label={tr('调整侧栏宽度', 'Resize sidebar')}
         />
         {onClose && (
           <div className="flex items-center justify-end border-b border-line px-2 py-1 md:hidden">
@@ -132,7 +134,7 @@ export function LatexRightSidebar({
               type="button"
               className="rounded p-1 text-fg-muted hover:bg-hover hover:text-fg"
               onClick={onClose}
-              aria-label="关闭侧栏"
+              aria-label={tr('关闭侧栏', 'Close sidebar')}
             >
               <X aria-hidden className="size-4" />
             </button>

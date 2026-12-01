@@ -3,6 +3,7 @@ import * as SheetPrimitive from '@radix-ui/react-dialog'
 import { cva, type VariantProps } from 'class-variance-authority'
 import { X } from 'lucide-react'
 import { useIsDesktop } from '@/hooks/useMisc'
+import { useI18n } from '@/lib/i18n'
 import { FOCUS_RING, TRANSITION_COLOR, cn } from '@/lib/utils'
 import { useFocusReturn } from './focus-return'
 
@@ -62,6 +63,7 @@ interface SheetContentProps extends React.ComponentProps<typeof SheetPrimitive.C
 }
 
 function SheetContent({ side = 'right', className, children, hideClose, handle, onEscapeKeyDown, ...props }: SheetContentProps) {
+  const { tr } = useI18n()
   const showHandle = handle ?? side === 'bottom'
   const showClose = !(hideClose ?? side === 'bottom')
   const focusReturn = useFocusReturn(props)
@@ -88,7 +90,7 @@ function SheetContent({ side = 'right', className, children, hideClose, handle, 
           <SheetPrimitive.Close
             data-slot="sheet-close"
             className={cn('absolute right-2 top-2 inline-flex size-sm-control items-center justify-center rounded-sm text-fg-muted hover:bg-hover hover:text-fg-strong max-md:size-touch', FOCUS_RING, TRANSITION_COLOR)}
-            aria-label="关闭"
+            aria-label={tr('关闭', 'Close')}
           >
             <X className="size-4" aria-hidden />
           </SheetPrimitive.Close>

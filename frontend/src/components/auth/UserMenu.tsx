@@ -17,12 +17,12 @@ import { signOut } from './session'
 export function UserMenu({ className }: { className?: string }) {
   const status = useStudio((s) => s.authStatus)
   const user = useStudio((s) => s.user)
-  const { toggleLocale, t } = useI18n()
+  const { toggleLocale, t, tr } = useI18n()
   if (status === 'off' || status === 'unknown') return null
   if (status === 'anon' || !user) {
     return (
       <a href="#/login" className={cn('text-xs text-primary underline-offset-2 hover:underline', className)} data-testid="topbar-login">
-        登录
+        {tr('登录', 'Sign In')}
       </a>
     )
   }
@@ -38,7 +38,7 @@ export function UserMenu({ className }: { className?: string }) {
             FOCUS_RING,
             className,
           )}
-          aria-label={`账号：${user.email}`}
+          aria-label={tr(`账号：${user.email}`, `Account: ${user.email}`)}
           data-slot="UserMenu"
           data-testid="user-menu"
         >
@@ -56,24 +56,24 @@ export function UserMenu({ className }: { className?: string }) {
           {user.is_superuser && (
             <div className="mt-1 inline-flex items-center gap-1 rounded-sm bg-primary-soft px-1.5 py-0.5 text-2xs font-medium text-primary-text">
               <ShieldCheck className="size-3" aria-hidden />
-              管理员
+              {tr('管理员', 'Admin')}
             </div>
           )}
         </div>
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => { window.location.hash = '/account' }} data-testid="user-menu-account">
           <UserRoundCog className="size-4 text-fg-muted" aria-hidden />
-          个人资料…
+          {tr('个人资料…', 'Profile & Settings…')}
         </DropdownMenuItem>
         {user.is_superuser && (
           <DropdownMenuItem onSelect={() => { window.location.hash = '/admin' }} data-testid="user-menu-admin">
             <Building2 className="size-4 text-fg-muted" aria-hidden />
-            平台管理…
+            {tr('平台管理…', 'Admin Console…')}
           </DropdownMenuItem>
         )}
         <DropdownMenuItem onSelect={() => { window.location.hash = '/account?tab=security' }} data-testid="user-menu-password">
           <KeyRound className="size-4 text-fg-muted" aria-hidden />
-          修改密码…
+          {tr('修改密码…', 'Change Password…')}
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => toggleLocale()} data-testid="user-menu-locale">
           <Languages className="size-4 text-fg-muted" aria-hidden />
@@ -81,7 +81,7 @@ export function UserMenu({ className }: { className?: string }) {
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => void signOut()} data-testid="user-menu-logout">
           <LogOut className="size-4 text-fg-muted" aria-hidden />
-          退出登录
+          {tr('退出登录', 'Sign Out')}
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

@@ -1,3 +1,5 @@
+import { tr } from './i18n'
+
 export type ColumnHighlightMode = 'none' | 'max' | 'min'
 
 export interface ParsedDelimitedTable {
@@ -139,7 +141,7 @@ export function generateBooktabsLatex(opts: BooktabsOptions): string {
     headers,
     rows,
     modes = headers.map(() => 'none' as ColumnHighlightMode),
-    caption = '实验结果对比（最优加粗，次优下划线）。',
+    caption = tr('实验结果对比（最优加粗，次优下划线）。', 'Experimental results comparison (best in bold, second best underlined).'),
     label = 'tab:results',
     boldBest = true,
     underlineSecond = true,

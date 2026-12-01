@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { SyncTexTarget } from '@/components/pdf/LatexPdfViewer'
 import { latexApi } from '@/lib/api/latex'
+import { tr } from '@/lib/i18n'
 import { errText } from './useLatexSession'
 
 export function useLatexSyncTex({
@@ -49,7 +50,7 @@ export function useLatexSyncTex({
       setPreviewScroll({ page: r.page, xPt: r.x, yPt: r.y, nonce: Date.now() })
       flashLocate('')
     } catch (e) {
-      flashLocate(`PDF 定位失败：${errText(e)}`)
+      flashLocate(tr(`PDF 定位失败：${errText(e)}`, `SyncTeX locate failed: ${errText(e)}`))
     }
   }, [pid, previewBuildId, active, cursorLine, building, flashLocate])
 

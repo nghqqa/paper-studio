@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { CITATION_STYLE_LABELS, type CitationStyle } from '@/components/paper/library/types'
+import { citationStyleLabel, type CitationStyle } from '@/components/paper/library/types'
 import type { AnchorLike, ApplyOutcome } from '@/components/paper/proposalApply'
 import { libraryApi, type LibraryEntry } from '@/lib/api/library'
 import { bridgeAlive, refreshDocKey, runRefsTaskAuto } from '@/lib/api/refsPlugin'
 import type { WordRenumberResult } from '@/lib/api/word'
+import { getLocale, tr } from '@/lib/i18n'
 import { mergeCitationBrackets } from './citationBrackets'
 
 const ASSISTANT_SOURCE = 'paper-studio-assistant'
@@ -81,11 +82,16 @@ export function useWordRefsBridge({
 
   const requireReady = useCallback(() => {
     if (!docKey) {
-      setBridgeError('编辑器会话未就绪（缺少文档会话键），请重开工程后再试')
+      setBridgeError(tr('编辑器会话未就绪（缺少文档会话键），请重开工程后再试', 'Editor session not ready (missing doc key); please reopen the project and retry'))
       return false
     }
     if (!effectiveReady) {
-      setBridgeError('文献桥插件未就绪（未收到编辑器插件心跳）。请确认：①使用可编辑账号 ②编辑器已完全加载 ③点「重试探测」。生产部署首次加载后刷新一次页面即可。')
+      setBridgeError(
+        tr(
+          '文献桥插件未就绪（未收到编辑器插件心跳）。请确认：①使用可编辑账号 ②编辑器已完全加载 ③点「重试探测」。生产部署首次加载后刷新一次页面即可。',
+          'Reference bridge plugin not ready (no heartbeat). Please verify: (1) editable account, (2) editor fully loaded, (3) click Retry. On first production load, refresh the page once.',
+        ),
+      )
       return false
     }
     return true
@@ -103,7 +109,7 @@ export function useWordRefsBridge({
           .map((r) => bib.labels[r] ?? '')
           .filter(Boolean)
           .join(', ')
-        if (!label) throw new Error('参考文献渲染为空')
+        if (!label) throw new Error(tr('参考文献渲染为空', 'Rendered bibliography is empty'))
         if (superscript) label = mergeCitationBrackets(label)
         const res = await runRefsTaskAuto<{ mode?: string }>(
           pid,
@@ -113,7 +119,12 @@ export function useWordRefsBridge({
           { rids, label, superscript },
         )
         setMode(res.mode === 'plain' ? 'plain' : 'sdt')
-        setBibMessage(`已插入引用 ${label}（写完一段后点「更新文末参考文献」同步文末列表）`)
+        setBibMessage(
+          tr(
+            `已插入引用 ${label}（写完一段后点「更新文末参考文献」同步文末列表）`,
+            `Inserted citation ${label} (click "Update Bibliography" to sync the reference list)`,
+          ),
+        )
       } catch (e) {
         setBridgeError(e instanceof Error ? e.message : String(e))
       }
@@ -137,12 +148,12 @@ export function useWordRefsBridge({
       )
       const numbers = collected.numbers ?? []
       const appearOrder = collected.appear_order ?? numbers
-      if (!numbers.length) throw new Error('文中没有引用标记 [n]（插入引用后可更新参考文献表）')
+      if (!numbers.length) throw new Error(tr('文中没有引用标记 [n]（插入引用后可更新参考文献表）', 'No citation markers [n] found in document (insert citations first to update bibliography)'))
       const reg = await libraryApi.registerCitations(pid, [])
       const order = reg.order ?? []
       const cited = order.filter((_, i) => numbers.includes(i + 1))
       const stale = numbers.filter((n) => n < 1 || n > order.length)
-      if (!cited.length) throw new Error('扫描到引用编号但在文献库中找不到对应条目——请检查编号或重新插入引用')
+      if (!cited.length) throw new Error(tr('扫描到引用编号但在文献库中找不到对应条目——请检查编号或重新插入引用', 'Citation numbers found in document do not match any library entries — check numbers or reinsert citations'))
       const bib = await libraryApi.bibliography(pid, cited, citationStyle)
       const numOf = new Map<string, number>()
       order.forEach((rid, i) => numOf.set(rid, i + 1))
@@ -161,8 +172,11 @@ export function useWordRefsBridge({
       }
       if (inverted) {
         warnings.push(
-          `检测到顺序标引倒置：正文引用首次出现顺序为 [${appearOrder.join(',')}]，与编号升序不符——` +
-            '顺序编码制要求编号按首次出现顺序递增，请检查引用位置或重新插入引用',
+          tr(
+            `检测到顺序标引倒置：正文引用首次出现顺序为 [${appearOrder.join(',')}]，与编号升序不符——` +
+              '顺序编码制要求编号按首次出现顺序递增，请检查引用位置或重新插入引用',
+            `Out-of-order citations detected: first appearance order is [${appearOrder.join(',')}], not ascending — sequential numbering requires ascending order of appearance; check positions or renumber`,
+          ),
         )
       }
       const uniq = [...new Set(numbers)].sort((a, b) => a - b)
@@ -171,17 +185,27 @@ export function useWordRefsBridge({
         if (!uniq.includes(n)) missing.push(n)
       }
       if (missing.length) {
-        const missingText = missing.length <= 5 ? `[${missing.join('],[')}]` : `${missing.length} 个编号`
-        warnings.push(`检测到编号断号：正文缺少 ${missingText}——对应引用可能已被删除但正文未同步，请检查引用标记`)
+        const missingText = missing.length <= 5 ? `[${missing.join('],[')}]` : tr(`${missing.length} 个编号`, `${missing.length} numbers`)
+        warnings.push(
+          tr(
+            `检测到编号断号：正文缺少 ${missingText}——对应引用可能已被删除但正文未同步，请检查引用标记`,
+            `Gap in citation numbering: missing ${missingText} — corresponding citations may have been deleted without syncing; check citation markers`,
+          ),
+        )
       }
       setBibWarnings(warnings)
       const staleText =
         stale.length === 0
           ? ''
           : stale.length <= 3
-            ? `；忽略失效标记 [${stale.join(',')}]`
-            : `；忽略失效标记 ${stale.length} 处（多为模板示例文字，无对应文献）`
-      setBibMessage(`已更新参考文献表：识别 ${numbers.length} 处引用标记 → 收录 ${cited.length} 条${staleText}`)
+            ? tr(`；忽略失效标记 [${stale.join(',')}]`, `; ignored invalid markers [${stale.join(',')}]`)
+            : tr(`；忽略失效标记 ${stale.length} 处（多为模板示例文字，无对应文献）`, `; ignored ${stale.length} invalid markers (likely template placeholders without library entries)`)
+      setBibMessage(
+        tr(
+          `已更新参考文献表：识别 ${numbers.length} 处引用标记 → 收录 ${cited.length} 条${staleText}`,
+          `Updated bibliography: found ${numbers.length} citation markers → included ${cited.length} entries${staleText}`,
+        ),
+      )
     } catch (e) {
       setBridgeError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -203,7 +227,12 @@ export function useWordRefsBridge({
         'strip-bib-markers',
         {},
       )
-      setBibMessage(`已清理参考文献托管标记（${res.removed ?? 0} 个），${res.entries ?? 0} 条文献条目原样保留——定稿版不再带平台标记`)
+      setBibMessage(
+        tr(
+          `已清理参考文献托管标记（${res.removed ?? 0} 个），${res.entries ?? 0} 条文献条目原样保留——定稿版不再带平台标记`,
+          `Stripped ${res.removed ?? 0} managed bibliography marker(s); ${res.entries ?? 0} entries preserved as plain text — ready for final submission`,
+        ),
+      )
     } catch (e) {
       setBridgeError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -220,13 +249,16 @@ export function useWordRefsBridge({
       const res = await onRenumberCitations(style)
       if (!res) return null
       setBibWarnings(res.warnings ?? [])
+      const styleLabel = citationStyleLabel(style ?? 'gb-t-7714-2015', getLocale()).replace(/（默认）| \(Default\)/, '')
       setBibMessage(
         res.changed
-          ? `已按出现顺序重排 ${Object.keys(res.mapping).length} 处引用编号` +
-              (res.rebuilt_block
-                ? `，托管参考文献表已按「${CITATION_STYLE_LABELS[style ?? 'gb-t-7714-2015'].replace('（默认）', '')}」样式重建`
-                : '')
-          : '引用已按出现顺序排列，无需修改。',
+          ? tr(
+              `已按出现顺序重排 ${Object.keys(res.mapping).length} 处引用编号` +
+                (res.rebuilt_block ? `，托管参考文献表已按「${styleLabel}」样式重建` : ''),
+              `Renumbered ${Object.keys(res.mapping).length} citation(s) by appearance order` +
+                (res.rebuilt_block ? `; managed bibliography rebuilt in "${styleLabel}" style` : ''),
+            )
+          : tr('引用已按出现顺序排列，无需修改。', 'Citations are already in appearance order; no changes needed.'),
       )
       return res
     },
@@ -251,7 +283,12 @@ export function useWordRefsBridge({
         if (reason === 'not_found' || msg.includes('not_found')) return { ok: false, reason: 'not_found' }
         if (reason === 'ambiguous' || msg.includes('ambiguous')) return { ok: false, reason: 'ambiguous' }
         if (reason === 'multi_paragraph') {
-          setBridgeError('该提案原文跨段落（可能含公式/表格结构），已拒绝整段纯文本覆盖——请按单段选中后分别润色，或在正文中手动调整')
+          setBridgeError(
+            tr(
+              '该提案原文跨段落（可能含公式/表格结构），已拒绝整段纯文本覆盖——请按单段选中后分别润色，或在正文中手动调整',
+              'Original text spans multiple paragraphs (may contain equations or tables); plain-text replacement blocked — select a single paragraph or edit directly in the document',
+            ),
+          )
           return { ok: false, reason: 'not_found' }
         }
         setBridgeError(msg)

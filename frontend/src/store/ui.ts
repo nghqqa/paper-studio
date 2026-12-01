@@ -1,3 +1,4 @@
+import { tr } from '@/lib/i18n'
 import type { RegistrationMode } from '@/types/org'
 import type { Slice } from './types'
 
@@ -73,7 +74,7 @@ export const uiSlice: Slice<UiSlice> = (set, get) => ({
     set({ metaError: null })
     try {
       const r = await fetch('/api/meta', { cache: 'no-store' })
-      if (!r.ok) throw new Error('工作区配置加载失败')
+      if (!r.ok) throw new Error(tr('工作区配置加载失败', 'Failed to load workspace configuration'))
       const m = (await r.json()) as {
         product: string
         docx_export: boolean
@@ -88,7 +89,7 @@ export const uiSlice: Slice<UiSlice> = (set, get) => ({
         }
         contact?: { email?: string; wechat?: string; note?: string }
       }
-      if (m.product !== 'paper') throw new Error('工作区配置不完整')
+      if (m.product !== 'paper') throw new Error(tr('工作区配置不完整', 'Incomplete workspace configuration'))
       const regMode = m.registration?.mode
       set({
         product: 'paper',
@@ -98,7 +99,7 @@ export const uiSlice: Slice<UiSlice> = (set, get) => ({
         demoMode: Boolean(m.demo_mode),
         oidc: {
           enabled: Boolean(m.oidc?.enabled),
-          label: (m.oidc?.label || '机构单点登录 (SSO)').trim(),
+          label: (m.oidc?.label || tr('机构单点登录 (SSO)', 'Organization SSO')).trim(),
         },
         registrationPolicy: {
           mode: regMode === 'invite_only' || regMode === 'closed' ? regMode : 'open',
@@ -112,7 +113,7 @@ export const uiSlice: Slice<UiSlice> = (set, get) => ({
         },
       })
     } catch {
-      set({ metaError: '暂时无法连接工作区，请检查服务后重试。' })
+      set({ metaError: tr('暂时无法连接工作区，请检查服务后重试。', 'Unable to connect to workspace. Please check the server and retry.') })
     }
   },
 

@@ -8,7 +8,8 @@ import { PageHeader } from '@/components/ui/page-header'
 import { useIsDesktop } from '@/hooks/useMisc'
 import { SkipLink } from '@/components/ui/skip-link'
 import { FOCUS_RING, cn, touchHit } from '@/lib/utils'
-import { BRAND_NAME, pageTitle } from '@/lib/brand'
+import { pageTitle } from '@/lib/brand'
+import { brandName, useI18n } from '@/lib/i18n'
 
 /**
  * 非工作台页面容器（05 §3.1 / §4）：顶栏 h-topbar（返回 · 品牌 · 右侧动作 · 用户菜单）+ 居中 --max-page 内容列
@@ -66,7 +67,7 @@ export function PageChrome({
   actions,
   topbarActions,
   backHref = '#/',
-  backLabel = '返回项目',
+  backLabel,
   anonymous,
   width = 'page',
   footer,
@@ -74,18 +75,21 @@ export function PageChrome({
   headerChildren,
   children,
 }: PageChromeProps) {
+  const { locale, tr } = useI18n()
   const isDesktop = useIsDesktop()
-  const docTitle = documentTitle ?? (typeof title === 'string' ? title : BRAND_NAME)
+  const resolvedBackLabel = backLabel ?? tr('返回项目', 'Back to Papers')
+  const brand = brandName(locale)
+  const docTitle = documentTitle ?? (typeof title === 'string' ? title : brand)
   useEffect(() => {
-    document.title = pageTitle(docTitle)
-  }, [docTitle])
+    document.title = pageTitle(docTitle, locale)
+  }, [docTitle, locale])
   return (
     <div data-slot="page" data-testid={`page-${name}`} className="flex h-dvh flex-col bg-app text-fg">
       <SkipLink />
       <header className="flex h-topbar shrink-0 items-center gap-2 border-b border-border bg-panel px-2 md:px-4" data-testid={`${name}-topbar`}>
         {backHref && (
           <Button asChild variant="ghost" size={isDesktop ? 'icon-md' : 'icon-sm'} className="shrink-0">
-            <a href={backHref} aria-label={backLabel} data-testid={`${name}-back`}>
+            <a href={backHref} aria-label={resolvedBackLabel} data-testid={`${name}-back`}>
               <ArrowLeft aria-hidden />
             </a>
           </Button>
@@ -97,11 +101,11 @@ export function PageChrome({
             FOCUS_RING, 'inline-flex items-center justify-center gap-2 rounded-sm px-2 text-link',
             isDesktop ? 'h-md-control min-w-md-control' : 'h-sm-control min-w-sm-control',
           )}
-          aria-label={`${BRAND_NAME}首页`}
+          aria-label={tr(`${brand}首页`, `${brand} Home`)}
           data-testid={`${name}-home`}
         >
           <img src="/logo-mark.svg" alt="" aria-hidden className="size-6 rounded-sm" />
-          <span className="hidden text-sm font-semibold text-fg-strong sm:inline">{BRAND_NAME}</span>
+          <span className="hidden text-sm font-semibold text-fg-strong sm:inline">{brand}</span>
         </a>
         <div className="ml-auto flex items-center gap-1">
           {topbarActions}

@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { useIsDesktop } from '@/hooks/useMisc'
 import { readHashShareToken, stashShareToken } from '@/lib/hash'
 import { pageTitle } from '@/lib/brand'
+import { getLocale, tr as staticTr, useI18n } from '@/lib/i18n'
 import { useStudio } from '@/store'
 
 type Outcome = { kind: 'done'; pid: string } | { kind: 'failed'; text: string }
@@ -19,14 +20,15 @@ type Phase = { kind: 'missing' } | { kind: 'anon' } | { kind: 'accepting' } | Ou
  * 挂点在 App.tsx（共享文件，由集成接入：hash 以 #/share/ 开头时渲染本页而非壳）。
  */
 export function ShareAccept() {
+  const { locale, tr } = useI18n()
   const status = useStudio((s) => s.authStatus)
   const acceptShare = useStudio((s) => s.acceptShare)
   const [token] = useState(() => readHashShareToken())
   const [outcome, setOutcome] = useState<Outcome | null>(null)
 
   useEffect(() => {
-    document.title = pageTitle('领取协作邀请')
-  }, [])
+    document.title = pageTitle(staticTr('领取协作邀请', 'Accept Collaboration Invite', locale), locale)
+  }, [locale])
 
   useEffect(() => {
     if (!token || (status !== 'authed' && status !== 'off')) return
@@ -40,7 +42,7 @@ export function ShareAccept() {
         await s.loadProjects()
         await s.openProject(pid)
       } else {
-        setOutcome({ kind: 'failed', text: useStudio.getState().authError ?? '领取失败' })
+        setOutcome({ kind: 'failed', text: useStudio.getState().authError ?? staticTr('领取失败', 'Failed to accept invite', getLocale()) })
       }
     })()
     return () => {
@@ -54,10 +56,10 @@ export function ShareAccept() {
     <AuthFrame data-slot="ShareAccept" data-testid="share-accept">
       <div className="flex items-center gap-2 text-fg-muted">
         <Link2 className="size-4" aria-hidden />
-        <span className="text-xs font-medium tracking-wide uppercase">协作邀请</span>
+        <span className="text-xs font-medium tracking-wide uppercase">{tr('协作邀请', 'Collaboration Invite')}</span>
       </div>
-      <h1 className="mt-2 text-2xl font-semibold tracking-tight text-fg-strong">加入项目</h1>
-      <p className="mt-1 text-sm text-fg-muted">合作者邀请你加入论文项目；领取后即可按获授权限参与写作或审阅。</p>
+      <h1 className="mt-2 text-2xl font-semibold tracking-tight text-fg-strong">{tr('加入项目', 'Join Paper Project')}</h1>
+      <p className="mt-1 text-sm text-fg-muted">{tr('合作者邀请你加入论文项目；领取后即可按获授权限参与写作或审阅。', 'You have been invited to collaborate on a paper project. Accept to write or review according to your assigned role.')}</p>
       <div className="mt-5">
         <Body phase={phase} token={token} />
       </div>
@@ -66,11 +68,12 @@ export function ShareAccept() {
 }
 
 function Body({ phase, token }: { phase: Phase; token: string | null }) {
+  const { tr } = useI18n()
   const desktop = useIsDesktop()
   const size = desktop ? 'lg' : 'xl'
   const home = (
     <Button variant="secondary" size={size} className="w-full" asChild>
-      <a href="#/" data-testid="share-accept-home">返回工作台</a>
+      <a href="#/" data-testid="share-accept-home">{tr('返回工作台', 'Back to Workspace')}</a>
     </Button>
   )
   switch (phase.kind) {
@@ -79,7 +82,7 @@ function Body({ phase, token }: { phase: Phase; token: string | null }) {
         <div className="flex flex-col gap-4" data-testid="share-accept-missing">
           <Alert variant="danger">
             <CircleAlert aria-hidden />
-            链接不完整，请向项目所有者重新索取完整分享链接。
+            {tr('链接不完整，请向项目所有者重新索取完整分享链接。', 'Incomplete link. Please ask the project owner for the full share link.')}
           </Alert>
           {home}
         </div>
@@ -87,7 +90,7 @@ function Body({ phase, token }: { phase: Phase; token: string | null }) {
     case 'anon':
       return (
         <div className="flex flex-col gap-4" data-testid="share-accept-anon">
-          <p className="text-sm text-fg">登录后即可加入该项目；登录完成会自动回到此链接继续领取。</p>
+          <p className="text-sm text-fg">{tr('登录后即可加入该项目；登录完成会自动回到此链接继续领取。', 'Sign in to join this paper project. You will return here automatically to accept.')}</p>
           <Button asChild size="xl" className="w-full">
             <a
               href="#/login"
@@ -96,7 +99,7 @@ function Body({ phase, token }: { phase: Phase; token: string | null }) {
                 if (token) stashShareToken(token)
               }}
             >
-              登录 / 注册
+              {tr('登录 / 注册', 'Sign In / Register')}
             </a>
           </Button>
         </div>
@@ -105,14 +108,14 @@ function Body({ phase, token }: { phase: Phase; token: string | null }) {
       return (
         <p role="status" className="flex items-center gap-2 text-sm text-fg-muted" data-testid="share-accept-busy">
           <Loader2 className="size-4 animate-spin motion-reduce:animate-none" aria-hidden />
-          正在领取，请稍候…
+          {tr('正在领取，请稍候…', 'Accepting invite, please wait…')}
         </p>
       )
     case 'done':
       return (
         <p role="status" className="flex items-center gap-2 text-sm text-fg-muted" data-testid="share-accept-done">
           <Loader2 className="size-4 animate-spin motion-reduce:animate-none" aria-hidden />
-          已加入项目「{phase.pid}」，正在打开…
+          {tr(`已加入项目「${phase.pid}」，正在打开…`, `Joined project "${phase.pid}". Opening…`)}
         </p>
       )
     case 'failed':
@@ -120,7 +123,7 @@ function Body({ phase, token }: { phase: Phase; token: string | null }) {
         <div className="flex flex-col gap-4" data-testid="share-accept-failed">
           <Alert variant="danger">
             <CircleAlert aria-hidden />
-            无法领取：{phase.text}
+            {tr('无法领取：', 'Unable to accept: ')}{phase.text}
           </Alert>
           {home}
         </div>

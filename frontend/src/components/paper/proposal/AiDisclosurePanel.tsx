@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Copy, Download, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { type AiDisclosureResponse, type PaperProposal, paperProposalApi } from '@/lib/api/paperProposals'
+import { useI18n } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 import { errText } from './anchorUtils'
 
@@ -18,7 +19,8 @@ export function AiDisclosurePanel({
   onClose: () => void
   onError: (msg: string) => void
 }) {
-  const [disclosureLang, setDisclosureLang] = useState<'zh' | 'en'>('zh')
+  const { tr, locale } = useI18n()
+  const [disclosureLang, setDisclosureLang] = useState<'zh' | 'en'>(() => (locale === 'en' ? 'en' : 'zh'))
   const [disclosureFmt, setDisclosureFmt] = useState<'markdown' | 'latex'>('markdown')
   const [disclosure, setDisclosure] = useState<AiDisclosureResponse | null>(null)
   const [disclosureBusy, setDisclosureBusy] = useState(false)
@@ -50,7 +52,7 @@ export function AiDisclosurePanel({
   return (
     <div className="shrink-0 border-b border-line bg-sunken/40 p-2.5 text-xs" data-testid="ai-disclosure-panel">
       <div className="flex flex-wrap items-center gap-1.5">
-        <span className="font-medium text-fg-strong">AI 使用披露声明</span>
+        <span className="font-medium text-fg-strong">{tr('AI 使用披露声明', 'AI Usage Disclosure')}</span>
         <div className="inline-flex rounded border border-line bg-panel p-0.5">
           {(['zh', 'en'] as const).map((l) => (
             <button
@@ -81,23 +83,23 @@ export function AiDisclosurePanel({
           type="button"
           className="ml-auto rounded p-0.5 text-fg-muted hover:bg-hover hover:text-fg"
           onClick={onClose}
-          aria-label="关闭 AI 披露声明"
+          aria-label={tr('关闭 AI 披露声明', 'Close AI disclosure')}
         >
           <X aria-hidden className="size-3.5" />
         </button>
       </div>
-      {disclosureBusy && !disclosure && <div className="mt-2 text-2xs text-fg-muted">汇总提案台账中…</div>}
+      {disclosureBusy && !disclosure && <div className="mt-2 text-2xs text-fg-muted">{tr('汇总提案台账中…', 'Summarizing proposal log…')}</div>}
       {disclosure && (
         <>
           <div className="mt-1.5 flex flex-wrap gap-1.5 text-2xs text-fg-muted">
             <span className="rounded border border-line bg-panel px-1.5 py-0.5">
-              已采纳 {disclosure.summary.applied_count}/{disclosure.summary.total_proposals}
+              {tr(`已采纳 ${disclosure.summary.applied_count}/${disclosure.summary.total_proposals}`, `Applied ${disclosure.summary.applied_count}/${disclosure.summary.total_proposals}`)}
             </span>
             <span className="rounded border border-line bg-panel px-1.5 py-0.5">
-              人工改写 {disclosure.summary.human_edited_count}
+              {tr(`人工改写 ${disclosure.summary.human_edited_count}`, `Human edited ${disclosure.summary.human_edited_count}`)}
             </span>
             <span className="rounded border border-line bg-panel px-1.5 py-0.5">
-              保护项复核 {disclosure.summary.protected_applied_count}
+              {tr(`保护项复核 ${disclosure.summary.protected_applied_count}`, `Protected reviewed ${disclosure.summary.protected_applied_count}`)}
             </span>
           </div>
           <pre
@@ -117,7 +119,7 @@ export function AiDisclosurePanel({
               }}
               data-testid="ai-disclosure-copy"
             >
-              <Copy aria-hidden className="size-3" /> {disclosureCopied ? '已复制' : '复制声明'}
+              <Copy aria-hidden className="size-3" /> {disclosureCopied ? tr('已复制', 'Copied') : tr('复制声明', 'Copy Statement')}
             </Button>
             <Button
               size="xs"
@@ -133,7 +135,7 @@ export function AiDisclosurePanel({
               }}
               data-testid="ai-disclosure-download"
             >
-              <Download aria-hidden className="size-3" /> 下载 {disclosure.filename}
+              <Download aria-hidden className="size-3" /> {tr(`下载 ${disclosure.filename}`, `Download ${disclosure.filename}`)}
             </Button>
           </div>
         </>

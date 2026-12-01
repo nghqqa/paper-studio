@@ -3,6 +3,7 @@ import { BookOpen, ChevronDown, ChevronRight, CircleAlert, FilePlus2, FileUp, Lo
 import { Button } from '@/components/ui/button'
 import { latexApi } from '@/lib/api/latex'
 import { libraryApi, type ImportReply, type LibraryReply, type PdfExtractFileReport, type ZoteroImportSource } from '@/lib/api/library'
+import { useI18n } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 import { errText } from './types'
 import { ZoteroImportSection } from './ZoteroImportSection'
@@ -20,6 +21,7 @@ export function ImportTab({
   onDone: (msg: string) => Promise<void>
   onError: (s: string) => void
 }) {
+  const { tr } = useI18n()
   const [text, setText] = useState('')
   const [preview, setPreview] = useState<ImportReply | null>(null)
   const [busy, setBusy] = useState(false)
@@ -59,7 +61,7 @@ export function ImportTab({
       (f) => f.name.toLowerCase().endsWith('.pdf') || f.type === 'application/pdf',
     )
     if (!pdfs.length) {
-      onError('请选择或拖入 .pdf 论文文件')
+      onError(tr('请选择或拖入 .pdf 论文文件', 'Please select or drop .pdf paper files'))
       return
     }
     setBusy(true)
@@ -119,7 +121,10 @@ export function ImportTab({
         zotSource ?? undefined,
       )
       await onDone(
-        `已导入 ${r.reference_ids.length} 条${zotSource ? `（来自 Zotero「${zotSource.group_name}」）` : ''}到 ${lib?.mode === 'bib' ? targetBib : '项目文献清单'}`,
+        tr(
+          `已导入 ${r.reference_ids.length} 条${zotSource ? `（来自 Zotero「${zotSource.group_name}」）` : ''}到 ${lib?.mode === 'bib' ? targetBib : '项目文献清单'}`,
+          `Imported ${r.reference_ids.length} entr${r.reference_ids.length === 1 ? 'y' : 'ies'}${zotSource ? ` (from Zotero "${zotSource.group_name}")` : ''} into ${lib?.mode === 'bib' ? targetBib : 'project library'}`,
+        ),
       )
       setPreview(null)
       setText('')
@@ -138,7 +143,12 @@ export function ImportTab({
     setBusy(true)
     try {
       const r = await libraryApi.newBibFile(pid, name)
-      await onDone(`已创建 ${r.path}（记得在正文 \\bibliography{...} 中引用它）`)
+      await onDone(
+        tr(
+          `已创建 ${r.path}（记得在正文 \\bibliography{...} 中引用它）`,
+          `Created ${r.path} (remember to reference it in \\bibliography{...})`,
+        ),
+      )
       setTargetBib(name)
       setNewBibName('')
     } catch (e) {
@@ -163,7 +173,10 @@ export function ImportTab({
       data-testid="library-import"
     >
       <div className="mb-1 text-fg-muted">
-        粘贴 BibTeX / GB/T 7714 引文，上传 .bib，或直接拖拽论文 PDF 至此区域（自动提取 DOI / arXiv / 标题补全题录）：
+        {tr(
+          '粘贴 BibTeX / GB/T 7714 引文，上传 .bib，或直接拖拽论文 PDF 至此区域（自动提取 DOI / arXiv / 标题补全题录）：',
+          'Paste BibTeX / GB/T 7714 citations, upload .bib, or drop paper PDFs here (auto-extracts DOI / arXiv / title metadata):',
+        )}
       </div>
       <textarea
         className="h-32 w-full rounded border border-line bg-panel p-1.5 font-mono text-2xs"
@@ -180,10 +193,10 @@ export function ImportTab({
           onClick={() => void doPreview()}
           data-testid="library-import-preview"
         >
-          {busy ? <Loader2 aria-hidden className="size-3 animate-spin" /> : <Plus aria-hidden className="size-3" />} 解析预览
+          {busy ? <Loader2 aria-hidden className="size-3 animate-spin" /> : <Plus aria-hidden className="size-3" />} {tr('解析预览', 'Parse & Preview')}
         </Button>
         <label className="cursor-pointer rounded border border-line px-1.5 py-0.5 hover:bg-hover">
-          上传 .bib
+          {tr('上传 .bib', 'Upload .bib')}
           <input
             type="file"
             accept=".bib,text/plain"
@@ -200,9 +213,9 @@ export function ImportTab({
         </label>
         <label
           className="inline-flex cursor-pointer items-center gap-1 rounded border border-line px-1.5 py-0.5 hover:bg-hover"
-          title="上传或拖入 1~10 篇论文 PDF，自动提取 DOI/arXiv 联网补全题录"
+          title={tr('上传或拖入 1~10 篇论文 PDF，自动提取 DOI/arXiv 联网补全题录', 'Upload or drop 1–10 paper PDFs to extract DOI/arXiv and look up metadata')}
         >
-          <FileUp aria-hidden className="size-3" /> 上传论文 PDF
+          <FileUp aria-hidden className="size-3" /> {tr('上传论文 PDF', 'Upload Paper PDF')}
           <input
             type="file"
             accept=".pdf,application/pdf"
@@ -222,7 +235,7 @@ export function ImportTab({
           onClick={() => setZotOpen((v) => !v)}
           data-testid="library-zotero-toggle"
         >
-          <BookOpen aria-hidden className="size-3" /> 从 Zotero 群组导入
+          <BookOpen aria-hidden className="size-3" /> {tr('从 Zotero 群组导入', 'Import from Zotero')}
           {zotOpen ? <ChevronDown aria-hidden className="size-3" /> : <ChevronRight aria-hidden className="size-3" />}
         </button>
       </div>
@@ -248,13 +261,13 @@ export function ImportTab({
             <li key={`${f.filename}-${idx}`} className="flex flex-wrap items-center gap-1.5">
               <span className="font-medium text-fg">{f.filename}</span>
               {f.status === 'matched' && (
-                <span className="rounded bg-ok-bg px-1 text-ok-fg">已匹配（{f.source ?? 'metadata'}）</span>
+                <span className="rounded bg-ok-bg px-1 text-ok-fg">{tr(`已匹配（${f.source ?? 'metadata'}）`, `Matched (${f.source ?? 'metadata'})`)}</span>
               )}
               {f.status === 'partial' && (
-                <span className="rounded bg-warn-bg px-1 text-warn-fg">{f.warning ?? '仅部分字段'}</span>
+                <span className="rounded bg-warn-bg px-1 text-warn-fg">{f.warning ?? tr('仅部分字段', 'Partial fields')}</span>
               )}
               {f.status === 'failed' && (
-                <span className="rounded bg-danger-bg px-1 text-danger-fg">{f.error ?? '提取失败'}</span>
+                <span className="rounded bg-danger-bg px-1 text-danger-fg">{f.error ?? tr('提取失败', 'Extraction failed')}</span>
               )}
             </li>
           ))}
@@ -265,7 +278,10 @@ export function ImportTab({
         <div className="mt-2" data-testid="library-import-preview">
           <div className="mb-1 flex flex-wrap items-center gap-1.5">
             <span>
-              解析出 {preview.entries.length} 条{preview.errors.length ? `，${preview.errors.length} 条损坏已跳过` : ''}。
+              {tr(
+                `解析出 ${preview.entries.length} 条${preview.errors.length ? `，${preview.errors.length} 条损坏已跳过` : ''}。`,
+                `Parsed ${preview.entries.length} entr${preview.entries.length === 1 ? 'y' : 'ies'}${preview.errors.length ? `, skipped ${preview.errors.length} malformed` : ''}.`,
+              )}
             </span>
             {lib?.mode === 'bib' && (
               <>
@@ -285,12 +301,12 @@ export function ImportTab({
                   <FilePlus2 aria-hidden className="size-3" />
                   <input
                     className="w-28 rounded border border-line bg-app px-1 py-0.5"
-                    placeholder="新建 refs.bib"
+                    placeholder={tr('新建 refs.bib', 'New refs.bib')}
                     value={newBibName}
                     onChange={(e) => setNewBibName(e.target.value)}
                   />
                   <Button variant="ghost" size="xs" disabled={!newBibName.trim() || !canEdit} onClick={() => void createBib()}>
-                    新建
+                    {tr('新建', 'Create')}
                   </Button>
                 </span>
               </>
@@ -302,7 +318,7 @@ export function ImportTab({
               onClick={() => void doCommit()}
               data-testid="library-import-commit"
             >
-              确认导入 {targets.size} 条
+              {tr(`确认导入 ${targets.size} 条`, `Confirm Import (${targets.size})`)}
             </Button>
           </div>
           <ul className="space-y-1">
@@ -323,20 +339,21 @@ export function ImportTab({
                     }
                   />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate font-medium">{e.title || `（无标题）${e.citation_key}`}</span>
+                    <span className="block truncate font-medium">{e.title || tr(`（无标题）${e.citation_key}`, `(Untitled) ${e.citation_key}`)}</span>
                     <span className="flex flex-wrap items-center gap-1 text-fg-muted">
                       <input
                         className="w-40 rounded border border-line bg-app px-1"
                         defaultValue={e.citation_key}
                         onChange={(ev) => setRenames((p) => ({ ...p, [i]: ev.target.value.trim() }))}
-                        title="导入时的 citation key（可改）"
+                        title={tr('导入时的 citation key（可改）', 'Citation key on import (editable)')}
                         data-testid={`library-import-key-${i}`}
                       />
                       {e.year && <span>· {e.year}</span>}
-                      {e.key_conflict && <span className="text-warning">key 与现有条目冲突</span>}
+                      {e.key_conflict && <span className="text-warning">{tr('key 与现有条目冲突', 'Key conflicts with existing entry')}</span>}
                       {e.duplicates.map((d) => (
                         <span key={d.kind} className="rounded bg-warning/10 px-1 text-warning">
-                          {d.kind === 'doi' ? 'DOI 与现有条目重复' : d.kind === 'arxiv' ? 'arXiv 与现有条目重复' : '疑似重复'}：
+                          {d.kind === 'doi' ? tr('DOI 与现有条目重复', 'Duplicate DOI') : d.kind === 'arxiv' ? tr('arXiv 与现有条目重复', 'Duplicate arXiv ID') : tr('疑似重复', 'Possible duplicate')}
+                          {tr('：', ': ')}
                           {d.citation_key}
                         </span>
                       ))}
@@ -349,7 +366,7 @@ export function ImportTab({
           {preview.errors.map((err, i) => (
             <div key={i} className="mt-1 rounded border border-danger/30 bg-danger/5 p-1.5 text-danger" role="alert">
               <span className="inline-flex items-center gap-1">
-                <CircleAlert aria-hidden className="size-3" /> 第 {err.line} 行：{err.error}
+                <CircleAlert aria-hidden className="size-3" /> {tr(`第 ${err.line} 行：${err.error}`, `Line ${err.line}: ${err.error}`)}
               </span>
               <pre className="mt-1 max-h-16 overflow-auto whitespace-pre-wrap text-2xs opacity-80">{err.raw}</pre>
             </div>

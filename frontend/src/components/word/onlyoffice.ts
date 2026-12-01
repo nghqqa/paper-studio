@@ -1,3 +1,5 @@
+import { tr } from '@/lib/i18n'
+
 export interface OnlyOfficeEditor {
   destroyEditor(): void
 }
@@ -16,10 +18,10 @@ let loadedFrom: string | null = null
 /** 同一文档服务共用一次脚本加载；失败可重试，路由卸载不破坏其他工作台。 */
 export function loadOnlyOffice(documentServerUrl: string): Promise<OnlyOfficeApi> {
   const server = new URL(documentServerUrl, window.location.origin)
-  if (server.protocol !== 'https:' && server.protocol !== 'http:') return Promise.reject(new Error('Word 文档服务地址无效'))
+  if (server.protocol !== 'https:' && server.protocol !== 'http:') return Promise.reject(new Error(tr('Word 文档服务地址无效', 'Invalid Word document server URL')))
   const src = `${server.href.replace(/\/$/, '')}/web-apps/apps/api/documents/api.js`
   if (window.DocsAPI && (!loadedFrom || loadedFrom === src)) return Promise.resolve(window.DocsAPI)
-  if (window.DocsAPI && loadedFrom !== src) return Promise.reject(new Error('文档服务地址已变更，请刷新页面后重试'))
+  if (window.DocsAPI && loadedFrom !== src) return Promise.reject(new Error(tr('文档服务地址已变更，请刷新页面后重试', 'Document server URL changed; please refresh the page and retry')))
   const current = loading.get(src)
   if (current) return current
   const promise = new Promise<OnlyOfficeApi>((resolve, reject) => {
@@ -31,7 +33,7 @@ export function loadOnlyOffice(documentServerUrl: string): Promise<OnlyOfficeApi
       window.clearTimeout(timer)
       loading.delete(src)
       script.remove()
-      reject(new Error('Word 编辑器加载失败，请检查文档服务连接后重试'))
+      reject(new Error(tr('Word 编辑器加载失败，请检查文档服务连接后重试', 'Failed to load Word editor; check the document server connection and retry')))
     }
     const timer = window.setTimeout(fail, 30_000)
     script.onerror = fail

@@ -8,6 +8,7 @@ import { EmptyState } from '@/components/ui/empty-state'
 import { Skeleton } from '@/components/ui/skeleton'
 import { A4_RATIO, A4_WIDTH_PX } from '@/components/pdf/pdfZoom'
 import { withFetchTimeout } from '@/lib/api'
+import { useI18n } from '@/lib/i18n'
 import { FOCUS_RING_INSET, cn } from '@/lib/utils'
 
 const GAP = 16
@@ -30,6 +31,7 @@ interface Props {
  * pdf.js 文字层开启 → 拖选 / 长按出「有意见」（选区由 ClientReviewPage 监听）。无缩放工具条、无下载按钮（下载按 meta.allow_download 放在顶栏）。
  */
 export function ClientPdfView({ url, ready, className, onPage }: Props) {
+  const { tr } = useI18n()
   const scroller = useRef<HTMLDivElement>(null)
   const [box, setBox] = useState(600)
   const [loaded, setLoaded] = useState<{ url: string; data: Uint8Array | null } | null>(null)
@@ -104,7 +106,11 @@ export function ClientPdfView({ url, ready, className, onPage }: Props) {
   if (!ready) {
     return (
       <div className={cn('flex h-full items-center justify-center bg-paper-canvas', className)} data-testid="client-pdf-pending">
-        <EmptyState icon={FileText} title="PDF 尚未生成" reason="代理师尚未构建本版 PDF，可先切到「版面」阅读，或稍后刷新。" />
+        <EmptyState
+          icon={FileText}
+          title={tr('PDF 尚未生成', 'PDF Not Ready')}
+          reason={tr('代理师尚未构建本版 PDF，可先切到「版面」阅读，或稍后刷新。', 'The PDF for this version has not been built yet. Please refresh later.')}
+        />
       </div>
     )
   }
@@ -114,7 +120,7 @@ export function ClientPdfView({ url, ready, className, onPage }: Props) {
       ref={scroller}
       onScroll={onScroll}
       role="region"
-      aria-label="PDF 审阅"
+      aria-label={tr('PDF 审阅', 'PDF Review')}
       tabIndex={0}
       className={cn('relative h-full overflow-y-auto overflow-x-hidden bg-paper-canvas p-page-m md:px-5 md:py-5', FOCUS_RING_INSET, className)}
       data-testid="client-pdf"
@@ -122,12 +128,12 @@ export function ClientPdfView({ url, ready, className, onPage }: Props) {
       {failed ? (
         <Alert variant="danger" className="mx-auto w-fit" data-testid="client-pdf-failed">
           <CircleAlert aria-hidden />
-          PDF 加载失败，请刷新重试
+          {tr('PDF 加载失败，请刷新重试', 'Failed to load PDF. Please refresh and try again.')}
         </Alert>
       ) : !file ? (
         <div className="mx-auto flex flex-col gap-4" style={{ width: pageWidth }} data-testid="client-pdf-loading">
           <Skeleton className="bg-paper shadow-paper" style={{ height: pageHeight }} />
-          <span className="sr-only" role="status">正在加载 PDF…</span>
+          <span className="sr-only" role="status">{tr('正在加载 PDF…', 'Loading PDF…')}</span>
         </div>
       ) : (
         <div className="mx-auto flex flex-col items-center" style={{ width: pageWidth }} data-testid="client-pdf-doc">
@@ -135,7 +141,7 @@ export function ClientPdfView({ url, ready, className, onPage }: Props) {
             file={file}
             options={options}
             loading={null}
-            error={<div className="p-6 text-sm text-danger-fg">PDF 加载失败</div>}
+            error={<div className="p-6 text-sm text-danger-fg">{tr('PDF 加载失败', 'Failed to load PDF')}</div>}
             onLoadSuccess={(doc) => setNumPages(doc.numPages)}
             onLoadError={() => setRenderFailed(url)}
             className="flex flex-col items-center"

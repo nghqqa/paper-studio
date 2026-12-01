@@ -3,10 +3,12 @@ import { Building2, FilePlus2, FolderOpen, Keyboard, LayoutGrid, ScrollText, Use
 import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandShortcut } from '@/components/ui/command'
 import { useIsDesktop } from '@/hooks/useMisc'
 import { goAccount, goAdmin, goAudit, goDashboard, goWorkbench } from '@/lib/hash'
+import { useI18n } from '@/lib/i18n'
 import { useStudio } from '@/store'
 
 /** ⌘K 全局命令面板：搜索论文项目、页面导航与快捷动作 */
 export function CommandPalette() {
+  const { tr } = useI18n()
   const open = useStudio((s) => s.dialog === 'palette')
   const projects = useStudio((s) => s.projects)
   const superuser = useStudio((s) => s.user?.is_superuser)
@@ -23,11 +25,11 @@ export function CommandPalette() {
   }
 
   return (
-    <CommandDialog open={open} onOpenChange={(v) => (v ? undefined : closeDialog())} title="命令面板" data-testid="command-palette">
-      <CommandInput placeholder="搜索项目、页面或动作…" aria-label="命令面板搜索" />
+    <CommandDialog open={open} onOpenChange={(v) => (v ? undefined : closeDialog())} title={tr('命令面板', 'Command Palette')} data-testid="command-palette">
+      <CommandInput placeholder={tr('搜索项目、页面或动作…', 'Search papers, pages, or actions…')} aria-label={tr('命令面板搜索', 'Search command palette')} />
       <CommandList>
-        <CommandEmpty>没有匹配项</CommandEmpty>
-        <CommandGroup heading="论文项目">
+        <CommandEmpty>{tr('没有匹配项', 'No matching results')}</CommandEmpty>
+        <CommandGroup heading={tr('论文项目', 'Papers')}>
           {projects.map((p) => (
             <CommandItem
               key={p.id}
@@ -44,52 +46,67 @@ export function CommandPalette() {
             </CommandItem>
           ))}
         </CommandGroup>
-        <CommandGroup heading="页面">
-          <CommandItem value="page:dashboard" keywords={['项目', '论文', '工作台', '首页']} onSelect={run(() => goDashboard())} data-testid="palette-dashboard">
+        <CommandGroup heading={tr('页面', 'Pages')}>
+          <CommandItem
+            value="page:dashboard"
+            keywords={tr('项目,论文,工作台,首页', 'papers,projects,dashboard,home').split(',')}
+            onSelect={run(() => goDashboard())}
+            data-testid="palette-dashboard"
+          >
             <LayoutGrid aria-hidden />
-            <span>项目列表</span>
+            <span>{tr('项目列表', 'Papers')}</span>
           </CommandItem>
           <CommandItem
             value="page:account"
-            keywords={['个人资料', '账号', 'account']}
+            keywords={tr('个人资料,账号,account', 'profile,account,user').split(',')}
             onSelect={run(() => goAccount())}
             data-testid="palette-account"
           >
             <UserRound aria-hidden />
-            <span>个人资料</span>
+            <span>{tr('个人资料', 'Profile')}</span>
           </CommandItem>
           {superuser && (
             <CommandItem
               value="page:admin"
-              keywords={['平台', '管理', 'admin']}
+              keywords={tr('平台,管理,admin', 'platform,admin,management').split(',')}
               onSelect={run(() => goAdmin())}
               data-testid="palette-admin"
             >
               <Building2 aria-hidden />
-              <span>平台管理</span>
+              <span>{tr('平台管理', 'Admin')}</span>
             </CommandItem>
           )}
           {superuser && (
             <CommandItem
               value="page:audit"
-              keywords={['审计日志', 'audit', '留痕', '操作记录']}
+              keywords={tr('审计日志,audit,留痕,操作记录', 'audit,log,activity,history').split(',')}
               onSelect={run(() => goAudit())}
               data-testid="palette-audit"
             >
               <ScrollText aria-hidden />
-              <span>审计日志</span>
+              <span>{tr('审计日志', 'Audit Log')}</span>
             </CommandItem>
           )}
         </CommandGroup>
-        <CommandGroup heading="动作">
-          <CommandItem value="act:create" keywords={['新建论文', '创建项目', 'create']} onSelect={run(() => useStudio.getState().openDialog('create'))} data-testid="palette-create">
+        <CommandGroup heading={tr('动作', 'Actions')}>
+          <CommandItem
+            value="act:create"
+            keywords={tr('新建论文,创建项目,create', 'new paper,create project,new').split(',')}
+            onSelect={run(() => useStudio.getState().openDialog('create'))}
+            data-testid="palette-create"
+          >
             <FilePlus2 aria-hidden />
-            <span>新建论文项目</span>
+            <span>{tr('新建论文项目', 'New Paper')}</span>
           </CommandItem>
           {isDesktop && (
-            <CommandItem value="act:shortcuts" keywords={['快捷键', 'help', '帮助']} onSelect={run(() => useStudio.getState().openDialog('shortcuts'))} data-testid="palette-shortcuts">
+            <CommandItem
+              value="act:shortcuts"
+              keywords={tr('快捷键,help,帮助', 'shortcuts,help,hotkeys').split(',')}
+              onSelect={run(() => useStudio.getState().openDialog('shortcuts'))}
+              data-testid="palette-shortcuts"
+            >
               <Keyboard aria-hidden />
-              <span>快捷键速查</span>
+              <span>{tr('快捷键速查', 'Keyboard Shortcuts')}</span>
               <CommandShortcut>?</CommandShortcut>
             </CommandItem>
           )}

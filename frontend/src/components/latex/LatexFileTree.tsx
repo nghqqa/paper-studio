@@ -3,6 +3,7 @@ import {
   ChevronDown, ChevronRight, FileText, Folder, FolderOpen, Image as ImageIcon,
   Pencil, Trash2,
 } from 'lucide-react'
+import { useI18n, type Locale } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 
 export interface FlatFile {
@@ -25,7 +26,7 @@ interface FileNode {
 }
 type TreeNode = DirNode | FileNode
 
-function buildTree(files: FlatFile[]): TreeNode[] {
+function buildTree(files: FlatFile[], locale: Locale): TreeNode[] {
   const dirs = new Map<string, DirNode>()
   const root: TreeNode[] = []
   const ensureDir = (path: string, name: string, parent: TreeNode[]): DirNode => {
@@ -51,7 +52,7 @@ function buildTree(files: FlatFile[]): TreeNode[] {
   const sortRec = (nodes: TreeNode[]): TreeNode[] => {
     nodes.sort((a, b) => {
       if (a.type !== b.type) return a.type === 'dir' ? -1 : 1
-      return a.name.localeCompare(b.name, 'zh-Hans-CN')
+      return a.name.localeCompare(b.name, locale === 'en' ? 'en' : 'zh-Hans-CN')
     })
     for (const n of nodes) if (n.type === 'dir') sortRec(n.children)
     return nodes
@@ -93,8 +94,9 @@ export function LatexFileTree({ files, active, dirty, onOpen, onPreview, onRenam
   /** 文本源文件删除（工作台内确认后调 API）。 */
   onDeleteFile?(path: string): void
 }) {
+  const { tr, locale } = useI18n()
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
-  const tree = useMemo(() => buildTree(files), [files])
+  const tree = useMemo(() => buildTree(files, locale), [files, locale])
 
   const toggle = (path: string) => {
     setCollapsed((prev) => {
@@ -152,8 +154,8 @@ export function LatexFileTree({ files, active, dirty, onOpen, onPreview, onRenam
             disabled={!n.file.editable && !previewable}
             title={
               n.file.editable ? n.path
-                : previewable ? `${n.path}（点击预览）`
-                  : `${n.path}（只读）`
+                : previewable ? tr(`${n.path}（点击预览）`, `${n.path} (click to preview)`)
+                  : tr(`${n.path}（只读）`, `${n.path} (read-only)`)
             }
             data-testid={`latex-file-${n.path}`}
           >
@@ -168,7 +170,7 @@ export function LatexFileTree({ files, active, dirty, onOpen, onPreview, onRenam
                   type="button"
                   className="rounded p-0.5 text-fg-muted hover:text-fg"
                   onClick={(e) => { e.stopPropagation(); onRenameFile!(n.path) }}
-                  aria-label={`重命名 ${n.name}`}
+                  aria-label={tr(`重命名 ${n.name}`, `Rename ${n.name}`)}
                   data-testid={`latex-rename-${n.path}`}
                 >
                   <Pencil aria-hidden className="size-3" />
@@ -179,7 +181,7 @@ export function LatexFileTree({ files, active, dirty, onOpen, onPreview, onRenam
                   type="button"
                   className="rounded p-0.5 text-fg-muted hover:text-danger-fg"
                   onClick={(e) => { e.stopPropagation(); onDeleteFile!(n.path) }}
-                  aria-label={`删除 ${n.name}`}
+                  aria-label={tr(`删除 ${n.name}`, `Delete ${n.name}`)}
                   data-testid={`latex-delete-${n.path}`}
                 >
                   <Trash2 aria-hidden className="size-3" />

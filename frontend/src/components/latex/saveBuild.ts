@@ -19,6 +19,8 @@
  * - 自动保存恒开（停顿 2s）；「自动编译」开关只控制保存后是否接着编译。
  */
 
+import { tr } from '@/lib/i18n'
+
 export interface BuildResultLike {
   buildId: string
   status: 'ok' | 'error' | 'running' | 'canceled'
@@ -228,7 +230,7 @@ export class SaveBuildController {
   cancelBuild(): void {
     if (!this.building) return
     this.deps.cancelBuild?.().catch((e: unknown) => {
-      this.error = `取消失败：${this.deps.message(e)}`
+      this.error = tr(`取消失败：${this.deps.message(e)}`, `Cancel failed: ${this.deps.message(e)}`)
       this.emit()
     })
   }
@@ -259,7 +261,7 @@ export class SaveBuildController {
       if (this.content === contentAtSend) {
         // 内容未再变化：真正已保存
         this.dirty = false
-        this.notice = `已保存 ${rel}`
+        this.notice = tr(`已保存 ${rel}`, `Saved ${rel}`)
       } else {
         // 飞行中又有输入：仍为脏，重新排停顿（绝不把新输入标为已保存）
         this.dirty = true
@@ -281,16 +283,22 @@ export class SaveBuildController {
         // 冲突暂停态：本地内容保留；自动链全部暂停，等用户显式恢复
         this.conflict = true
         this.buildAfterSave = false
-        this.error = '保存冲突：服务器上的文件已被其他会话修改，本地修改已保留。请选择保留方式。'
+        this.error = tr(
+          '保存冲突：服务器上的文件已被其他会话修改，本地修改已保留。请选择保留方式。',
+          'Save conflict: the file on the server was modified in another session. Your local changes are preserved — choose how to resolve.',
+        )
       } else if (this.deps.isForbidden(e)) {
         // 权限失效（如被降为只读）：本地内容保留、自动保存暂停（含挂起的停顿任务）；用户显式保存可重试
         this.permLost = true
         this.buildAfterSave = false
         this.cancelIdle?.()
         this.cancelIdle = null
-        this.error = '保存失败：当前账号已无该文件的写入权限。本地修改已保留，权限恢复后可重试保存。'
+        this.error = tr(
+          '保存失败：当前账号已无该文件的写入权限。本地修改已保留，权限恢复后可重试保存。',
+          'Save failed: no write permission for this file. Your local changes are preserved — retry once access is restored.',
+        )
       } else {
-        this.error = `保存失败：${this.deps.message(e)}`
+        this.error = tr(`保存失败：${this.deps.message(e)}`, `Save failed: ${this.deps.message(e)}`)
       }
       this.emit()
     }
@@ -320,7 +328,7 @@ export class SaveBuildController {
       this.emit()
     } catch (e) {
       this.building = false
-      this.error = `编译失败：${this.deps.message(e)}`
+      this.error = tr(`编译失败：${this.deps.message(e)}`, `Build failed: ${this.deps.message(e)}`)
       this.emit()
     }
     // 编译结束时：期间已有保存完成的新版本 → 立即补编译最新版；
@@ -356,11 +364,11 @@ export class SaveBuildController {
     const rel = this.path
     try {
       const fresh = await this.deps.reload(rel)
-      this.notice = '已放弃本地修改，加载服务器版本。'
+      this.notice = tr('已放弃本地修改，加载服务器版本。', 'Discarded local changes and loaded server version.')
       this.open(rel, fresh.content, fresh.sha)
       return fresh
     } catch (e) {
-      this.error = `加载服务器版本失败：${this.deps.message(e)}`
+      this.error = tr(`加载服务器版本失败：${this.deps.message(e)}`, `Failed to load server version: ${this.deps.message(e)}`)
       this.emit()
       return null
     }

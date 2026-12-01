@@ -2,6 +2,7 @@ import * as React from 'react'
 import * as DialogPrimitive from '@radix-ui/react-dialog'
 import { X } from 'lucide-react'
 import { useIsDesktop } from '@/hooks/useMisc'
+import { useI18n } from '@/lib/i18n'
 import { FOCUS_RING, cn, touchHit } from '@/lib/utils'
 import { useFocusReturn } from './focus-return'
 
@@ -35,6 +36,7 @@ function DialogOverlay({ className, ...props }: React.ComponentProps<typeof Dial
 }
 
 function DialogContent({ className, children, size = 'md', hideClose = false, ...props }: DialogContentProps) {
+  const { tr } = useI18n()
   const focusReturn = useFocusReturn(props)
   const touch = !useIsDesktop()
   return (
@@ -62,7 +64,7 @@ function DialogContent({ className, children, size = 'md', hideClose = false, ..
           <DialogPrimitive.Close
             data-slot="dialog-close"
             className={cn('absolute right-3 top-3 inline-flex size-sm-control items-center justify-center rounded-sm opacity-70 transition-opacity hover:opacity-100 max-sm:top-[calc(0.75rem+env(safe-area-inset-top))]', FOCUS_RING, touchHit)}
-            aria-label="关闭"
+            aria-label={tr('关闭', 'Close')}
           >
             <X className="size-4" />
           </DialogPrimitive.Close>

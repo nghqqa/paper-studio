@@ -1,6 +1,7 @@
 import { useRef } from 'react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { useI18n } from '@/lib/i18n'
 
 export interface DiscardDialogProps {
   open: boolean
@@ -14,6 +15,7 @@ export interface DiscardDialogProps {
  * 各弹窗用法：`requestClose = () => (dirty ? setAsk(true) : close())`，隐式关（onOpenChange）与显式取消同走此路。
  */
 export function DiscardDialog({ open, onStay, onDiscard }: DiscardDialogProps) {
+  const { tr } = useI18n()
   const stayRef = useRef<HTMLButtonElement>(null)
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onStay()}>
@@ -28,15 +30,15 @@ export function DiscardDialog({ open, onStay, onDiscard }: DiscardDialogProps) {
         }}
       >
         <DialogHeader>
-          <DialogTitle>放弃未保存的修改？</DialogTitle>
-          <DialogDescription>当前表单有未保存的修改，关闭后将丢失。</DialogDescription>
+          <DialogTitle>{tr('放弃未保存的修改？', 'Discard unsaved changes?')}</DialogTitle>
+          <DialogDescription>{tr('当前表单有未保存的修改，关闭后将丢失。', 'This form has unsaved changes that will be lost if closed.')}</DialogDescription>
         </DialogHeader>
         <DialogFooter>
           <Button variant="danger" onClick={onDiscard} data-testid="discard-confirm">
-            放弃修改
+            {tr('放弃修改', 'Discard')}
           </Button>
           <Button ref={stayRef} variant="outline" onClick={onStay} data-testid="discard-stay">
-            继续编辑
+            {tr('继续编辑', 'Keep Editing')}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -1,4 +1,5 @@
 import { Button } from '@/components/ui/button'
+import { useI18n } from '@/lib/i18n'
 
 export function LatexStatusBanners({
   canEdit,
@@ -35,6 +36,7 @@ export function LatexStatusBanners({
   onResolveReload: () => Promise<void>
   onOpenConflictMerge?: () => void
 }) {
+  const { tr, locale } = useI18n()
   return (
     <>
       {draftProposal && !draftRestored && (
@@ -45,16 +47,22 @@ export function LatexStatusBanners({
         >
           <span className="min-w-0 flex-1 text-fg-strong">
             {canEdit
-              ? `检测到未保存的本地草稿（${draftProposal.path}，${new Date(draftProposal.savedAt).toLocaleString()}，约 ${draftProposal.content.length} 字符）。恢复后自动保存将暂停，由你确认后再保存。`
-              : `检测到本地草稿（${draftProposal.path}），但当前为只读访问，无法提交。草稿已保留。`}
+              ? tr(
+                  `检测到未保存的本地草稿（${draftProposal.path}，${new Date(draftProposal.savedAt).toLocaleString()}，约 ${draftProposal.content.length} 字符）。恢复后自动保存将暂停，由你确认后再保存。`,
+                  `Unsaved local draft detected (${draftProposal.path}, ${new Date(draftProposal.savedAt).toLocaleString(locale === 'en' ? 'en-US' : 'zh-CN')}, ~${draftProposal.content.length} chars). Auto-save pauses after restore until you confirm.`,
+                )
+              : tr(
+                  `检测到本地草稿（${draftProposal.path}），但当前为只读访问，无法提交。草稿已保留。`,
+                  `Local draft detected (${draftProposal.path}), but read-only access prevents saving. Draft preserved.`,
+                )}
           </span>
           {canEdit && (
             <Button size="sm" data-testid="latex-draft-restore" onClick={onRestoreDraft}>
-              恢复本地草稿
+              {tr('恢复本地草稿', 'Restore local draft')}
             </Button>
           )}
           <Button variant="ghost" size="sm" data-testid="latex-draft-discard" onClick={onDiscardDraft}>
-            使用服务器版本（丢弃草稿）
+            {tr('使用服务器版本（丢弃草稿）', 'Use server version (discard draft)')}
           </Button>
         </div>
       )}
@@ -65,13 +73,16 @@ export function LatexStatusBanners({
           data-testid="latex-draft-restored"
         >
           <span className="min-w-0 flex-1 text-fg-strong">
-            本地草稿已恢复到编辑器（未保存）。自动保存已暂停——请核对内容后保存到服务器，或丢弃。
+            {tr(
+              '本地草稿已恢复到编辑器（未保存）。自动保存已暂停——请核对内容后保存到服务器，或丢弃。',
+              'Local draft restored to editor (unsaved). Auto-save is paused — review and save to server, or discard.',
+            )}
           </span>
           <Button size="sm" data-testid="latex-draft-save" onClick={onSaveNow} disabled={saving}>
-            保存到服务器
+            {tr('保存到服务器', 'Save to server')}
           </Button>
           <Button variant="ghost" size="sm" data-testid="latex-draft-drop" onClick={onDropRestoredDraft}>
-            丢弃草稿
+            {tr('丢弃草稿', 'Discard draft')}
           </Button>
         </div>
       )}
@@ -84,14 +95,14 @@ export function LatexStatusBanners({
           <span className="min-w-0 flex-1 text-fg-strong">{error}</span>
           {onOpenConflictMerge && (
             <Button size="sm" variant="outline" data-testid="latex-conflict-merge" onClick={onOpenConflictMerge}>
-              对比合并
+              {tr('对比合并', 'Compare & Merge')}
             </Button>
           )}
           <Button size="sm" data-testid="latex-conflict-overwrite" onClick={onResolveOverwrite}>
-            以本地内容覆盖服务器
+            {tr('以本地内容覆盖服务器', 'Overwrite server with local')}
           </Button>
           <Button variant="ghost" size="sm" data-testid="latex-conflict-reload" onClick={() => void onResolveReload()}>
-            放弃本地修改
+            {tr('放弃本地修改', 'Discard local changes')}
           </Button>
         </div>
       )}

@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { getLocale, tr, useI18n, type Locale } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 
 /**
@@ -15,11 +16,11 @@ export function heatOf(daysLeft: number | null | undefined): HeatLevel {
   return 0
 }
 
-export function heatLabel(daysLeft: number | null | undefined): string {
-  if (daysLeft == null) return '无期限'
-  if (daysLeft < 0) return `逾期 ${-daysLeft} 天`
-  if (daysLeft === 0) return '今天'
-  return `剩 ${daysLeft} 天`
+export function heatLabel(daysLeft: number | null | undefined, locale: Locale = getLocale()): string {
+  if (daysLeft == null) return tr('无期限', 'No deadline', locale)
+  if (daysLeft < 0) return tr(`逾期 ${-daysLeft} 天`, `${-daysLeft}d overdue`, locale)
+  if (daysLeft === 0) return tr('今天', 'Today', locale)
+  return tr(`剩 ${daysLeft} 天`, `${daysLeft}d left`, locale)
 }
 
 export interface HeatProps extends React.ComponentProps<'span'> {
@@ -31,6 +32,7 @@ export interface HeatProps extends React.ComponentProps<'span'> {
 }
 
 function Heat({ className, daysLeft, level, size = 'sm', children, ...props }: HeatProps) {
+  const { locale } = useI18n()
   const lv = level ?? heatOf(daysLeft)
   return (
     <span
@@ -44,7 +46,7 @@ function Heat({ className, daysLeft, level, size = 'sm', children, ...props }: H
       )}
       {...props}
     >
-      {children ?? heatLabel(daysLeft)}
+      {children ?? heatLabel(daysLeft, locale)}
     </span>
   )
 }

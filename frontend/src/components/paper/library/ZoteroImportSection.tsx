@@ -12,6 +12,7 @@ import {
   type ZoteroLibraryType,
   type ZoteroRefreshPreview,
 } from '@/lib/api/library'
+import { useI18n } from '@/lib/i18n'
 import { errText } from './types'
 
 export function ZoteroImportSection({
@@ -33,6 +34,7 @@ export function ZoteroImportSection({
   onDone: (msg: string) => Promise<void>
   onError: (s: string) => void
 }) {
+  const { tr } = useI18n()
   const [zotGroupInput, setZotGroupInput] = useState('')
   const [zotGroup, setZotGroup] = useState<ZoteroGroup | null>(null)
   const [zotCollections, setZotCollections] = useState<ZoteroCollection[]>([])
@@ -145,7 +147,7 @@ export function ZoteroImportSection({
       setZotCredUid(r.credentials.zotero_user_id ?? '')
       setZotCredKey('')
       onError('')
-      await onDone('Zotero API Key 已保存（明文不再显示）')
+      await onDone(tr('Zotero API Key 已保存（明文不再显示）', 'Zotero API key saved (plaintext hidden)'))
     } catch (e) {
       onError(errText(e))
     } finally {
@@ -154,7 +156,7 @@ export function ZoteroImportSection({
   }
 
   const zotClearCreds = async () => {
-    if (zotCredBusy || !confirm('确认清除已保存的 Zotero API Key？')) return
+    if (zotCredBusy || !confirm(tr('确认清除已保存的 Zotero API Key？', 'Clear saved Zotero API key?'))) return
     setZotCredBusy(true)
     try {
       const r = await libraryApi.clearZoteroCredentials()
@@ -211,7 +213,12 @@ export function ZoteroImportSection({
         target_bib: data.mode === 'bib' ? targetBib : null,
         base_sha: baseSha,
       })
-      await onDone(`刷新已提交：新增 ${r.applied.added}、更新 ${r.applied.updated}、移除 ${r.applied.removed}`)
+      await onDone(
+        tr(
+          `刷新已提交：新增 ${r.applied.added}、更新 ${r.applied.updated}、移除 ${r.applied.removed}`,
+          `Refresh committed: +${r.applied.added} added, ${r.applied.updated} updated, -${r.applied.removed} removed`,
+        ),
+      )
       setRefresh(null)
     } catch (e) {
       onError(errText(e))
@@ -236,13 +243,13 @@ export function ZoteroImportSection({
               }}
               data-testid="library-zotero-libtype"
             >
-              <option value="group">公开群组</option>
-              <option value="user">个人库（需 API Key）</option>
+              <option value="group">{tr('公开群组', 'Public Group')}</option>
+              <option value="user">{tr('个人库（需 API Key）', 'Personal Library (API Key)')}</option>
             </select>
             {zotLibType === 'group' ? (
               <input
                 className="w-56 rounded border border-line bg-app px-1.5 py-0.5"
-                placeholder="群组 ID 或 zotero.org/groups/<id> 链接"
+                placeholder={tr('群组 ID 或 zotero.org/groups/<id> 链接', 'Group ID or zotero.org/groups/<id> URL')}
                 value={zotGroupInput}
                 onChange={(e) => setZotGroupInput(e.target.value)}
                 onKeyDown={(e) => {
@@ -253,7 +260,7 @@ export function ZoteroImportSection({
             ) : (
               <input
                 className="w-40 rounded border border-line bg-app px-1.5 py-0.5"
-                placeholder="Zotero userID（数字）"
+                placeholder={tr('Zotero userID（数字）', 'Zotero userID (numeric)')}
                 value={zotUserId}
                 onChange={(e) => setZotUserId(e.target.value)}
                 onKeyDown={(e) => {
@@ -270,7 +277,7 @@ export function ZoteroImportSection({
               onClick={() => void zotLoadCollections()}
               data-testid="library-zotero-fetch"
             >
-              {zotBusy ? <Loader2 aria-hidden className="size-3 animate-spin" /> : <RotateCw aria-hidden className="size-3" />} 拉取
+              {zotBusy ? <Loader2 aria-hidden className="size-3 animate-spin" /> : <RotateCw aria-hidden className="size-3" />} {tr('拉取', 'Fetch')}
             </Button>
             <Button
               size="sm"
@@ -280,36 +287,36 @@ export function ZoteroImportSection({
               aria-expanded={zotCredOpen}
               data-testid="library-zotero-cred-toggle"
             >
-              <ShieldAlert aria-hidden className="size-3" /> 私有库授权
+              <ShieldAlert aria-hidden className="size-3" /> {tr('私有库授权', 'API Key')}
             </Button>
-            {zotGroup && <span className="text-fg-muted">「{zotGroup.name}」</span>}
+            {zotGroup && <span className="text-fg-muted">{tr(`「${zotGroup.name}」`, `"${zotGroup.name}"`)}</span>}
           </div>
           {zotCredOpen && (
             <div className="mt-1.5 rounded border border-line bg-app p-2" data-testid="library-zotero-cred">
               {zotCred?.has_api_key ? (
-                <p className="text-2xs text-fg-muted">已保存 Key（{zotCred.api_key_hint}）——留空表示保留原值</p>
+                <p className="text-2xs text-fg-muted">{tr(`已保存 Key（${zotCred.api_key_hint}）——留空表示保留原值`, `Saved key (${zotCred.api_key_hint}) — leave blank to keep existing`)}</p>
               ) : (
-                <p className="text-2xs text-fg-muted">在 zotero.org/settings/keys 创建只读 Key 并填入；明文只提交一次，不再显示</p>
+                <p className="text-2xs text-fg-muted">{tr('在 zotero.org/settings/keys 创建只读 Key 并填入；明文只提交一次，不再显示', 'Create a read-only key at zotero.org/settings/keys; submitted once and never shown again')}</p>
               )}
               <div className="mt-1 flex flex-wrap items-center gap-1.5">
                 <input
                   type="password"
                   autoComplete="new-password"
                   className="w-56 rounded border border-line bg-app px-1.5 py-0.5"
-                  placeholder="Zotero API Key（留空 = 保留已存）"
+                  placeholder={tr('Zotero API Key（留空 = 保留已存）', 'Zotero API Key (blank = keep saved)')}
                   value={zotCredKey}
                   onChange={(e) => setZotCredKey(e.target.value)}
                   data-testid="library-zotero-cred-key"
                 />
                 <input
                   className="w-32 rounded border border-line bg-app px-1.5 py-0.5"
-                  placeholder="userID（数字）"
+                  placeholder={tr('userID（数字）', 'userID (numeric)')}
                   value={zotCredUid}
                   onChange={(e) => setZotCredUid(e.target.value)}
                   data-testid="library-zotero-cred-uid"
                 />
                 <Button size="sm" className="h-6 px-2" disabled={zotCredBusy} onClick={() => void zotSaveCreds()} data-testid="library-zotero-cred-save">
-                  保存
+                  {tr('保存', 'Save')}
                 </Button>
                 <Button
                   size="sm"
@@ -319,7 +326,7 @@ export function ZoteroImportSection({
                   onClick={() => void zotClearCreds()}
                   data-testid="library-zotero-cred-clear"
                 >
-                  清除
+                  {tr('清除', 'Clear')}
                 </Button>
               </div>
             </div>
@@ -332,7 +339,7 @@ export function ZoteroImportSection({
                 onChange={(e) => setZotCollectionKey(e.target.value)}
                 data-testid="library-zotero-collection"
               >
-                <option value="">全部条目（顶层）</option>
+                <option value="">{tr('全部条目（顶层）', 'All Items (Top-level)')}</option>
                 {zotCollections.map((col) => (
                   <option key={col.key} value={col.key}>
                     {col.parent ? `└ ${col.name}` : col.name}
@@ -340,9 +347,9 @@ export function ZoteroImportSection({
                 ))}
               </select>
               <Button size="sm" className="h-6 px-2" disabled={zotBusy} onClick={() => void zotPreview()} data-testid="library-zotero-preview">
-                {zotBusy ? <Loader2 aria-hidden className="size-3 animate-spin" /> : <Plus aria-hidden className="size-3" />} 预览条目
+                {zotBusy ? <Loader2 aria-hidden className="size-3 animate-spin" /> : <Plus aria-hidden className="size-3" />} {tr('预览条目', 'Preview')}
               </Button>
-              <span className="text-2xs text-fg-muted">公开群组免授权；私有库在「私有库授权」配置 Key。导入或刷新走下方流程。</span>
+              <span className="text-2xs text-fg-muted">{tr('公开群组免授权；私有库在「私有库授权」配置 Key。导入或刷新走下方流程。', 'Public groups require no key; configure private libraries in API Key. Import or refresh below.')}</span>
             </div>
           )}
           {zotSource && (
@@ -355,7 +362,7 @@ export function ZoteroImportSection({
                 onClick={() => void zotRefreshPreview()}
                 data-testid="library-zotero-refresh-run"
               >
-                {zotBusy ? <Loader2 aria-hidden className="size-3 animate-spin" /> : <RotateCw aria-hidden className="size-3" />} 刷新此来源
+                {zotBusy ? <Loader2 aria-hidden className="size-3 animate-spin" /> : <RotateCw aria-hidden className="size-3" />} {tr('刷新此来源', 'Refresh Source')}
               </Button>
             </div>
           )}
@@ -366,9 +373,10 @@ export function ZoteroImportSection({
         <div className="mt-1 rounded border border-line bg-panel p-2" data-testid="library-zotero-refresh">
           <div className="flex flex-wrap items-center justify-between gap-1.5">
             <strong className="text-2xs">
-              一键刷新 · 新增 {refresh.counts.added} / 更新 {refresh.counts.updated} / 移除 {refresh.counts.removed} / 不变{' '}
-              {refresh.counts.unchanged}
-              {refresh.truncated ? ' · 远端拉取被截断' : ''}
+              {tr(
+                `一键刷新 · 新增 ${refresh.counts.added} / 更新 ${refresh.counts.updated} / 移除 ${refresh.counts.removed} / 不变 ${refresh.counts.unchanged}${refresh.truncated ? ' · 远端拉取被截断' : ''}`,
+                `Refresh · +${refresh.counts.added} added / ${refresh.counts.updated} updated / -${refresh.counts.removed} removed / ${refresh.counts.unchanged} unchanged${refresh.truncated ? ' · Truncated' : ''}`,
+              )}
             </strong>
             <Button
               size="sm"
@@ -377,7 +385,7 @@ export function ZoteroImportSection({
               onClick={() => void zotRefreshCommit()}
               data-testid="library-zotero-refresh-commit"
             >
-              提交勾选
+              {tr('提交勾选', 'Apply Selected')}
             </Button>
           </div>
           {refresh.notice && (
@@ -387,7 +395,7 @@ export function ZoteroImportSection({
           )}
           {refresh.added.length > 0 && (
             <div className="mt-1" data-testid="library-zotero-refresh-added">
-              <p className="text-2xs text-fg-muted">新增（勾选导入）</p>
+              <p className="text-2xs text-fg-muted">{tr('新增（勾选导入）', 'Added (select to import)')}</p>
               {refresh.added.map((e, i) => (
                 <label key={`a${i}`} className="flex items-center gap-1 py-0.5">
                   <input
@@ -410,7 +418,7 @@ export function ZoteroImportSection({
           )}
           {refresh.updated.length > 0 && (
             <div className="mt-1" data-testid="library-zotero-refresh-updated">
-              <p className="text-2xs text-fg-muted">更新（默认不勾选；本地已改字段不会被覆盖）</p>
+              <p className="text-2xs text-fg-muted">{tr('更新（默认不勾选；本地已改字段不会被覆盖）', 'Updated (unchecked by default; local edits are preserved)')}</p>
               {refresh.updated.map((u, i) => (
                 <label key={`u${i}`} className="flex items-center gap-1 py-0.5">
                   <input
@@ -430,8 +438,8 @@ export function ZoteroImportSection({
                     {Object.keys(u.new)
                       .filter((k) => (u.old[k] ?? '') !== (u.new[k] ?? ''))
                       .slice(0, 3)
-                      .map((k) => `${k}: ${u.old[k] || '空'} → ${u.new[k] || '空'}`)
-                      .join('；')}
+                      .map((k) => `${k}: ${u.old[k] || tr('空', 'empty')} → ${u.new[k] || tr('空', 'empty')}`)
+                      .join(tr('；', '; '))}
                   </span>
                 </label>
               ))}
@@ -439,7 +447,7 @@ export function ZoteroImportSection({
           )}
           {refresh.removed.length > 0 && (
             <div className="mt-1" data-testid="library-zotero-refresh-removed">
-              <p className="text-2xs text-fg-muted">远端已移除（勾选确认删除）</p>
+              <p className="text-2xs text-fg-muted">{tr('远端已移除（勾选确认删除）', 'Removed remotely (select to delete)')}</p>
               {refresh.removed.map((r) => (
                 <label key={r.reference_id} className="flex items-center gap-1 py-0.5">
                   <input
@@ -455,7 +463,7 @@ export function ZoteroImportSection({
                     }
                   />
                   <span className="font-mono text-2xs">{r.citation_key}</span>
-                  {r.in_citation_order && <span className="text-2xs text-danger-fg">在引用顺序表中</span>}
+                  {r.in_citation_order && <span className="text-2xs text-danger-fg">{tr('在引用顺序表中', 'In citation order')}</span>}
                 </label>
               ))}
               {refresh.mode === 'index' &&
@@ -466,7 +474,7 @@ export function ZoteroImportSection({
                       checked={refreshSel.removeFromOrder}
                       onChange={(e) => setRefreshSel((s) => ({ ...s, removeFromOrder: e.target.checked }))}
                     />
-                    同时从引用顺序表移除（否则提交会被拒绝）
+                    {tr('同时从引用顺序表移除（否则提交会被拒绝）', 'Also remove from citation order (required to commit)')}
                   </label>
                 )}
             </div>

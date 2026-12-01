@@ -5,6 +5,7 @@ import 'react-pdf/dist/Page/TextLayer.css'
 import 'react-pdf/dist/Page/AnnotationLayer.css'
 import { Loader2, RotateCw } from 'lucide-react'
 import { withFetchTimeout } from '@/lib/api'
+import { useI18n } from '@/lib/i18n'
 import { Button } from '@/components/ui/button'
 
 /**
@@ -17,6 +18,7 @@ export default function SimplePdfView({ url, width: fixedWidth, scrollToPage, on
   scrollToPage?: number | null
   onPageClick?(info: { page: number; xPt: number; yPt: number }): void
 }) {
+  const { tr } = useI18n()
   const [pages, setPages] = useState(0)
   const [measuredWidth, setMeasuredWidth] = useState<number | undefined>(undefined)
   const width = fixedWidth != null ? Math.max(120, fixedWidth) : measuredWidth
@@ -75,13 +77,13 @@ export default function SimplePdfView({ url, width: fixedWidth, scrollToPage, on
         options={pdfDocumentOptions}
         onLoadSuccess={(d) => setPages(d.numPages)}
         onLoadError={() => scheduleRetry(url)}
-        loading={<Loader2 className="size-5 animate-spin text-fg-muted" aria-label="加载中" />}
+        loading={<Loader2 className="size-5 animate-spin text-fg-muted" aria-label={tr('加载中', 'Loading')} />}
         error={<FailBox onRetry={() => setRetryTick((t) => t + 1)} />}
         noData={
           loadErr ? (
             <FailBox onRetry={() => setRetryTick((t) => t + 1)} />
           ) : (
-            <Loader2 className="size-5 animate-spin text-fg-muted" aria-label="加载中" />
+            <Loader2 className="size-5 animate-spin text-fg-muted" aria-label={tr('加载中', 'Loading')} />
           )
         }
       >
@@ -115,25 +117,26 @@ export default function SimplePdfView({ url, width: fixedWidth, scrollToPage, on
                 : undefined}
               error={
                 <p className="text-xs text-fg-muted" role="alert" data-testid="attachment-pdf-page-error">
-                  第 {i + 1} 页渲染失败
+                  {tr(`第 ${i + 1} 页渲染失败`, `Failed to render page ${i + 1}`)}
                 </p>
               }
             />
           </div>
         ))}
       </Document>
-      {pages > 0 && <span className="text-xs text-fg-muted tabular">{pages} 页</span>}
+      {pages > 0 && <span className="text-xs text-fg-muted tabular">{tr(`${pages} 页`, `${pages} ${pages === 1 ? 'page' : 'pages'}`)}</span>}
     </div>
   )
 }
 
 function FailBox({ onRetry }: { onRetry: () => void }) {
+  const { tr } = useI18n()
   return (
     <div className="flex flex-col items-center gap-2">
-      <p className="text-xs text-danger-fg">PDF 加载失败</p>
+      <p className="text-xs text-danger-fg">{tr('PDF 加载失败', 'Failed to load PDF')}</p>
       <Button variant="ghost" size="sm" onClick={onRetry} data-testid="attachment-pdf-retry">
         <RotateCw aria-hidden className="size-3.5" />
-        重试
+        {tr('重试', 'Retry')}
       </Button>
     </div>
   )

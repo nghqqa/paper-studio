@@ -1,5 +1,6 @@
 /** 项目状态与列表视角基础类型（与 backend/app/domain/cases.py 对应） */
 
+import { getLocale, type Locale } from '@/lib/i18n'
 import type { Role } from '@/lib/types'
 
 export type CaseStatus =
@@ -41,6 +42,23 @@ export const STATUS_LABEL: Record<CaseStatus, string> = {
   granted: '已录用',
   rejected: '未通过',
   closed: '已归档',
+}
+
+export const STATUS_LABEL_EN: Record<CaseStatus, string> = {
+  intake: 'Intake',
+  drafting: 'Drafting',
+  review: 'Internal Review',
+  client_review: 'External Review',
+  final: 'Finalized',
+  filed: 'Submitted',
+  oa: 'Revision',
+  granted: 'Accepted',
+  rejected: 'Rejected',
+  closed: 'Archived',
+}
+
+export function statusLabel(status: CaseStatus, locale: Locale = getLocale()): string {
+  return locale === 'en' ? STATUS_LABEL_EN[status] : STATUS_LABEL[status]
 }
 
 /** 状态徽章语义档 */

@@ -1,5 +1,6 @@
 import * as React from 'react'
 import { useIsDesktop } from '@/hooks/useMisc'
+import { tr } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 
 /**
@@ -16,7 +17,7 @@ interface PopoverContextValue {
 const PopoverContext = React.createContext<PopoverContextValue | null>(null)
 const usePopover = () => {
   const ctx = React.useContext(PopoverContext)
-  if (!ctx) throw new Error('Popover* 组件须放在 <Popover> 内')
+  if (!ctx) throw new Error(tr('Popover* 组件须放在 <Popover> 内', 'Popover* components must be placed inside <Popover>'))
   return ctx
 }
 

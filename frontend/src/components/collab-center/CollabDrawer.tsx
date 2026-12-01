@@ -5,10 +5,11 @@ import { ScrollRow } from '@/components/ui/scroll-row'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useIsDesktop } from '@/hooks/useMisc'
+import { useI18n } from '@/lib/i18n'
 import { FOCUS_RING, TRANSITION_COLOR, cn, touchHit } from '@/lib/utils'
 import { userColor } from '@/lib/colors'
 import { useStudio, selectCanManage, peerNameOf } from '@/store'
-import { COLLAB_CENTER_TABS, type CollabCenterTab } from '@/types/collab-center'
+import { COLLAB_CENTER_TABS, collabTabLabel, type CollabCenterTab } from '@/types/collab-center'
 import { AccessSection } from './AccessSection'
 import { LinksSection } from './LinksSection'
 import { MembersSection } from './MembersSection'
@@ -26,6 +27,7 @@ import { Avatar, SectionHint } from './shared'
  * 在线：成员行以 access.viewed[].online（后端 Yjs 房间）⊕ 同名 peer 为准；头部 N 与顶栏同源 selectOnlineCount。
  */
 export function CollabDrawer() {
+  const { locale, tr } = useI18n()
   const open = useStudio((s) => s.collabCenterOpen)
   const tab = useStudio((s) => s.collabCenterTab)
   const setTab = useStudio((s) => s.setCollabCenterTab)
@@ -102,15 +104,15 @@ export function CollabDrawer() {
         <header className={cn('flex shrink-0 items-center gap-2 border-b border-border', desktop ? 'h-panel-header pl-3 pr-1' : 'h-touch pl-sheet-m pr-2')} data-slot="collab-header">
           <Users className="size-4 shrink-0 text-fg-icon" aria-hidden />
           <SheetTitle className="min-w-0 flex-1 truncate text-sm font-medium text-fg-strong">
-            协作者
+            {tr('协作者', 'Collaborators')}
             {canManage && <Count value={members.length} showZero={members.length > 0 || !membersLoading} className="ml-1.5 align-middle" data-testid="collab-member-count" />}
           </SheetTitle>
           <SheetDescription className="sr-only">
             {title ? `${title} · ` : ''}
-            {canManage ? `成员 ${members.length} · ` : ''}在线 {onlineCount} 人
+            {canManage ? tr(`成员 ${members.length} · `, `${members.length} members · `) : ''}{tr(`在线 ${onlineCount} 人`, `${onlineCount} online`)}
           </SheetDescription>
           {onlineCount > 0 && (
-            <div className="flex shrink-0 items-center gap-1.5 text-xs text-fg-muted" data-testid="collab-drawer-online" aria-label={`在线 ${onlineCount} 人`}>
+            <div className="flex shrink-0 items-center gap-1.5 text-xs text-fg-muted" data-testid="collab-drawer-online" aria-label={tr(`在线 ${onlineCount} 人`, `${onlineCount} online`)}>
               {onlineNames.length > 0 && (
                 <span className="flex items-center -space-x-1.5" aria-hidden data-testid="collab-online-avatars">
                   {onlineNames.map((n) => <Avatar key={n.name} name={n.name} color={n.color} className="ring-2 ring-panel" />)}
@@ -118,15 +120,15 @@ export function CollabDrawer() {
               )}
               <span className="tabular-nums">
                 {canManage && (
-                  <span className="sr-only">成员 {members.length} · </span>
+                  <span className="sr-only">{tr(`成员 ${members.length} · `, `${members.length} members · `)}</span>
                 )}
-                在线 {onlineCount} 人
+                {tr(`在线 ${onlineCount} 人`, `${onlineCount} online`)}
               </span>
             </div>
           )}
           <button
             type="button"
-            aria-label="关闭面板" title="关闭面板"
+            aria-label={tr('关闭面板', 'Close panel')} title={tr('关闭面板', 'Close panel')}
             onClick={close}
             className={cn('inline-flex shrink-0 items-center justify-center rounded-sm text-fg-muted hover:bg-hover hover:text-fg-strong', desktop ? 'size-xs-control' : cn('size-sm-control', touchHit), FOCUS_RING, TRANSITION_COLOR)}
             data-testid="collab-drawer-close"
@@ -137,19 +139,19 @@ export function CollabDrawer() {
         <Tabs value={tab} onValueChange={(v) => setTab(v as CollabCenterTab)} className="flex min-h-0 flex-1 flex-col">
           {/* 触控：Tab 条 md（面板头 44）套 ScrollRow 可滑不裁切；桌面不套 */}
           {desktop ? (
-            <TabsList size="md" aria-label="协作者中心" className="shrink-0 px-2">
+            <TabsList size="md" aria-label={tr('协作者中心', 'Collaboration Center')} className="shrink-0 px-2">
               {COLLAB_CENTER_TABS.map((t) => (
                 <TabsTrigger key={t.id} value={t.id} className="flex-1 px-1.5" data-testid={`collab-tab-${t.id}`}>
-                  {t.label}
+                  {collabTabLabel(t.id, locale)}
                 </TabsTrigger>
               ))}
             </TabsList>
           ) : (
             <ScrollRow bleed={false} className="my-0 py-0 px-0 [&>*]:min-w-full" data-testid="collab-tabs-row">
-              <TabsList size="md" aria-label="协作者中心" className="shrink-0 px-sheet-m">
+              <TabsList size="md" aria-label={tr('协作者中心', 'Collaboration Center')} className="shrink-0 px-sheet-m">
                 {COLLAB_CENTER_TABS.map((t) => (
                   <TabsTrigger key={t.id} value={t.id} className="flex-1 px-1.5" data-testid={`collab-tab-${t.id}`}>
-                    {t.label}
+                    {collabTabLabel(t.id, locale)}
                   </TabsTrigger>
                 ))}
               </TabsList>
@@ -157,7 +159,7 @@ export function CollabDrawer() {
           )}
           <div className="min-h-0 flex-1 overflow-y-auto" data-slot="collab-body">
             <TabsContent value="members">
-              {!pid && <div className="p-3"><SectionHint testId="collab-no-project">请先打开一个项目，再管理协作者。</SectionHint></div>}
+              {!pid && <div className="p-3"><SectionHint testId="collab-no-project">{tr('请先打开一个项目，再管理协作者。', 'Open a paper project first to manage collaborators.')}</SectionHint></div>}
               {pid && (
                 <MembersSection
                   pid={pid}
@@ -183,7 +185,7 @@ export function CollabDrawer() {
               )}
             </TabsContent>
             <TabsContent value="links">
-              {!pid && <div className="p-3"><SectionHint testId="collab-no-project">请先打开一个项目，再管理协作者。</SectionHint></div>}
+              {!pid && <div className="p-3"><SectionHint testId="collab-no-project">{tr('请先打开一个项目，再管理协作者。', 'Open a paper project first to manage collaborators.')}</SectionHint></div>}
               {pid && (
                 <LinksSection
                   pid={pid}
@@ -213,7 +215,7 @@ export function CollabDrawer() {
               {canManage ? (
                 <AccessSection access={access} loading={accessLoading} unavailable={accessUnavailable} error={accessError} onRetry={() => { if (pid) void st().loadAccess(pid) }} />
               ) : (
-                <div className="p-3"><SectionHint testId="collab-access-owner-only">访问记录仅所有者可见。</SectionHint></div>
+                <div className="p-3"><SectionHint testId="collab-access-owner-only">{tr('访问记录仅所有者可见。', 'Access logs are only visible to project owners.')}</SectionHint></div>
               )}
             </TabsContent>
             <TabsContent value="settings">

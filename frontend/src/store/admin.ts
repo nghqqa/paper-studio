@@ -1,4 +1,5 @@
 import { api, isNotImplemented } from '@/lib/api'
+import { tr } from '@/lib/i18n'
 import type { AiUsageSummary, OrgAuditQuery, OrgSettings, OrgSettingsUpdatePatch } from '@/types/org'
 import type { Slice } from './types'
 
@@ -67,7 +68,7 @@ export const adminSlice: Slice<AdminSlice> = (set, get) => {
         if (patch.registration) {
           void get().fetchMeta?.()
         }
-        get().toast('设置已保存', 'success')
+        get().toast(tr('设置已保存', 'Settings saved'), 'success')
         return true
       } catch (e) {
         return fail(e, 'orgSettingsUnavailable')

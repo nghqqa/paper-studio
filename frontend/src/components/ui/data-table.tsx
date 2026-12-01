@@ -13,6 +13,7 @@ import {
 } from '@tanstack/react-table'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { ArrowDown, ArrowUp, ChevronsUpDown } from 'lucide-react'
+import { useI18n } from '@/lib/i18n'
 import { FOCUS_RING, cn } from '@/lib/utils'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './table'
 
@@ -65,10 +66,12 @@ export function DataTable<TData>({
   onRowClick,
   virtual = false,
   estimateRowHeight = 40,
-  empty = '暂无数据',
+  empty,
   className,
   ...rest
 }: DataTableProps<TData>) {
+  const { tr } = useI18n()
+  const resolvedEmpty = empty ?? tr('暂无数据', 'No data')
   const [innerSorting, setInnerSorting] = React.useState<SortingState>([])
   const [innerVisibility, setInnerVisibility] = React.useState<VisibilityState>({})
   const [innerSelection, setInnerSelection] = React.useState<RowSelectionState>({})
@@ -147,7 +150,7 @@ export function DataTable<TData>({
           {rows.length === 0 ? (
             <TableRow className="hover:bg-transparent">
               <TableCell colSpan={columns.length} className="h-40 text-center text-muted-foreground">
-                {empty}
+                {resolvedEmpty}
               </TableCell>
             </TableRow>
           ) : (

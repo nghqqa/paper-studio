@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import { CheckCircle2, Circle, ListTodo, MessageSquarePlus, Reply, RotateCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { cn } from '@/lib/utils'
 import { commentsApi } from '@/lib/api/comments'
+import { type Locale, useI18n } from '@/lib/i18n'
+import { cn } from '@/lib/utils'
 
 /**
  * w21：LaTeX 工作台批注侧栏（学生/导师最小闭环）。
@@ -49,11 +50,12 @@ interface Props {
   reloadSignal: number
 }
 
-function timeOf(ts: number): string {
-  return new Date(ts * 1000).toLocaleString()
+function timeOf(ts: number, locale: Locale): string {
+  return new Date(ts * 1000).toLocaleString(locale === 'en' ? 'en-US' : 'zh-CN')
 }
 
 export function CommentsSidebar({ pid, activePath, savedSha, dirty, currentLine, canEdit = true, onJump, onJumpPage, reloadSignal }: Props) {
+  const { tr, locale } = useI18n()
   const [comments, setComments] = useState<LatexCommentItem[] | null>(null)
   const [scope, setScope] = useState<'current' | 'all'>('current')
   const [status, setStatus] = useState<'open' | 'resolved' | 'all'>('open')
@@ -184,25 +186,25 @@ export function CommentsSidebar({ pid, activePath, savedSha, dirty, currentLine,
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="latex-comments">
       <div className="flex h-8 shrink-0 items-center gap-2 border-b border-line px-2 text-xs text-fg-muted">
-        批注
+        {tr('批注', 'Comments')}
         <Button
           variant="ghost"
           size="sm"
           className="ml-auto h-6 px-1.5"
           onClick={() => void refresh()}
           data-testid="latex-comments-refresh"
-          title="刷新批注"
+          title={tr('刷新批注', 'Refresh comments')}
         >
           <RotateCw aria-hidden className="size-3" />
         </Button>
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-line px-2 py-1 text-xs">
-        <Seg options={['current', 'all']} value={scope} onChange={setScope} labels={{ current: '当前文件', all: '全部文件' }} />
+        <Seg options={['current', 'all']} value={scope} onChange={setScope} labels={{ current: tr('当前文件', 'Current file'), all: tr('全部文件', 'All files') }} />
         <Seg
           options={['open', 'resolved', 'all']}
           value={status}
           onChange={setStatus}
-          labels={{ open: '未解决', resolved: '已解决', all: '全部' }}
+          labels={{ open: tr('未解决', 'Open'), resolved: tr('已解决', 'Resolved'), all: tr('全部', 'All') }}
         />
       </div>
       {error && (
@@ -214,17 +216,23 @@ export function CommentsSidebar({ pid, activePath, savedSha, dirty, currentLine,
       <div className="shrink-0 border-b border-line px-2 py-1.5" data-testid="latex-comment-new">
         <div className="mb-1 text-xs text-fg-muted">
           {dirty
-            ? '有未保存修改——请先保存，再基于服务器版本创建批注'
+            ? tr('有未保存修改——请先保存，再基于服务器版本创建批注', 'Unsaved changes — save first to comment on the server version')
             : activePath
               ? currentLine != null
-                ? `在 ${activePath} 第 ${currentLine} 行创建批注`
-                : `请先在编辑器中点击 ${activePath} 要批注的源码行`
-              : '未打开文件'}
+                ? tr(`在 ${activePath} 第 ${currentLine} 行创建批注`, `Comment on ${activePath}, line ${currentLine}`)
+                : tr(`请先在编辑器中点击 ${activePath} 要批注的源码行`, `Click a line in ${activePath} to add a comment`)
+              : tr('未打开文件', 'No file open')}
         </div>
         <textarea
           className="w-full rounded border border-line bg-panel p-1.5 text-xs text-fg"
           rows={2}
-          placeholder={baseReady ? '批注内容…' : dirty ? '先保存后可创建' : '请先在左侧编辑器中点击要批注的源码行'}
+          placeholder={
+            baseReady
+              ? tr('批注内容…', 'Write a comment…')
+              : dirty
+                ? tr('先保存后可创建', 'Save first to comment')
+                : tr('请先在左侧编辑器中点击要批注的源码行', 'Click a source line in the editor first')
+          }
           value={newBody}
           onChange={(e) => setNewBody(e.target.value)}
           disabled={!baseReady}
@@ -238,12 +246,12 @@ export function CommentsSidebar({ pid, activePath, savedSha, dirty, currentLine,
           data-testid="latex-comment-create"
         >
           <MessageSquarePlus aria-hidden className="size-3.5" />
-          创建批注
+          {tr('创建批注', 'Add comment')}
         </Button>
       </div>
       {/* 列表 */}
       <div className="min-h-0 flex-1 overflow-auto p-2" data-testid="latex-comment-list">
-        {visible.length === 0 && <div className="px-1 text-xs text-fg-muted">暂无批注</div>}
+        {visible.length === 0 && <div className="px-1 text-xs text-fg-muted">{tr('暂无批注', 'No comments yet')}</div>}
         <ul className="space-y-2">
           {visible.map((c) => (
             <li key={c.id} className="rounded border border-line bg-panel p-2 text-xs" data-testid={`latex-comment-${c.id}`}>
@@ -255,14 +263,14 @@ export function CommentsSidebar({ pid, activePath, savedSha, dirty, currentLine,
                 )}
                 <span className="font-medium text-fg-strong">{c.author.name}</span>
                 {c.source === 'client' && (
-                  <span className="rounded bg-sunken px-1 text-2xs text-fg-muted">外部审阅</span>
+                  <span className="rounded bg-sunken px-1 text-2xs text-fg-muted">{tr('外部审阅', 'External review')}</span>
                 )}
-                <span>· {timeOf(c.created_at)}</span>
+                <span>· {timeOf(c.created_at, locale)}</span>
                 <span
                   className={cn('ml-auto', c.resolved ? 'text-ok' : 'text-warning')}
                   data-testid={`latex-comment-state-${c.id}`}
                 >
-                  {c.resolved ? '已解决' : '未解决'}
+                  {c.resolved ? tr('已解决', 'Resolved') : tr('未解决', 'Open')}
                 </span>
               </div>
               <div className="whitespace-pre-wrap text-fg">{c.body}</div>
@@ -271,13 +279,17 @@ export function CommentsSidebar({ pid, activePath, savedSha, dirty, currentLine,
                   <button
                     className="truncate hover:underline"
                     disabled={busy}
-                    title={c.anchor.stale ? '源码已变化：此为原行号参考，非准确定位' : '点击定位到该行'}
+                    title={
+                      c.anchor.stale
+                        ? tr('源码已变化：此为原行号参考，非准确定位', 'Source changed: original line reference may not match')
+                        : tr('点击定位到该行', 'Click to jump to line')
+                    }
                     onClick={() => c.anchor.file && onJump(c.anchor.file, c.anchor.line_start ?? c.anchor.line ?? 1)}
                     data-testid={`latex-comment-jump-${c.id}`}
                   >
                     {c.anchor.file}:{c.anchor.line_start ?? c.anchor.line ?? '?'}
                   </button>
-                  {c.anchor.stale && <span className="text-warning">位置待核对</span>}
+                  {c.anchor.stale && <span className="text-warning">{tr('位置待核对', 'Line outdated')}</span>}
                 </div>
               )}
               {!c.anchor?.file && c.anchor?.block_id?.startsWith('pdf:page-') && (() => {
@@ -289,11 +301,11 @@ export function CommentsSidebar({ pid, activePath, savedSha, dirty, currentLine,
                       <button
                         className="truncate hover:underline"
                         disabled={busy}
-                        title={`跳转到 PDF 第 ${pageNum} 页`}
+                        title={tr(`跳转到 PDF 第 ${pageNum} 页`, `Jump to PDF page ${pageNum}`)}
                         onClick={() => onJumpPage(pageNum)}
                         data-testid={`latex-comment-jump-page-${c.id}`}
                       >
-                        PDF 第 {pageNum} 页
+                        {tr(`PDF 第 ${pageNum} 页`, `PDF p. ${pageNum}`)}
                       </button>
                     ) : (
                       <span>{c.anchor.quote || c.anchor.block_id}</span>
@@ -302,7 +314,7 @@ export function CommentsSidebar({ pid, activePath, savedSha, dirty, currentLine,
                 )
               })()}
               {c.anchor?.quote && (
-                <div className="mt-1 rounded bg-app px-1.5 py-1 text-fg-muted" title="创建时的源码上下文">
+                <div className="mt-1 rounded bg-app px-1.5 py-1 text-fg-muted" title={tr('创建时的源码上下文', 'Source context at creation')}>
                   {c.anchor.quote}
                 </div>
               )}
@@ -311,7 +323,7 @@ export function CommentsSidebar({ pid, activePath, savedSha, dirty, currentLine,
                   {c.replies.map((rp) => (
                     <li key={rp.id} className="text-fg">
                       <span className="font-medium">{rp.author.name}</span>
-                      <span className="ml-1 text-fg-muted">{timeOf(rp.created_at)}</span>
+                      <span className="ml-1 text-fg-muted">{timeOf(rp.created_at, locale)}</span>
                       <div className="whitespace-pre-wrap">{rp.body}</div>
                     </li>
                   ))}
@@ -321,12 +333,12 @@ export function CommentsSidebar({ pid, activePath, savedSha, dirty, currentLine,
                 <div className="mt-1 flex flex-wrap items-center gap-1.5 text-2xs">
                   {c.linked_issue_id && (
                     <span className="rounded bg-sunken px-1.5 py-0.5 text-primary" data-testid={`latex-comment-linked-issue-${c.id}`}>
-                      已转待办 #{c.linked_issue_id}
+                      {tr(`已转待办 #${c.linked_issue_id}`, `Issue #${c.linked_issue_id}`)}
                     </span>
                   )}
                   {c.linked_rebuttal_id && (
                     <span className="rounded bg-sunken px-1.5 py-0.5 text-ok" data-testid={`latex-comment-linked-rebuttal-${c.id}`}>
-                      已入回复信 {c.linked_rebuttal_id}
+                      {tr(`已入回复信 ${c.linked_rebuttal_id}`, `In rebuttal ${c.linked_rebuttal_id}`)}
                     </span>
                   )}
                 </div>
@@ -334,7 +346,7 @@ export function CommentsSidebar({ pid, activePath, savedSha, dirty, currentLine,
               <div className="mt-1.5 flex flex-wrap items-center gap-1">
                 {replyFor !== c.id && (
                   <Button variant="ghost" size="sm" className="h-6 px-1.5" onClick={() => setReplyFor(c.id)} data-testid={`latex-comment-reply-${c.id}`}>
-                    回复
+                    {tr('回复', 'Reply')}
                   </Button>
                 )}
                 {replyFor === c.id && (
@@ -343,11 +355,11 @@ export function CommentsSidebar({ pid, activePath, savedSha, dirty, currentLine,
                       className="min-w-0 flex-1 rounded border border-line bg-app px-1.5 py-1 text-fg"
                       value={replyBody}
                       onChange={(e) => setReplyBody(e.target.value)}
-                      placeholder="回复…"
+                      placeholder={tr('回复…', 'Reply…')}
                       data-testid={`latex-comment-reply-body-${c.id}`}
                     />
                     <Button size="sm" className="h-6 px-1.5" onClick={() => void reply(c.id)} disabled={busy || !replyBody.trim()} data-testid={`latex-comment-reply-send-${c.id}`}>
-                      发送
+                      {tr('发送', 'Send')}
                     </Button>
                   </>
                 )}
@@ -360,11 +372,11 @@ export function CommentsSidebar({ pid, activePath, savedSha, dirty, currentLine,
                         className="h-6 px-1.5 text-fg-muted hover:text-fg"
                         onClick={() => void promoteIssue(c.id)}
                         disabled={busy}
-                        title="转为待办 Issue"
+                        title={tr('转为待办 Issue', 'Promote to Issue')}
                         data-testid={`latex-comment-to-issue-${c.id}`}
                       >
                         <ListTodo aria-hidden className="size-3" />
-                        转待办
+                        {tr('转待办', 'To Issue')}
                       </Button>
                     )}
                     {!c.linked_rebuttal_id && (
@@ -374,11 +386,11 @@ export function CommentsSidebar({ pid, activePath, savedSha, dirty, currentLine,
                         className="h-6 px-1.5 text-fg-muted hover:text-fg"
                         onClick={() => void promoteRebuttal(c.id)}
                         disabled={busy}
-                        title="纳入审稿回复信"
+                        title={tr('纳入审稿回复信', 'Add to Rebuttal')}
                         data-testid={`latex-comment-to-rebuttal-${c.id}`}
                       >
                         <Reply aria-hidden className="size-3" />
-                        转回复信
+                        {tr('转回复信', 'To Rebuttal')}
                       </Button>
                     )}
                   </>
@@ -391,7 +403,7 @@ export function CommentsSidebar({ pid, activePath, savedSha, dirty, currentLine,
                   disabled={busy}
                   data-testid={`latex-comment-resolve-${c.id}`}
                 >
-                  {c.resolved ? '重开' : '标记已解决'}
+                  {c.resolved ? tr('重开', 'Reopen') : tr('标记已解决', 'Resolve')}
                 </Button>
               </div>
             </li>

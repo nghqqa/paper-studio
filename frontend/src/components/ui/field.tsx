@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { tr } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 import { Label } from './label'
 
@@ -17,7 +18,7 @@ const FieldContext = React.createContext<FieldContextValue | null>(null)
 
 function useField() {
   const ctx = React.useContext(FieldContext)
-  if (!ctx) throw new Error('Field* 组件须放在 <Field> 内')
+  if (!ctx) throw new Error(tr('Field* 组件须放在 <Field> 内', 'Field* components must be placed inside <Field>'))
   return ctx
 }
 

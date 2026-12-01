@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/input'
 import { latexApi, type LatexDiffItem, type LatexVersion } from '@/lib/api/latex'
 import { triggerBlobDownload } from '@/lib/api/net'
 import { fmtFull, fmtWhen } from '@/lib/format'
+import { useI18n } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 import { versionLabel } from '@/lib/versionLabel'
 
@@ -16,7 +17,8 @@ import { versionLabel } from '@/lib/versionLabel'
  */
 
 function UnifiedDiff({ text }: { text: string }) {
-  if (!text) return <p className="text-xs text-fg-muted">与工作区无差异。</p>
+  const { tr } = useI18n()
+  if (!text) return <p className="text-xs text-fg-muted">{tr('与工作区无差异。', 'No differences from working tree.')}</p>
   return (
     <pre data-testid="latex-version-diff" className="max-h-56 overflow-auto rounded bg-panel p-1.5 font-mono text-2xs leading-none">
       {text.replace(/\n$/, '').split('\n').map((l, i) => (
@@ -42,6 +44,7 @@ export function LatexHistory({ pid, canEdit, onRestore }: {
   /** 执行恢复（确认+API+文件/编辑器刷新在工作台侧）；返回人话结果；null=用户取消（静默） */
   onRestore: (sha: string) => Promise<string | null>
 }) {
+  const { tr, locale } = useI18n()
   const [versions, setVersions] = useState<LatexVersion[] | null>(null)
   const [loadErr, setLoadErr] = useState('')
   const [selected, setSelected] = useState<string | null>(null)
@@ -113,7 +116,7 @@ export function LatexHistory({ pid, canEdit, onRestore }: {
       if (out) setResult(out)
       await load()
     } catch (e) {
-      setResult(`恢复失败：${e instanceof Error ? e.message : String(e)}`)
+      setResult(tr(`恢复失败：${e instanceof Error ? e.message : String(e)}`, `Restore failed: ${e instanceof Error ? e.message : String(e)}`))
     } finally {
       setRestoring(false)
     }
@@ -155,7 +158,7 @@ export function LatexHistory({ pid, canEdit, onRestore }: {
       setLatestDiff(item)
       setDiffs((prev) => [item, ...prev.filter((d) => d.diff_id !== item.diff_id)].slice(0, 10))
       if (item.status !== 'ok') {
-        setDiffPdfErr(item.error || '返修高亮 PDF 生成失败')
+        setDiffPdfErr(item.error || tr('返修高亮 PDF 生成失败', 'Failed to generate marked-up Diff PDF'))
       }
     } catch (err) {
       setDiffPdfErr(err instanceof Error ? err.message : String(err))
@@ -181,7 +184,7 @@ export function LatexHistory({ pid, canEdit, onRestore }: {
   if (versions === null) {
     return (
       <div className="flex h-tree-row items-center gap-1.5 px-2.5 text-base text-fg-muted" data-testid="latex-history-loading">
-        <Loader2 aria-hidden className="size-4 animate-spin" /> 读取版本…
+        <Loader2 aria-hidden className="size-4 animate-spin" /> {tr('读取版本…', 'Loading versions…')}
       </div>
     )
   }
@@ -195,24 +198,24 @@ export function LatexHistory({ pid, canEdit, onRestore }: {
   return (
     <div className="flex min-h-0 flex-1 flex-col text-sm" data-testid="latex-history">
       <div className="flex shrink-0 items-center justify-between gap-1 px-2.5 py-1">
-        <p className="text-2xs leading-4 text-fg-muted">编译与保存自动记录版本；支持里程碑标记与返修高亮 PDF。</p>
+        <p className="text-2xs leading-4 text-fg-muted">{tr('编译与保存自动记录版本；支持里程碑标记与返修高亮 PDF。', 'Builds and saves automatically snapshot versions; supports milestones and marked-up Diff PDFs.')}</p>
         <div className="flex shrink-0 items-center gap-0.5">
           <button
             type="button"
             className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-2xs text-fg-muted hover:bg-hover hover:text-fg disabled:opacity-50"
             disabled={kitBusy}
-            title="一键导出返修三件套 ZIP（终稿 PDF + 修订高亮 Diff PDF + 多格式回复信）"
+            title={tr('一键导出返修三件套 ZIP（终稿 PDF + 修订高亮 Diff PDF + 多格式回复信）', 'Export Revision Kit ZIP (Final PDF + Marked-up Diff PDF + Response Letters)')}
             onClick={() => void onExportRevisionKit(activeDiffPdf?.diff_id)}
             data-testid="latex-revision-kit-btn"
           >
             {kitBusy ? <Loader2 aria-hidden className="size-3 animate-spin" /> : <Archive aria-hidden className="size-3" />}
-            返修包
+            {tr('返修包', 'Revision Kit')}
           </button>
           <button
             type="button"
             className="shrink-0 rounded p-1 text-fg-muted hover:bg-hover hover:text-fg"
-            title="刷新版本列表"
-            aria-label="刷新版本列表"
+            title={tr('刷新版本列表', 'Refresh version history')}
+            aria-label={tr('刷新版本列表', 'Refresh version history')}
             onClick={() => void load()}
             data-testid="latex-history-refresh"
           >
@@ -232,8 +235,8 @@ export function LatexHistory({ pid, canEdit, onRestore }: {
               setMilestoneName(e.target.value)
               if (milestoneErr) setMilestoneErr('')
             }}
-            placeholder={selected ? '给选中版标里程碑…' : '里程碑名（如 初稿投稿）'}
-            aria-label="里程碑名称"
+            placeholder={selected ? tr('给选中版标里程碑…', 'Tag selected version…') : tr('里程碑名（如 初稿投稿）', 'Milestone name (e.g., Initial Sub)')}
+            aria-label={tr('里程碑名称', 'Milestone name')}
             className="h-sm flex-1 text-xs"
             data-testid="latex-milestone-input"
           />
@@ -246,7 +249,7 @@ export function LatexHistory({ pid, canEdit, onRestore }: {
             data-testid="latex-milestone-create"
           >
             {milestoneBusy ? <Loader2 aria-hidden className="size-3 animate-spin" /> : <Bookmark aria-hidden className="size-3" />}
-            标记
+            {tr('标记', 'Tag')}
           </Button>
         </form>
       )}
@@ -256,10 +259,10 @@ export function LatexHistory({ pid, canEdit, onRestore }: {
       {versions.length === 0 ? (
         <p role="status" className="flex h-tree-row items-center gap-1.5 px-2.5 text-base text-fg-muted" data-testid="latex-history-empty">
           <History className="size-4" aria-hidden />
-          暂无版本（编译或保存后自动生成）
+          {tr('暂无版本（编译或保存后自动生成）', 'No versions yet (created automatically on save or build)')}
         </p>
       ) : (
-        <ul role="listbox" aria-label="版本列表" className="min-h-0 flex-1 overflow-auto px-1 pb-1" data-testid="latex-history-list">
+        <ul role="listbox" aria-label={tr('版本列表', 'Version history')} className="min-h-0 flex-1 overflow-auto px-1 pb-1" data-testid="latex-history-list">
           {versions.map((v) => {
             const active = v.sha === selected
             return (
@@ -268,7 +271,7 @@ export function LatexHistory({ pid, canEdit, onRestore }: {
                   type="button"
                   role="option"
                   aria-selected={active}
-                  title={`${v.sha}\n${fmtFull(v.at)} · ${v.author}\n${versionLabel(v.message)}`}
+                  title={`${v.sha}\n${fmtFull(v.at, locale)} · ${v.author}\n${versionLabel(v.message, locale)}`}
                   className={cn(
                     'flex w-full items-center justify-between gap-1.5 rounded py-1 pl-2.5 pr-1.5 text-left',
                     active ? 'bg-selected font-bold text-link' : 'hover:bg-hover',
@@ -276,7 +279,7 @@ export function LatexHistory({ pid, canEdit, onRestore }: {
                   onClick={() => pick(active ? null : v.sha)}
                 >
                   <span className="flex min-w-0 flex-col gap-0.5">
-                    <span className="truncate text-base leading-5" title={versionLabel(v.message)}>{versionLabel(v.message)}</span>
+                    <span className="truncate text-base leading-5" title={versionLabel(v.message, locale)}>{versionLabel(v.message, locale)}</span>
                     {v.milestones && v.milestones.length > 0 && (
                       <span className="flex flex-wrap gap-1" data-testid="latex-version-milestones">
                         {v.milestones.map((m) => (
@@ -286,8 +289,8 @@ export function LatexHistory({ pid, canEdit, onRestore }: {
                         ))}
                       </span>
                     )}
-                    <span className={cn('truncate font-mono text-2xs font-normal leading-none', active ? 'text-link' : 'text-fg-muted')} title={`${fmtWhen(v.at)} · ${v.author}`}>
-                      {fmtWhen(v.at)} · {v.author}
+                    <span className={cn('truncate font-mono text-2xs font-normal leading-none', active ? 'text-link' : 'text-fg-muted')} title={`${fmtWhen(v.at, undefined, locale)} · ${v.author}`}>
+                      {fmtWhen(v.at, undefined, locale)} · {v.author}
                     </span>
                   </span>
                   <span className={cn('flex shrink-0 flex-col items-end font-mono text-2xs font-normal leading-none', active ? 'text-link' : 'text-fg-muted')}>
@@ -315,7 +318,7 @@ export function LatexHistory({ pid, canEdit, onRestore }: {
                   {canEdit && (
                     <button
                       type="button"
-                      aria-label={`移除里程碑 ${m}`}
+                      aria-label={tr(`移除里程碑 ${m}`, `Remove milestone ${m}`)}
                       onClick={() => void onDeleteMilestone(m)}
                       data-testid={`latex-milestone-del-${m}`}
                       className="rounded-full p-0.5 hover:bg-hover"
@@ -330,9 +333,9 @@ export function LatexHistory({ pid, canEdit, onRestore }: {
 
           {result && <p role="status" className="text-xs text-fg-muted" data-testid="latex-history-result">{result}</p>}
           {diffErr ? (
-            <p className="text-xs text-danger">读取差异失败：{diffErr}</p>
+            <p className="text-xs text-danger">{tr(`读取差异失败：${diffErr}`, `Failed to load diff: ${diffErr}`)}</p>
           ) : diff === null ? (
-            <p className="text-xs text-fg-muted">读取差异…</p>
+            <p className="text-xs text-fg-muted">{tr('读取差异…', 'Loading diff…')}</p>
           ) : (
             <UnifiedDiff text={diff} />
           )}
@@ -344,11 +347,15 @@ export function LatexHistory({ pid, canEdit, onRestore }: {
               className="h-sm w-full rounded text-xs"
               disabled={!diffAvailable || diffPdfBusy}
               onClick={() => void onGenerateDiffPdf()}
-              title={diffAvailable ? '使用 latexdiff 对比选中历史版本与当前工作区生成红删蓝增 PDF' : '当前运行环境未安装 latexdiff'}
+              title={
+                diffAvailable
+                  ? tr('使用 latexdiff 对比选中历史版本与当前工作区生成红删蓝增 PDF', 'Generate a marked-up latexdiff PDF comparing this version with workspace')
+                  : tr('当前运行环境未安装 latexdiff', 'latexdiff is not installed in this environment')
+              }
               data-testid="latex-diff-pdf-btn"
             >
               {diffPdfBusy ? <Loader2 aria-hidden className="size-3.5 animate-spin" /> : <FileDiff aria-hidden className="size-3.5" />}
-              {diffPdfBusy ? '正在生成高亮 PDF…' : '生成返修高亮 PDF（对比当前）'}
+              {diffPdfBusy ? tr('正在生成高亮 PDF…', 'Generating Diff PDF…') : tr('生成返修高亮 PDF（对比当前）', 'Generate Diff PDF (vs. Current)')}
             </Button>
 
             {diffPdfErr && (
@@ -359,7 +366,7 @@ export function LatexHistory({ pid, canEdit, onRestore }: {
 
             {activeDiffPdf?.pdf_url && (
               <div className="flex items-center justify-between rounded border border-border bg-panel px-2 py-1 text-xs">
-                <span className="truncate text-fg-muted">对比完成 · {activeDiffPdf.base_label}</span>
+                <span className="truncate text-fg-muted">{tr(`对比完成 · ${activeDiffPdf.base_label}`, `Diff ready · ${activeDiffPdf.base_label}`)}</span>
                 <a
                   href={latexApi.diffPdfUrl(pid, activeDiffPdf.diff_id, true)}
                   target="_blank"
@@ -367,7 +374,7 @@ export function LatexHistory({ pid, canEdit, onRestore }: {
                   data-testid="latex-diff-pdf-link"
                   className="shrink-0 font-medium text-link hover:underline"
                 >
-                  下载高亮 PDF
+                  {tr('下载高亮 PDF', 'Download Diff PDF')}
                 </a>
               </div>
             )}
@@ -378,11 +385,15 @@ export function LatexHistory({ pid, canEdit, onRestore }: {
               className="h-sm w-full rounded text-xs"
               disabled={!canEdit || restoring}
               onClick={() => void restore(selected)}
-              title={canEdit ? '把全部源文件写回该版本（多余文件删除，不可自动撤销）' : '只读访问不可恢复'}
+              title={
+                canEdit
+                  ? tr('把全部源文件写回该版本（多余文件删除，不可自动撤销）', 'Restore all source files to this version (extra files removed, cannot be auto-undone)')
+                  : tr('只读访问不可恢复', 'Read-only access cannot restore')
+              }
               data-testid="latex-history-restore"
             >
               {restoring ? <Loader2 aria-hidden className="animate-spin" /> : <RotateCcw aria-hidden />}
-              恢复此版本
+              {tr('恢复此版本', 'Restore this version')}
             </Button>
           </div>
         </div>

@@ -1,5 +1,6 @@
 import { Download, Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { useI18n } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 import { RebuttalArchiveView } from './RebuttalArchiveView'
 import { RebuttalImportList } from './RebuttalImportList'
@@ -23,6 +24,7 @@ export function RebuttalPanel({
   /** B3：word 模式不调 /comments、无源码跳转，快照锚点改挂 Word 版本列表。 */
   mode?: 'latex' | 'word'
 }) {
+  const { tr } = useI18n()
   const rb = useRebuttalState({ pid, canEdit, activeFile, cursorLine })
 
   return (
@@ -30,10 +32,13 @@ export function RebuttalPanel({
       <div className="flex shrink-0 items-center gap-2 border-b border-line px-3 py-2">
         <div className="min-w-0 flex-1">
           <p className="truncate text-xs font-medium text-fg" data-testid="rebuttal-progress">
-            回复信{' '}
+            {tr('回复信', 'Rebuttal')}{' '}
             {rb.items.length > 0 && (
               <span className="text-fg-muted">
-                已修改 {rb.addressed} / 总 {rb.items.length} 条{rb.state && rb.state.round > 0 ? ` · 第 ${rb.state.round} 轮` : ''}
+                {tr(
+                  `已修改 ${rb.addressed} / 总 ${rb.items.length} 条${rb.state && rb.state.round > 0 ? ` · 第 ${rb.state.round} 轮` : ''}`,
+                  `${rb.addressed} / ${rb.items.length} addressed${rb.state && rb.state.round > 0 ? ` · Round ${rb.state.round}` : ''}`,
+                )}
               </span>
             )}
           </p>
@@ -47,8 +52,8 @@ export function RebuttalPanel({
               className="h-6 gap-0.5 px-1.5 text-2xs"
               disabled={rb.items.length === 0 || rb.exportFmt !== null}
               onClick={() => void rb.doExport(fmt)}
-              aria-label={`导出 ${label} 回复信`}
-              title={`导出 ${label} 回复信`}
+              aria-label={tr(`导出 ${label} 回复信`, `Export rebuttal as ${label}`)}
+              title={tr(`导出 ${label} 回复信`, `Export rebuttal as ${label}`)}
               data-testid={`rebuttal-export-${fmt}`}
             >
               {rb.exportFmt === fmt ? <Loader2 aria-hidden className="size-3 animate-spin" /> : <Download aria-hidden className="size-3" />}
@@ -78,7 +83,7 @@ export function RebuttalPanel({
               onClick={() => void rb.openRound('current')}
               data-testid="rebuttal-round-current"
             >
-              第 {rb.state?.round ?? 1} 轮（当前）
+              {tr(`第 ${rb.state?.round ?? 1} 轮（当前）`, `Round ${rb.state?.round ?? 1} (Current)`)}
             </button>
             {rb.rounds.map((r) => (
               <button
@@ -86,10 +91,10 @@ export function RebuttalPanel({
                 type="button"
                 className={cn('rounded px-1.5 py-0.5 text-2xs', rb.viewRound === r.round ? 'bg-primary-soft text-primary' : 'bg-sunken text-fg-muted hover:text-fg')}
                 onClick={() => void rb.openRound(r.round)}
-                title={`第 ${r.round} 轮归档（${r.items} 条，只读）`}
+                title={tr(`第 ${r.round} 轮归档（${r.items} 条，只读）`, `Round ${r.round} Archive (${r.items} items, read-only)`)}
                 data-testid={`rebuttal-round-${r.round}`}
               >
-                第 {r.round} 轮
+                {tr(`第 ${r.round} 轮`, `Round ${r.round}`)}
               </button>
             ))}
           </div>

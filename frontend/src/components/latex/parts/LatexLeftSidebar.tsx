@@ -2,6 +2,7 @@ import type { RefObject } from 'react'
 import { Download, FolderInput, Plus, Upload } from 'lucide-react'
 import { GlossaryPanel } from '@/components/paper/GlossaryPanel'
 import { latexApi, type LatexDiagnostic, type LatexFileInfo } from '@/lib/api/latex'
+import { useI18n } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 import { LatexFileTree } from '../LatexFileTree'
 import { LatexGitPanel } from '../LatexGitPanel'
@@ -74,18 +75,19 @@ export function LatexLeftSidebar({
   onInsertAtCursor?: (text: string) => void
   onGlossaryChanged?: () => void
 }) {
+  const { tr } = useI18n()
   return (
-    <nav aria-label="工程文件" className="hidden w-72 shrink-0 flex-col border-r border-line bg-app md:flex" data-testid="latex-files">
-      <div className="flex shrink-0 flex-wrap items-center gap-0.5 border-b border-line px-2 py-1" role="tablist" aria-label="侧栏视图">
+    <nav aria-label={tr('工程文件', 'Project files')} className="hidden w-72 shrink-0 flex-col border-r border-line bg-app md:flex" data-testid="latex-files">
+      <div className="flex shrink-0 flex-wrap items-center gap-0.5 border-b border-line px-2 py-1" role="tablist" aria-label={tr('侧栏视图', 'Sidebar views')}>
         {(
           [
-            ['files', '文件', 'latex-tab-files'],
-            ['outline', '大纲', 'latex-tab-outline'],
+            ['files', tr('文件', 'Files'), 'latex-tab-files'],
+            ['outline', tr('大纲', 'Outline'), 'latex-tab-outline'],
             ['issues', 'Issues', 'latex-tab-issues'],
-            ['preflight', '检查', 'latex-tab-preflight'],
-            ['glossary', '术语', 'latex-tab-glossary'],
-            ['history', '历史', 'latex-tab-history'],
-            ['git', '同步', 'latex-tab-git'],
+            ['preflight', tr('检查', 'Checks'), 'latex-tab-preflight'],
+            ['glossary', tr('术语', 'Glossary'), 'latex-tab-glossary'],
+            ['history', tr('历史', 'History'), 'latex-tab-history'],
+            ['git', tr('同步', 'Git'), 'latex-tab-git'],
           ] as const
         ).map(([id, label, testid]) => (
           <button
@@ -103,7 +105,7 @@ export function LatexLeftSidebar({
             {label}
           </button>
         ))}
-        <span className="ml-auto flex shrink-0 items-center gap-1 text-2xs text-fg-muted" title={dirty ? '有未保存修改' : '已保存'}>
+        <span className="ml-auto flex shrink-0 items-center gap-1 text-2xs text-fg-muted" title={dirty ? tr('有未保存修改', 'Unsaved changes') : tr('已保存', 'Saved')}>
           <span aria-hidden className={cn('size-2 rounded-full', dirty || saving ? 'bg-warn-dot animate-pulse' : 'bg-ok-dot')} />
           {files.length}
         </span>
@@ -112,12 +114,12 @@ export function LatexLeftSidebar({
       {sideView === 'files' ? (
         <>
           <div className="flex shrink-0 items-center gap-0.5 border-b border-line px-2 py-1">
-            <span className="mr-auto text-2xs text-fg-muted">工程文件</span>
+            <span className="mr-auto text-2xs text-fg-muted">{tr('工程文件', 'Project Files')}</span>
             <a
               className="grid size-6 place-items-center rounded-md text-fg-muted transition-colors hover:bg-hover hover:text-fg"
               href={latexApi.exportZipUrl(pid)}
               download
-              title="下载整包 ZIP"
+              title={tr('下载整包 ZIP', 'Download project ZIP')}
               data-testid="latex-files-download"
             >
               <Download aria-hidden className="size-3.5" />
@@ -125,7 +127,7 @@ export function LatexLeftSidebar({
             <button
               type="button"
               className="grid size-6 place-items-center rounded-md text-fg-muted transition-colors hover:bg-hover hover:text-fg"
-              title="上传文件（到当前目录；默认不覆盖同名）"
+              title={tr('上传文件（到当前目录；默认不覆盖同名）', 'Upload files (to current folder; skips existing)')}
               data-testid="latex-files-upload"
               onClick={() => uploadRef.current?.click()}
             >
@@ -134,7 +136,7 @@ export function LatexLeftSidebar({
             <button
               type="button"
               className="grid size-6 place-items-center rounded-md text-fg-muted transition-colors hover:bg-hover hover:text-fg"
-              title="上传 ZIP 合并入工程（不覆盖已有文件）"
+              title={tr('上传 ZIP 合并入工程（不覆盖已有文件）', 'Upload ZIP to merge (skips existing files)')}
               data-testid="latex-files-upload-zip"
               onClick={() => zipRef.current?.click()}
             >
@@ -143,7 +145,7 @@ export function LatexLeftSidebar({
             <button
               type="button"
               className="grid size-6 place-items-center rounded-md text-fg-muted transition-colors hover:bg-hover hover:text-fg"
-              title="新建文件"
+              title={tr('新建文件', 'New file')}
               data-testid="latex-files-new"
               onClick={onNewFile}
             >
@@ -165,7 +167,7 @@ export function LatexLeftSidebar({
               onRenameFile={onRenameFile}
               onDeleteFile={onDeleteFile}
             />
-            {files.length === 0 && !loadErr && <div className="px-1 text-xs text-fg-muted">加载中…</div>}
+            {files.length === 0 && !loadErr && <div className="px-1 text-xs text-fg-muted">{tr('加载中…', 'Loading…')}</div>}
           </div>
           <input
             ref={uploadRef}
@@ -193,7 +195,7 @@ export function LatexLeftSidebar({
       ) : sideView === 'outline' ? (
         <div className="min-h-0 flex-1 overflow-auto p-2 text-xs" data-testid="latex-outline-panel">
           {outlineItems.length === 0 ? (
-            <p className="text-fg-muted">未检测到章节（\chapter / \section / \subsection）。</p>
+            <p className="text-fg-muted">{tr('未检测到章节（\\chapter / \\section / \\subsection）。', 'No sections found (\\chapter / \\section / \\subsection).')}</p>
           ) : (
             <ul className="space-y-0.5">
               {outlineItems.map((it, idx) => {
@@ -217,7 +219,7 @@ export function LatexLeftSidebar({
                           })
                         }
                       }}
-                      title={`${it.file} 第 ${it.line} 行：${it.title}`}
+                      title={tr(`${it.file} 第 ${it.line} 行：${it.title}`, `${it.file} line ${it.line}: ${it.title}`)}
                     >
                       <span className="min-w-0 flex-1 truncate">{it.title}</span>
                       <span className="shrink-0 text-2xs tabular-nums text-fg-muted">
@@ -263,7 +265,7 @@ export function LatexLeftSidebar({
               if (loc.line != null) onJump(loc.file, loc.line)
               return
             }
-            if (dirty && !window.confirm('当前文件有未保存修改，放弃并切换？')) return
+            if (dirty && !window.confirm(tr('当前文件有未保存修改，放弃并切换？', 'Current file has unsaved changes. Discard and switch?'))) return
             void onOpenFile(loc.file).then(() => {
               if (loc.line != null) window.setTimeout(() => onJump(loc.file, loc.line!), 200)
             })

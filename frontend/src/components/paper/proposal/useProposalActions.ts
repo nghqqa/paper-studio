@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  PROPOSAL_ACTION_LABELS,
   assistantApi,
   paperProposalApi,
+  proposalActionLabel,
   type FixVerification,
   type GenerateProposalInput,
   type PaperProposal,
   type ProposalAction,
 } from '@/lib/api/paperProposals'
+import { tr, useI18n } from '@/lib/i18n'
 import type { AnchorLike, ApplyOutcome } from '../proposalApply'
 import { type SelectionSnapshot, errText, extractJsonStreamField, payloadFor, sectionRangeOf, sha256Hex, truncate } from './anchorUtils'
 
@@ -34,6 +35,7 @@ export function useProposalActions({
   revertProposal: (anchor: AnchorLike, appliedText: string) => ApplyOutcome | Promise<ApplyOutcome>
   verifyFix?: (proposalId: string) => Promise<FixVerification>
 }) {
+  const { locale } = useI18n()
   const [proposals, setProposals] = useState<PaperProposal[] | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -105,12 +107,12 @@ export function useProposalActions({
           },
         })
         if (genAbortRef.current !== ac) return
-        setNotice(`已生成提案（${label}），请在下方审阅`)
+        setNotice(tr(`已生成提案（${label}），请在下方审阅`, `Proposal generated (${label}); review below`, locale))
         setExpanded(r.proposal.proposal_id)
         await refresh()
       } catch (e) {
         if (genAbortRef.current !== ac) return
-        if (isAbortError(e)) setNotice('已停止生成提案')
+        if (isAbortError(e)) setNotice(tr('已停止生成提案', 'Stopped generating proposal', locale))
         else setError(errText(e))
       } finally {
         if (genAbortRef.current === ac) {
@@ -121,7 +123,7 @@ export function useProposalActions({
         }
       }
     },
-    [pid, refresh],
+    [pid, refresh, locale],
   )
 
   const generate = useCallback(
@@ -133,7 +135,7 @@ export function useProposalActions({
     ) => {
       const sel = getSelection()
       if (action !== 'writing' && (!sel || !sel.text.trim())) {
-        setNotice('请先在编辑器中选中要修改的文字')
+        setNotice(tr('请先在编辑器中选中要修改的文字', 'Select text in the editor first', locale))
         return
       }
       if (!activePath) return
@@ -150,7 +152,7 @@ export function useProposalActions({
         }
       }
       if (text.length > 8000) {
-        setError('选区过长（>8000 字符），请缩小范围（不支持外发整篇论文）')
+        setError(tr('选区过长（>8000 字符），请缩小范围（不支持外发整篇论文）', 'Selection too long (>8,000 chars); please select a smaller range', locale))
         return
       }
       const payloadSel = insertMode
@@ -171,10 +173,10 @@ export function useProposalActions({
           ...(contextOpts?.citeKeys && contextOpts.citeKeys.length > 0 ? { cite_keys: contextOpts.citeKeys } : {}),
         },
         action,
-        PROPOSAL_ACTION_LABELS[action],
+        proposalActionLabel(action, locale),
       )
     },
-    [getSelection, activePath, mode, runGenerateRequest],
+    [getSelection, activePath, mode, runGenerateRequest, locale],
   )
 
   const refine = useCallback(
@@ -196,21 +198,21 @@ export function useProposalActions({
           previous_suggestion: base.suggested_text,
         },
         `refine:${base.proposal_id}`,
-        `${PROPOSAL_ACTION_LABELS[nextAction]}·微调`,
+        tr(`${proposalActionLabel(nextAction, locale)}·微调`, `${proposalActionLabel(nextAction, locale)} · Refine`, locale),
       )
     },
-    [mode, runGenerateRequest],
+    [mode, runGenerateRequest, locale],
   )
 
   const runReading = useCallback(async () => {
     const sel = getSelection()
     if (!sel || !sel.text.trim()) {
-      setNotice('请先在编辑器中选中要精读的文字')
+      setNotice(tr('请先在编辑器中选中要精读的文字', 'Select text in the editor to analyze first', locale))
       return
     }
     if (!activePath) return
     if (sel.text.length > 20000) {
-      setReadingError('选区过长（>2 万字符），请缩小范围')
+      setReadingError(tr('选区过长（>2 万字符），请缩小范围', 'Selection too long (>20,000 chars); please select a smaller range', locale))
       return
     }
     genAbortRef.current?.abort()
@@ -220,7 +222,7 @@ export function useProposalActions({
     setReadingBusy(true)
     setReadingError('')
     setActiveTask('read')
-    setReading({ answer: '', model: '流式生成中' })
+    setReading({ answer: '', model: tr('流式生成中', 'Streaming', locale) })
     let acc = ''
     try {
       const r = await assistantApi.readStream(
@@ -231,7 +233,7 @@ export function useProposalActions({
           onDelta: (chunk) => {
             if (readAbortRef.current !== ac) return
             acc += chunk
-            setReading({ answer: acc, model: '流式生成中' })
+            setReading({ answer: acc, model: tr('流式生成中', 'Streaming', locale) })
           },
         },
       )
@@ -241,7 +243,7 @@ export function useProposalActions({
       if (readAbortRef.current !== ac) return
       if (isAbortError(e)) {
         if (!acc) setReading(null)
-        else setReading((prev) => (prev ? { ...prev, model: '已停止' } : null))
+        else setReading((prev) => (prev ? { ...prev, model: tr('已停止', 'Stopped', locale) } : null))
       } else {
         setReadingError(errText(e))
       }
@@ -252,29 +254,33 @@ export function useProposalActions({
         setActiveTask((cur) => (cur === 'read' ? null : cur))
       }
     }
-  }, [getSelection, pid, activePath, mode])
+  }, [getSelection, pid, activePath, mode, locale])
 
   const runVerify = useCallback(
     async (proposalId: string) => {
       if (!verifyFix) return
       setVerifyingId(proposalId)
-      setNotice('已采纳，正在重编译验证修复…')
+      setNotice(tr('已采纳，正在重编译验证修复…', 'Applied; recompiling to verify fix…', locale))
       setError('')
       try {
         const ver = await verifyFix(proposalId)
         setNotice(
           ver.resolved
-            ? `修复已验证：重编译通过，目标编译错误已消失${ver.issue_resolved ? '；关联 Issue 已标记解决' : ''}`
-            : '重编译仍报错——请到 Issues 页签查看当前编译错误，可继续修改后「再次验证」',
+            ? tr(
+                `修复已验证：重编译通过，目标编译错误已消失${ver.issue_resolved ? '；关联 Issue 已标记解决' : ''}`,
+                `Fix verified: build passed and target error resolved${ver.issue_resolved ? '; linked issue resolved' : ''}`,
+                locale,
+              )
+            : tr('重编译仍报错——请到 Issues 页签查看当前编译错误，可继续修改后「再次验证」', 'Build still reports errors — check Issues tab, edit, and Re-verify', locale),
         )
         await refresh()
       } catch (e) {
-        setError(`修复验证失败：${errText(e)}`)
+        setError(tr(`修复验证失败：${errText(e)}`, `Fix verification failed: ${errText(e)}`, locale))
       } finally {
         setVerifyingId(null)
       }
     },
-    [verifyFix, refresh],
+    [verifyFix, refresh, locale],
   )
 
   const doApply = useCallback(
@@ -282,7 +288,7 @@ export function useProposalActions({
       const suggested = suggestedOverride ?? p.suggested_text
       const flags = p.protection_flags ?? []
       if (flags.length && !suggestedOverride && !protectedAck.has(p.proposal_id)) {
-        setNotice('该提案包含数值/引用等敏感改动——请先勾选确认')
+        setNotice(tr('该提案包含数值/引用等敏感改动——请先勾选确认', 'This proposal modifies protected elements (numbers/citations) — please check to confirm first', locale))
         return
       }
       const outcome = await applyProposal(
@@ -292,16 +298,16 @@ export function useProposalActions({
       if (!outcome.ok) {
         const msg =
           outcome.reason === 'not_found'
-            ? '原文已变化（找不到提案时的原文）——已标记为「原文已变化」'
+            ? tr('原文已变化（找不到提案时的原文）——已标记为「原文已变化」', 'Original text changed (not found) — marked as Stale', locale)
             : outcome.reason === 'ambiguous'
-              ? '原文出现多处且无法消歧——已阻止采纳（不自动猜位置）'
+              ? tr('原文出现多处且无法消歧——已阻止采纳（不自动猜位置）', 'Original text appears multiple times and cannot be disambiguated — blocked', locale)
               : outcome.reason === 'file_mismatch'
-                ? `该提案属于文件 ${p.anchor.file}，请先打开该文件再采纳`
+                ? tr(`该提案属于文件 ${p.anchor.file}，请先打开该文件再采纳`, `This proposal belongs to ${p.anchor.file}; open that file first`, locale)
                 : outcome.reason === 'composing'
-                  ? '输入法输入中，请稍候再试'
+                  ? tr('输入法输入中，请稍候再试', 'IME composition active; please try again shortly', locale)
                   : outcome.reason === 'readonly'
-                    ? '当前为只读模式，不能采纳'
-                    : '无法在当前文档定位提案原文'
+                    ? tr('当前为只读模式，不能采纳', 'Read-only mode; cannot apply', locale)
+                    : tr('无法在当前文档定位提案原文', 'Could not locate original text in current document', locale)
         setNotice(msg)
         if (outcome.reason === 'not_found' || outcome.reason === 'ambiguous') {
           try {
@@ -315,7 +321,7 @@ export function useProposalActions({
       }
       try {
         await paperProposalApi.setStatus(pid, p.proposal_id, 'applied', suggested)
-        setNotice('已采纳到草稿（自动保存进行中；保存成功前不会写入服务器）')
+        setNotice(tr('已采纳到草稿（自动保存进行中；保存成功前不会写入服务器）', 'Applied to draft (autosaving; will sync to server once saved)', locale))
         setProtectedAck((prev) => {
           const next = new Set(prev)
           next.delete(p.proposal_id)
@@ -323,14 +329,14 @@ export function useProposalActions({
         })
         await refresh()
       } catch (e) {
-        setError(`提案已写入草稿，但状态记录失败：${errText(e)}`)
+        setError(tr(`提案已写入草稿，但状态记录失败：${errText(e)}`, `Applied to draft, but status update failed: ${errText(e)}`, locale))
         return
       }
       if (mode === 'latex' && p.error_context && verifyFix) {
         await runVerify(p.proposal_id)
       }
     },
-    [applyProposal, pid, protectedAck, refresh, mode, verifyFix, runVerify],
+    [applyProposal, pid, protectedAck, refresh, mode, verifyFix, runVerify, locale],
   )
 
   const doUndo = useCallback(
@@ -338,18 +344,18 @@ export function useProposalActions({
       const applied = p.applied_text ?? p.suggested_text
       const outcome = await revertProposal({ original_text: p.anchor.original_text, context_before: '', context_after: '' }, applied)
       if (!outcome.ok) {
-        setNotice('无法自动撤销（正文已变化）——请在编辑器中 Ctrl+Z 撤销')
+        setNotice(tr('无法自动撤销（正文已变化）——请在编辑器中 Ctrl+Z 撤销', 'Cannot auto-undo (text changed) — use Ctrl+Z in the editor', locale))
         return
       }
       try {
         await paperProposalApi.setStatus(pid, p.proposal_id, 'undone')
-        setNotice('已撤销（回到采纳前的文本，仍可在编辑器中 Ctrl+Z 恢复）')
+        setNotice(tr('已撤销（回到采纳前的文本，仍可在编辑器中 Ctrl+Z 恢复）', 'Undone (restored original text; Ctrl+Z remains available)', locale))
         await refresh()
       } catch (e) {
         setError(errText(e))
       }
     },
-    [revertProposal, pid, refresh],
+    [revertProposal, pid, refresh, locale],
   )
 
   const doReject = useCallback(
@@ -372,7 +378,7 @@ export function useProposalActions({
       const skipped: string[] = []
       for (const p of chosen) {
         if (p.protection_flags.length && !protectedAck.has(p.proposal_id)) {
-          skipped.push(`${p.proposal_id}（含敏感改动未确认）`)
+          skipped.push(tr(`${p.proposal_id}（含敏感改动未确认）`, `${p.proposal_id} (unconfirmed protected changes)`, locale))
           continue
         }
         const outcome = await applyProposal(
@@ -380,21 +386,33 @@ export function useProposalActions({
           p.suggested_text,
         )
         if (!outcome.ok) {
-          skipped.push(`${truncate(p.anchor.original_text)}（${outcome.reason === 'ambiguous' ? '位置歧义' : '原文已变化'}）`)
+          skipped.push(
+            tr(
+              `${truncate(p.anchor.original_text)}（${outcome.reason === 'ambiguous' ? '位置歧义' : '原文已变化'}）`,
+              `${truncate(p.anchor.original_text)} (${outcome.reason === 'ambiguous' ? 'ambiguous' : 'text changed'})`,
+              locale,
+            ),
+          )
           continue
         }
         try {
           await paperProposalApi.setStatus(pid, p.proposal_id, 'applied')
           applied += 1
         } catch {
-          skipped.push(`${truncate(p.anchor.original_text)}（状态记录失败）`)
+          skipped.push(tr(`${truncate(p.anchor.original_text)}（状态记录失败）`, `${truncate(p.anchor.original_text)} (status update failed)`, locale))
         }
       }
       setBatchSel(new Set())
-      setNotice(`批量采纳完成：${applied} 条写入草稿${skipped.length ? `；跳过 ${skipped.length} 条（${skipped.join('；')}）` : ''}`)
+      setNotice(
+        tr(
+          `批量采纳完成：${applied} 条写入草稿${skipped.length ? `；跳过 ${skipped.length} 条（${skipped.join('；')}）` : ''}`,
+          `Batch apply done: ${applied} applied${skipped.length ? `; skipped ${skipped.length} (${skipped.join('; ')})` : ''}`,
+          locale,
+        ),
+      )
       await refresh()
     },
-    [batchSel, protectedAck, applyProposal, pid, refresh],
+    [batchSel, protectedAck, applyProposal, pid, refresh, locale],
   )
 
   return {

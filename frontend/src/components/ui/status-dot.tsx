@@ -1,7 +1,8 @@
 import * as React from 'react'
 import { BadgeCheck, FileCheck2 } from 'lucide-react'
+import { useI18n } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
-import { STATUS_LABEL, type CaseStatus } from '@/types/case'
+import { statusLabel, type CaseStatus } from '@/types/case'
 
 /**
  * StatusDot（05 §2.5）：案件状态 = 8px 圆点 + 文字，任何位置都不允许只有点（不依赖色觉）；
@@ -13,7 +14,7 @@ export interface StatusDotProps extends React.ComponentProps<'span'> {
   status: CaseStatus
   variant?: 'plain' | 'badge'
   size?: 'sm' | 'md'
-  /** 覆盖文字（默认 STATUS_LABEL[status]） */
+  /** 覆盖文字（默认 statusLabel(status, locale)） */
   label?: React.ReactNode
 }
 
@@ -23,6 +24,7 @@ const ICON: Partial<Record<CaseStatus, React.ComponentType<{ className?: string;
 }
 
 function StatusDot({ className, status, variant = 'plain', size = 'md', label, ...props }: StatusDotProps) {
+  const { locale } = useI18n()
   const Icon = ICON[status]
   return (
     <span
@@ -38,7 +40,7 @@ function StatusDot({ className, status, variant = 'plain', size = 'md', label, .
       {...props}
     >
       <span data-slot="status-dot-mark" className={cn('shrink-0 rounded-full', size === 'sm' ? 'size-1.5' : 'size-2')} aria-hidden />
-      <span data-slot="status-dot-label">{label ?? STATUS_LABEL[status]}</span>
+      <span data-slot="status-dot-label">{label ?? statusLabel(status, locale)}</span>
       {Icon && <Icon className={cn('shrink-0', size === 'sm' ? 'size-3' : 'size-3.5')} aria-hidden />}
     </span>
   )

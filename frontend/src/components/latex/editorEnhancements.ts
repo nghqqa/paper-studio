@@ -4,6 +4,7 @@ import { defaultHighlightStyle, foldService, HighlightStyle } from '@codemirror/
 import { EditorSelection } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
 import type { GlossaryEntry } from '@/lib/api/glossary'
+import { tr } from '@/lib/i18n'
 import type { ProjectContentIndex } from './editorSearch'
 import { stripCommentInLine } from './latexMathAndActions'
 
@@ -80,33 +81,34 @@ export const latexFoldService = foldService.of((state, lineStart) => {
 interface TexCmdSpec {
   label: string
   detail: string
+  detailEn: string
   insert: string
   cursorOffset: number
 }
 
 const TEX_COMMANDS: TexCmdSpec[] = [
-  { label: '\\section', detail: '一级节标题', insert: '\\section{}', cursorOffset: 9 },
-  { label: '\\subsection', detail: '二级小节', insert: '\\subsection{}', cursorOffset: 12 },
-  { label: '\\subsubsection', detail: '三级小节', insert: '\\subsubsection{}', cursorOffset: 15 },
-  { label: '\\textbf', detail: '粗体', insert: '\\textbf{}', cursorOffset: 8 },
-  { label: '\\textit', detail: '斜体', insert: '\\textit{}', cursorOffset: 8 },
-  { label: '\\emph', detail: '强调', insert: '\\emph{}', cursorOffset: 6 },
-  { label: '\\cite', detail: '文献引用', insert: '\\cite{}', cursorOffset: 6 },
-  { label: '\\citep', detail: '括号引用', insert: '\\citep{}', cursorOffset: 7 },
-  { label: '\\citet', detail: '作者主语引用', insert: '\\citet{}', cursorOffset: 7 },
-  { label: '\\ref', detail: '交叉引用', insert: '\\ref{}', cursorOffset: 5 },
-  { label: '\\eqref', detail: '公式编号引用', insert: '\\eqref{}', cursorOffset: 7 },
-  { label: '\\label', detail: '定义锚点标签', insert: '\\label{}', cursorOffset: 7 },
-  { label: '\\footnote', detail: '脚注', insert: '\\footnote{}', cursorOffset: 10 },
-  { label: '\\includegraphics', detail: '插入图片', insert: '\\includegraphics[width=0.8\\linewidth]{}', cursorOffset: 38 },
-  { label: '\\frac', detail: '分式', insert: '\\frac{}{}', cursorOffset: 6 },
-  { label: '\\sum', detail: '求和', insert: '\\sum_{i=1}^{n} ', cursorOffset: 15 },
-  { label: '\\begin{equation}', detail: '编号公式环境', insert: '\\begin{equation}\n  \n\\end{equation}', cursorOffset: 19 },
-  { label: '\\begin{align}', detail: '多行对齐公式', insert: '\\begin{align}\n  \n\\end{align}', cursorOffset: 16 },
-  { label: '\\begin{figure}', detail: '浮动图环境', insert: '\\begin{figure}[htbp]\n  \\centering\n  \n  \\caption{}\n  \\label{fig:}\n\\end{figure}', cursorOffset: 36 },
-  { label: '\\begin{table}', detail: '浮动表环境', insert: '\\begin{table}[htbp]\n  \\centering\n  \\caption{}\n  \\label{tab:}\n  \n\\end{table}', cursorOffset: 63 },
-  { label: '\\begin{itemize}', detail: '无序列表', insert: '\\begin{itemize}\n  \\item \n\\end{itemize}', cursorOffset: 24 },
-  { label: '\\begin{enumerate}', detail: '有序列表', insert: '\\begin{enumerate}\n  \\item \n\\end{enumerate}', cursorOffset: 26 },
+  { label: '\\section', detail: '一级节标题', detailEn: 'Section heading', insert: '\\section{}', cursorOffset: 9 },
+  { label: '\\subsection', detail: '二级小节', detailEn: 'Subsection', insert: '\\subsection{}', cursorOffset: 12 },
+  { label: '\\subsubsection', detail: '三级小节', detailEn: 'Subsubsection', insert: '\\subsubsection{}', cursorOffset: 15 },
+  { label: '\\textbf', detail: '粗体', detailEn: 'Bold text', insert: '\\textbf{}', cursorOffset: 8 },
+  { label: '\\textit', detail: '斜体', detailEn: 'Italic text', insert: '\\textit{}', cursorOffset: 8 },
+  { label: '\\emph', detail: '强调', detailEn: 'Emphasized text', insert: '\\emph{}', cursorOffset: 6 },
+  { label: '\\cite', detail: '文献引用', detailEn: 'Citation', insert: '\\cite{}', cursorOffset: 6 },
+  { label: '\\citep', detail: '括号引用', detailEn: 'Parenthetical citation', insert: '\\citep{}', cursorOffset: 7 },
+  { label: '\\citet', detail: '作者主语引用', detailEn: 'Textual citation', insert: '\\citet{}', cursorOffset: 7 },
+  { label: '\\ref', detail: '交叉引用', detailEn: 'Cross-reference', insert: '\\ref{}', cursorOffset: 5 },
+  { label: '\\eqref', detail: '公式编号引用', detailEn: 'Equation reference', insert: '\\eqref{}', cursorOffset: 7 },
+  { label: '\\label', detail: '定义锚点标签', detailEn: 'Define label', insert: '\\label{}', cursorOffset: 7 },
+  { label: '\\footnote', detail: '脚注', detailEn: 'Footnote', insert: '\\footnote{}', cursorOffset: 10 },
+  { label: '\\includegraphics', detail: '插入图片', detailEn: 'Insert image', insert: '\\includegraphics[width=0.8\\linewidth]{}', cursorOffset: 38 },
+  { label: '\\frac', detail: '分式', detailEn: 'Fraction', insert: '\\frac{}{}', cursorOffset: 6 },
+  { label: '\\sum', detail: '求和', detailEn: 'Summation', insert: '\\sum_{i=1}^{n} ', cursorOffset: 15 },
+  { label: '\\begin{equation}', detail: '编号公式环境', detailEn: 'Numbered equation', insert: '\\begin{equation}\n  \n\\end{equation}', cursorOffset: 19 },
+  { label: '\\begin{align}', detail: '多行对齐公式', detailEn: 'Aligned equations', insert: '\\begin{align}\n  \n\\end{align}', cursorOffset: 16 },
+  { label: '\\begin{figure}', detail: '浮动图环境', detailEn: 'Figure float', insert: '\\begin{figure}[htbp]\n  \\centering\n  \n  \\caption{}\n  \\label{fig:}\n\\end{figure}', cursorOffset: 36 },
+  { label: '\\begin{table}', detail: '浮动表环境', detailEn: 'Table float', insert: '\\begin{table}[htbp]\n  \\centering\n  \\caption{}\n  \\label{tab:}\n  \n\\end{table}', cursorOffset: 63 },
+  { label: '\\begin{itemize}', detail: '无序列表', detailEn: 'Bulleted list', insert: '\\begin{itemize}\n  \\item \n\\end{itemize}', cursorOffset: 24 },
+  { label: '\\begin{enumerate}', detail: '有序列表', detailEn: 'Numbered list', insert: '\\begin{enumerate}\n  \\item \n\\end{enumerate}', cursorOffset: 26 },
 ]
 
 /** 通用 LaTeX 命令与常用环境补全源（\begin{...} 自动闭合 \end{...}）。 */
@@ -119,7 +121,7 @@ export function makeLatexCommandSource() {
     if (typed.length < 2 && !ctx.explicit) return null
     const opts = TEX_COMMANDS.filter((c) => c.label.toLowerCase().startsWith(typed)).map((c) => ({
       label: c.label,
-      detail: c.detail,
+      detail: tr(c.detail, c.detailEn),
       type: 'keyword',
       apply: (view: EditorView, _comp: unknown, from: number, to: number) => {
         view.dispatch({
@@ -153,7 +155,7 @@ export function makeGlossarySource(glossaryRef: MutableRefObject<GlossaryEntry[]
         const insert = e.symbol || e.term
         return {
           label: insert,
-          detail: e.symbol && e.symbol !== e.term ? `${e.term}（术语表）` : '术语表规范',
+          detail: e.symbol && e.symbol !== e.term ? tr(`${e.term}（术语表）`, `${e.term} (Glossary)`) : tr('术语表规范', 'Glossary term'),
           info: e.definition || undefined,
           type: 'variable',
           apply: insert,

@@ -4,6 +4,7 @@ import { Decoration, EditorView, hoverTooltip, type DecorationSet } from '@codem
 import katex from 'katex'
 import type { GlossaryEntry } from '@/lib/api/glossary'
 import type { LatexDiagnostic, LatexFileInfo } from '@/lib/api/latex'
+import { tr } from '@/lib/i18n'
 import type { CiteCandidate } from './citeCompletions'
 import type { ProjectContentIndex } from './editorSearch'
 import { normalizeEnvMath } from './latexMathAndActions'
@@ -71,7 +72,7 @@ export function diagnosticsHoverExtension(
         dom.className = 'cm-latex-tooltip cm-latex-tooltip-diag'
         const title = document.createElement('div')
         title.className = 'cm-latex-tooltip-title'
-        title.textContent = `编译诊断 · 第 ${lineObj.number} 行`
+        title.textContent = tr(`编译诊断 · 第 ${lineObj.number} 行`, `Build Diagnostic · Line ${lineObj.number}`)
         dom.appendChild(title)
         for (const h of hits.slice(0, 3)) {
           const p = document.createElement('p')
@@ -83,7 +84,7 @@ export function diagnosticsHoverExtension(
           const btn = document.createElement('button')
           btn.type = 'button'
           btn.className = 'cm-latex-tooltip-btn'
-          btn.textContent = 'AI 修复提案'
+          btn.textContent = tr('AI 修复提案', 'AI Fix Proposal')
           btn.onclick = () => onProposeFixRef.current?.(hits[0])
           dom.appendChild(btn)
         }
@@ -231,7 +232,7 @@ export function latexHoverTooltipExtension({
             dom.className = 'cm-latex-tooltip'
             const title = document.createElement('div')
             title.className = 'cm-latex-tooltip-title'
-            title.textContent = hit ? hit.title || key : `未找到文献：${key}`
+            title.textContent = hit ? hit.title || key : tr(`未找到文献：${key}`, `Citation not found: ${key}`)
             dom.appendChild(title)
             const meta = document.createElement('p')
             meta.className = 'cm-latex-tooltip-meta'
@@ -239,7 +240,7 @@ export function latexHoverTooltipExtension({
               const authors = (hit.authors || []).slice(0, 3).join(', ')
               meta.textContent = `${key}${authors ? ` · ${authors}` : ''}${hit.year ? ` (${hit.year})` : ''}`
             } else {
-              meta.textContent = '请检查 .bib 键名拼写或导入对应文献'
+              meta.textContent = tr('请检查 .bib 键名拼写或导入对应文献', 'Check .bib key spelling or import this reference')
             }
             dom.appendChild(meta)
             return { dom }
@@ -267,7 +268,7 @@ export function latexHoverTooltipExtension({
             dom.className = 'cm-latex-tooltip'
             const title = document.createElement('div')
             title.className = 'cm-latex-tooltip-title'
-            title.textContent = hit ? `${key} · ${hit.file}:${hit.line}` : `未定义标签：${key}`
+            title.textContent = hit ? `${key} · ${hit.file}:${hit.line}` : tr(`未定义标签：${key}`, `Undefined label: ${key}`)
             dom.appendChild(title)
             if (ctx) {
               if (ctx.kind === 'math') {
@@ -278,7 +279,7 @@ export function latexHoverTooltipExtension({
               } else {
                 const p = document.createElement('p')
                 p.className = 'cm-latex-tooltip-meta'
-                p.textContent = ctx.kind === 'caption' ? `图注/表注：${ctx.text}` : ctx.text
+                p.textContent = ctx.kind === 'caption' ? tr(`图注/表注：${ctx.text}`, `Caption: ${ctx.text}`) : ctx.text
                 dom.appendChild(p)
               }
             }
@@ -305,7 +306,7 @@ export function latexHoverTooltipExtension({
             dom.className = 'cm-latex-tooltip'
             const title = document.createElement('div')
             title.className = 'cm-latex-tooltip-title'
-            title.textContent = resolved ? `图片：${resolved}` : `未找到图片：${target}`
+            title.textContent = resolved ? tr(`图片：${resolved}`, `Image: ${resolved}`) : tr(`未找到图片：${target}`, `Image not found: ${target}`)
             dom.appendChild(title)
             if (resolved && /\.(png|jpe?g|webp|svg|gif)$/i.test(resolved)) {
               const img = document.createElement('img')
@@ -316,7 +317,7 @@ export function latexHoverTooltipExtension({
             } else if (resolved) {
               const meta = document.createElement('p')
               meta.className = 'cm-latex-tooltip-meta'
-              meta.textContent = '矢量图文件已存在于工程内（PDF 预览暂不渲染缩略图）'
+              meta.textContent = tr('矢量图文件已存在于工程内（PDF 预览暂不渲染缩略图）', 'Vector graphic exists in project (thumbnail preview unavailable)')
               dom.appendChild(meta)
             }
             return { dom }
@@ -386,7 +387,7 @@ export function latexHoverTooltipExtension({
             const title = document.createElement('div')
             title.className = 'cm-latex-tooltip-title'
             title.textContent = isDeprecated
-              ? `弃用别名「${tok}」→ 建议「${hit.term}」`
+              ? tr(`弃用别名「${tok}」→ 建议「${hit.term}」`, `Deprecated alias "${tok}" → use "${hit.term}"`)
               : `${hit.term}${hit.symbol && hit.symbol !== hit.term ? ` (${hit.symbol})` : ''}`
             dom.appendChild(title)
             if (hit.definition) {

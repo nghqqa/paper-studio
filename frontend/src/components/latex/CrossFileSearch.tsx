@@ -9,6 +9,7 @@ import {
   CommandItem,
   CommandList,
 } from '@/components/ui/command'
+import { useI18n } from '@/lib/i18n'
 import { ProjectContentIndex, type SearchHit, MAX_HITS } from './editorSearch'
 
 /**
@@ -27,6 +28,7 @@ interface Props {
 }
 
 export function CrossFileSearch({ index, openSignal, onPick }: Props) {
+  const { tr } = useI18n()
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [hits, setHits] = useState<SearchHit[]>([])
@@ -79,26 +81,26 @@ export function CrossFileSearch({ index, openSignal, onPick }: Props) {
   }
 
   return (
-    <CommandDialog open={open} onOpenChange={setOpen} title="跨文件搜索">
+    <CommandDialog open={open} onOpenChange={setOpen} title={tr('跨文件搜索', 'Search Across Files')}>
       <Command shouldFilter={false}>
         <CommandInput
           value={query}
           onValueChange={setQuery}
-          placeholder="搜索整个工程（全部源文件内容）…"
+          placeholder={tr('搜索整个工程（全部源文件内容）…', 'Search across all project source files…')}
           data-testid="crossfile-input"
         />
         <CommandList data-testid="crossfile-list">
           {loading && (
             <div className="py-6 text-center text-sm text-muted-foreground" data-testid="crossfile-loading">
-              正在索引工程文件…
+              {tr('正在索引工程文件…', 'Indexing project files…')}
             </div>
           )}
           {!loading && query.trim() !== '' && hits.length === 0 && (
-            <CommandEmpty data-testid="crossfile-empty">没有匹配结果</CommandEmpty>
+            <CommandEmpty data-testid="crossfile-empty">{tr('没有匹配结果', 'No matching results')}</CommandEmpty>
           )}
           {!loading && query.trim() === '' && (
             <div className="py-6 text-center text-sm text-muted-foreground" data-testid="crossfile-hint">
-              输入关键词搜索全部源文件；Enter 跳到命中行
+              {tr('输入关键词搜索全部源文件；Enter 跳到命中行', 'Type keywords to search all source files; press Enter to jump to line')}
             </div>
           )}
           {groups.map(([path, list]) => (
@@ -124,8 +126,10 @@ export function CrossFileSearch({ index, openSignal, onPick }: Props) {
           className="border-t px-3 py-1.5 text-2xs text-muted-foreground"
           data-testid="crossfile-footer"
         >
-          {partial ? '大文件已跳过（>1MB）· ' : ''}命中 {hits.length}
-          {hits.length >= MAX_HITS ? '+' : ''} 条 · Enter 跳转 · Esc 关闭
+          {tr(
+            `${partial ? '大文件已跳过（>1MB）· ' : ''}命中 ${hits.length}${hits.length >= MAX_HITS ? '+' : ''} 条 · Enter 跳转 · Esc 关闭`,
+            `${partial ? 'Large files skipped (>1MB) · ' : ''}${hits.length}${hits.length >= MAX_HITS ? '+' : ''} ${hits.length === 1 ? 'match' : 'matches'} · Enter to jump · Esc to close`,
+          )}
         </div>
       </Command>
     </CommandDialog>

@@ -1,4 +1,5 @@
 import type { PresencePeer } from '@/lib/api/presence'
+import { useI18n } from '@/lib/i18n'
 
 export function PresenceAvatars({
   peers,
@@ -7,6 +8,7 @@ export function PresenceAvatars({
   peers: PresencePeer[]
   selfClientId?: string
 }) {
+  const { tr } = useI18n()
   if (!peers.length) return null
   const shown = peers.slice(0, 4)
   const extra = peers.length - shown.length
@@ -14,14 +16,14 @@ export function PresenceAvatars({
   return (
     <div
       className="flex items-center -space-x-1.5"
-      aria-label="当前在线协作者"
+      aria-label={tr('当前在线协作者', 'Online collaborators')}
       data-testid="presence-avatars"
     >
       {shown.map((p) => {
         const isSelf = Boolean(selfClientId && p.client_id === selfClientId)
         const initial = (p.name || '?').trim().slice(0, 1).toUpperCase()
         const tip = [
-          p.name + (isSelf ? '（我）' : ''),
+          p.name + (isSelf ? tr('（我）', ' (me)') : ''),
           p.file ? `${p.file}${p.line ? `:${p.line}` : ''}` : null,
         ]
           .filter(Boolean)
@@ -44,7 +46,7 @@ export function PresenceAvatars({
       {extra > 0 && (
         <span
           className="inline-flex size-6 items-center justify-center rounded-full border border-border bg-panel text-2xs text-fg-muted"
-          title={`另有 ${extra} 位协作者在线`}
+          title={tr(`另有 ${extra} 位协作者在线`, `${extra} more ${extra === 1 ? 'collaborator' : 'collaborators'} online`)}
         >
           +{extra}
         </span>

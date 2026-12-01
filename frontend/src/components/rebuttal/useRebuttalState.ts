@@ -11,6 +11,7 @@ import {
   type RebuttalStatus,
 } from '@/lib/api/rebuttal'
 import { downloadFile } from '@/lib/download'
+import { tr } from '@/lib/i18n'
 import { useStudio } from '@/store'
 import { type ItemForm, formOf, msgOf } from './rebuttalHelpers'
 
@@ -134,7 +135,7 @@ export function useRebuttalState({
       }
       setViewRound('current')
       setRoundDetail(null)
-      if (r.warnings.length) setNotice(r.warnings.join('；'))
+      if (r.warnings.length) setNotice(r.warnings.join(tr('；', '; ')))
     } catch (e) {
       setBanner(msgOf(e))
     } finally {
@@ -200,10 +201,10 @@ export function useRebuttalState({
       })
       if (draftAbortRef.current !== ac) return
       setState((s) => (s ? { ...s, items: s.items.map((x) => (x.id === r.item.id ? r.item : x)) } : s))
-      setNotice(r.warnings.length ? r.warnings.join('；') : null)
+      setNotice(r.warnings.length ? r.warnings.join(tr('；', '; ')) : null)
     } catch (e) {
       if (draftAbortRef.current !== ac) return
-      if (e instanceof DOMException && e.name === 'AbortError') setNotice('已停止生成回复草稿')
+      if (e instanceof DOMException && e.name === 'AbortError') setNotice(tr('已停止生成回复草稿', 'Stopped generating response draft'))
       else setBanner(msgOf(e))
     } finally {
       if (draftAbortRef.current === ac) {

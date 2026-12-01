@@ -3,6 +3,7 @@ import { BookMarked, CheckCheck, RotateCcw, ShieldCheck, Sparkles } from 'lucide
 import { Button } from '@/components/ui/button'
 import { libraryApi, type LibraryEntry } from '@/lib/api/library'
 import type { FixVerification } from '@/lib/api/paperProposals'
+import { useI18n } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 import { AiDisclosurePanel } from './proposal/AiDisclosurePanel'
 import { type SelectionSnapshot } from './proposal/anchorUtils'
@@ -48,6 +49,7 @@ export function ProposalPanel({
   hideSectionOption = false,
   verifyFix,
 }: Props) {
+  const { tr } = useI18n()
   const [scopeAll, setScopeAll] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editedText, setEditedText] = useState('')
@@ -102,13 +104,13 @@ export function ProposalPanel({
         <span className="grid size-5 shrink-0 place-items-center rounded-md bg-primary-soft text-primary">
           <Sparkles aria-hidden className="size-3" />
         </span>
-        <span className="font-semibold text-fg-strong">论文助手</span>
+        <span className="font-semibold text-fg-strong">{tr('论文助手', 'Paper Assistant')}</span>
         {pending.length > 0 && (
           <span className="rounded-full bg-primary-soft px-1.5 py-px text-2xs font-medium text-primary">
-            {pending.length} 待审阅
+            {tr(`${pending.length} 待审阅`, `${pending.length} pending`)}
           </span>
         )}
-        <Button variant="ghost" size="icon-xs" className="ml-auto" onClick={() => void act.refresh()} aria-label="刷新提案" data-testid="proposal-refresh">
+        <Button variant="ghost" size="icon-xs" className="ml-auto" onClick={() => void act.refresh()} aria-label={tr('刷新提案', 'Refresh proposals')} data-testid="proposal-refresh">
           <RotateCcw aria-hidden className="size-3" />
         </Button>
       </div>
@@ -139,7 +141,7 @@ export function ProposalPanel({
       />
 
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line bg-panel px-2.5 py-1 text-2xs text-fg-muted">
-        <label className="flex cursor-pointer items-center gap-1" title="勾选后注入项目术语与符号表约定">
+        <label className="flex cursor-pointer items-center gap-1" title={tr('勾选后注入项目术语与符号表约定', 'Include project glossary & notation rules')}>
           <input
             type="checkbox"
             className="accent-primary"
@@ -148,7 +150,7 @@ export function ProposalPanel({
             onChange={(e) => setUseGlossary(e.target.checked)}
             data-testid="proposal-use-glossary"
           />
-          遵循术语表
+          {tr('遵循术语表', 'Use Glossary')}
         </label>
         <button
           type="button"
@@ -159,15 +161,15 @@ export function ProposalPanel({
           )}
           data-testid="proposal-cite-picker-toggle"
         >
-          <BookMarked aria-hidden className="size-3" /> 引用文献 ({citeKeys.length}/6)
+          <BookMarked aria-hidden className="size-3" /> {tr(`引用文献 (${citeKeys.length}/6)`, `Cite (${citeKeys.length}/6)`)}
         </button>
       </div>
       {citePickerOpen && (
         <div className="max-h-32 shrink-0 overflow-auto border-b border-line bg-sunken p-2 text-2xs" data-testid="proposal-cite-picker">
           {libEntries === null ? (
-            <span className="text-fg-muted">正在加载文献库…</span>
+            <span className="text-fg-muted">{tr('正在加载文献库…', 'Loading library…')}</span>
           ) : libEntries.length === 0 ? (
-            <span className="text-fg-muted">当前项目文献库为空，请先在「文献」面板导入。</span>
+            <span className="text-fg-muted">{tr('当前项目文献库为空，请先在「文献」面板导入。', 'Library is empty; import entries in the References panel first.')}</span>
           ) : (
             <ul className="space-y-1">
               {libEntries.slice(0, 30).map((e) => (
@@ -192,18 +194,18 @@ export function ProposalPanel({
       {act.busy && act.streamingPreview !== null && (
         <div className="shrink-0 border-b border-line bg-sunken px-2.5 py-2 text-xs" data-testid="proposal-streaming">
           <div className="mb-1 flex items-center justify-between gap-2 text-2xs text-fg-muted">
-            <span className="font-medium text-primary">AI 正在生成建议…</span>
+            <span className="font-medium text-primary">{tr('AI 正在生成建议…', 'Generating suggestion…')}</span>
             <button
               type="button"
               className="rounded border border-line bg-panel px-1.5 py-0.5 text-2xs text-fg-muted hover:bg-hover hover:text-fg"
               onClick={act.cancelGenerate}
               data-testid="proposal-stream-stop"
             >
-              停止
+              {tr('停止', 'Stop')}
             </button>
           </div>
           <div className="max-h-28 overflow-auto whitespace-pre-wrap text-xs leading-5 text-fg">
-            {act.streamingPreview || '正在组织学术表述…'}
+            {act.streamingPreview || tr('正在组织学术表述…', 'Drafting academic phrasing…')}
           </div>
         </div>
       )}
@@ -220,24 +222,24 @@ export function ProposalPanel({
       )}
 
       <div className="flex shrink-0 items-center border-b border-line px-2.5 py-1.5">
-        <div className="inline-flex rounded-md bg-sunken p-0.5" role="group" aria-label="提案范围">
+        <div className="inline-flex rounded-md bg-sunken p-0.5" role="group" aria-label={tr('提案范围', 'Proposal scope')}>
           <button
             type="button"
             className={cn('rounded-sm px-2 py-0.5 text-2xs transition-colors', !scopeAll ? 'bg-panel font-medium text-fg-strong shadow-sm' : 'text-fg-muted hover:text-fg')}
             onClick={() => setScopeAll(false)}
           >
-            当前文件
+            {tr('当前文件', 'Current File')}
           </button>
           <button
             type="button"
             className={cn('rounded-sm px-2 py-0.5 text-2xs transition-colors', scopeAll ? 'bg-panel font-medium text-fg-strong shadow-sm' : 'text-fg-muted hover:text-fg')}
             onClick={() => setScopeAll(true)}
           >
-            全部文件
+            {tr('全部文件', 'All Files')}
           </button>
         </div>
-        {saving && <span className="ml-auto text-2xs text-fg-muted">保存中…</span>}
-        {!saving && dirty && <span className="ml-auto text-2xs text-warning">待保存</span>}
+        {saving && <span className="ml-auto text-2xs text-fg-muted">{tr('保存中…', 'Saving…')}</span>}
+        {!saving && dirty && <span className="ml-auto text-2xs text-warning">{tr('待保存', 'Unsaved')}</span>}
         <button
           type="button"
           className={cn(
@@ -247,9 +249,9 @@ export function ProposalPanel({
           )}
           onClick={() => setDisclosureOpen((v) => !v)}
           data-testid="ai-disclosure-btn"
-          title="基于提案审计台账生成可投稿的 AI 使用披露声明"
+          title={tr('基于提案审计台账生成可投稿的 AI 使用披露声明', 'Generate a submission-ready AI usage disclosure from the proposal log')}
         >
-          <ShieldCheck aria-hidden className="size-3" /> AI 披露声明
+          <ShieldCheck aria-hidden className="size-3" /> {tr('AI 披露声明', 'AI Disclosure')}
         </button>
       </div>
 
@@ -262,11 +264,11 @@ export function ProposalPanel({
       />
 
       <div className="min-h-0 flex-1 overflow-auto p-2" data-testid="proposal-list">
-        {act.proposals === null && <div className="p-2 text-xs text-fg-muted">加载中…</div>}
+        {act.proposals === null && <div className="p-2 text-xs text-fg-muted">{tr('加载中…', 'Loading…')}</div>}
         {act.proposals !== null && pending.length === 0 && processed.length === 0 && (
           <div className="p-2 text-xs leading-5 text-fg-muted">
-            暂无提案——在编辑器选中一段文字，点上方能力卡或底部输入指令生成。
-            {dirty && '（当前文件有未保存修改，生成锚点以编辑器当前内容为准）'}
+            {tr('暂无提案——在编辑器选中一段文字，点上方能力卡或底部输入指令生成。', 'No proposals yet — select text in the editor and choose a quick action above or enter an instruction below.')}
+            {dirty && tr('（当前文件有未保存修改，生成锚点以编辑器当前内容为准）', ' (Current file has unsaved changes; anchors use current editor content)')}
           </div>
         )}
         {pending.length > 1 && (
@@ -276,10 +278,10 @@ export function ProposalPanel({
               className="accent-primary"
               checked={act.batchSel.size === pending.length && act.batchSel.size > 0}
               onChange={(e) => act.setBatchSel(e.target.checked ? new Set(pending.map((p) => p.proposal_id)) : new Set())}
-              aria-label="全选待审阅"
+              aria-label={tr('全选待审阅', 'Select all pending')}
             />
             <span>
-              全选（{act.batchSel.size}/{pending.length}）
+              {tr(`全选（${act.batchSel.size}/${pending.length}）`, `Select all (${act.batchSel.size}/${pending.length})`)}
             </span>
             <Button
               size="xs"
@@ -288,7 +290,7 @@ export function ProposalPanel({
               onClick={() => void act.doBatch(pending)}
               data-testid="proposal-batch"
             >
-              <CheckCheck aria-hidden className="size-3" /> 批量采纳（自动跳过冲突）
+              <CheckCheck aria-hidden className="size-3" /> {tr('批量采纳（自动跳过冲突）', 'Apply Selected (Skip Conflicts)')}
             </Button>
           </div>
         )}
@@ -360,7 +362,7 @@ export function ProposalPanel({
           !hideSectionOption ? (
             <label
               className="flex cursor-pointer items-center gap-1 text-2xs text-fg-muted"
-              title="开启后，所有改写/互译动作将自动作用于光标所在章节（≤8000 字）"
+              title={tr('开启后，所有改写/互译动作将自动作用于光标所在章节（≤8000 字）', 'When enabled, rewrite/translate actions apply to the section at the cursor (≤8,000 chars)')}
             >
               <input
                 type="checkbox"
@@ -370,7 +372,7 @@ export function ProposalPanel({
                 onChange={(e) => setUseSection(e.target.checked)}
                 data-testid="proposal-gen-section"
               />
-              作用于当前章节
+              {tr('作用于当前章节', 'Current Section')}
             </label>
           ) : null
         }

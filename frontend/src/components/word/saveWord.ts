@@ -1,4 +1,5 @@
 import { wordApi, type WordState } from '@/lib/api/word'
+import { tr } from '@/lib/i18n'
 
 /** forcesave 受理不代表文件已回传；只在收到已持久化状态后允许下载。 */
 export async function saveWordAndWait(pid: string, options: {
@@ -11,7 +12,7 @@ export async function saveWordAndWait(pid: string, options: {
   check()
   const result = await wordApi.save(pid)
   check()
-  if (!result.request_id) throw new Error('文档服务未返回本次保存标识，请保留编辑器并重试。')
+  if (!result.request_id) throw new Error(tr('文档服务未返回本次保存标识，请保留编辑器并重试。', 'Document server did not return a save request ID; keep the editor open and retry.'))
   const deadline = Date.now() + (options.timeoutMs ?? 45_000)
   while (Date.now() < deadline) {
     check()
@@ -27,5 +28,5 @@ export async function saveWordAndWait(pid: string, options: {
       options.signal.addEventListener('abort', cancel, { once: true })
     })
   }
-  throw new Error('尚未收到文档保存确认。请保留此页面，稍后重试；此次未下载文件。')
+  throw new Error(tr('尚未收到文档保存确认。请保留此页面，稍后重试；此次未下载文件。', 'Save confirmation not yet received. Please keep this page open and retry shortly; no file was downloaded.'))
 }

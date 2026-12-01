@@ -10,6 +10,7 @@ import { AppErrorBoundary } from '@/components/ui/error-boundary'
 import { useStudio } from '@/store'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { parseHash, type HashRoute } from '@/lib/hash'
+import { tr, useI18n } from '@/lib/i18n'
 
 const PaperShell = lazy(() => import('@/components/shell/PaperShell').then((m) => ({ default: m.PaperShell })))
 const LegalPage = lazy(() => import('@/components/auth/LegalPage').then((m) => ({ default: m.LegalPage })))
@@ -24,9 +25,10 @@ const NewPaperProjectDialog = lazy(() => import('@/components/shell/NewPaperProj
 const ShortcutsDialog = lazy(() => import('@/components/shell/ShortcutsDialog').then((m) => ({ default: m.ShortcutsDialog })))
 
 function WorkbenchFallback() {
+  const { tr } = useI18n()
   return (
     <div className="flex h-dvh items-center justify-center bg-app" data-testid="workbench-loading">
-      <LoaderCircle className="size-6 animate-spin text-fg-muted" aria-label="加载工作台" />
+      <LoaderCircle className="size-6 animate-spin text-fg-muted" aria-label={tr('加载工作台', 'Loading workbench')} />
     </div>
   )
 }
@@ -54,7 +56,7 @@ function DupTabWatch({ route }: { route: HashRoute }) {
     }
     if (!toasted.current) {
       toasted.current = true
-      toast('此项目在另一页签打开，请避免同时保存覆盖', 'error')
+      toast(tr('此项目在另一页签打开，请避免同时保存覆盖', 'This paper is open in another tab. Avoid concurrent saves to prevent overwrites.'), 'error')
     }
   }, [dup, toast])
   return null
@@ -71,6 +73,7 @@ function useHashRoute(): HashRoute {
 }
 
 export default function App() {
+  const { tr } = useI18n()
   const route = useHashRoute()
   const authStatus = useStudio((s) => s.authStatus)
   const product = useStudio((s) => s.product)
@@ -86,10 +89,10 @@ export default function App() {
         {product === 'unknown' ? (
           <div role="status" className="grid min-h-dvh place-items-center bg-app text-sm text-fg-muted">
             <div className="grid justify-items-center gap-3">
-              <p>{metaError || '正在加载工作区…'}</p>
+              <p>{metaError || tr('正在加载工作区…', 'Loading workspace…')}</p>
               {metaError && (
                 <button className="rounded-md border border-border px-4 py-2" onClick={() => void useStudio.getState().fetchMeta()}>
-                  重试
+                  {tr('重试', 'Retry')}
                 </button>
               )}
             </div>
@@ -97,12 +100,12 @@ export default function App() {
         ) : route.kind === 'unsupported' ? (
           <div role="alert" className="grid min-h-dvh place-items-center bg-app px-4" data-testid="patent-page-unavailable">
             <div className="max-w-md text-center">
-              <p className="text-base font-semibold text-fg-strong">该页面在论文工作区不可用</p>
+              <p className="text-base font-semibold text-fg-strong">{tr('该页面在论文工作区不可用', 'This page is unavailable in Paper Studio')}</p>
               <p className="mt-2 text-sm text-fg-muted">
-                请从项目列表进入论文编辑、投稿计划或团队协作。
+                {tr('请从项目列表进入论文编辑、投稿计划或团队协作。', 'Please open a paper from the project list for writing, submissions, or collaboration.')}
               </p>
               <a href="#/" className="mt-4 inline-block rounded-md border border-border px-3 py-1.5 text-sm hover:bg-hover">
-                返回项目列表
+                {tr('返回项目列表', 'Back to Papers')}
               </a>
             </div>
           </div>

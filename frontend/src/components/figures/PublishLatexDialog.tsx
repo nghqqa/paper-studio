@@ -3,6 +3,7 @@ import { Copy } from 'lucide-react'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { figuresApi, type ProjectFigure } from '@/lib/api/projectFigures'
 import { copyText } from '@/lib/download'
+import { useI18n } from '@/lib/i18n'
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error)
 
@@ -19,6 +20,7 @@ export function PublishLatexDialog({ pid, figure, onClose, onPublished }: {
   onClose: () => void
   onPublished: (path: string, snippet?: string) => void
 }) {
+  const { tr } = useI18n()
   const isChart = figure.kind !== 'diagram'
   const initial = useMemo(() => sanitizeStem(figure.name, figure.id), [figure])
   const [stem, setStem] = useState(initial)
@@ -51,53 +53,56 @@ export function PublishLatexDialog({ pid, figure, onClose, onPublished }: {
   async function copySnippet() {
     const ok = await copyText(snippet)
     if (ok) setErr('')
-    else setErr('无法复制，请允许浏览器访问剪贴板后重试')
+    else setErr(tr('无法复制，请允许浏览器访问剪贴板后重试', 'Unable to copy; please allow clipboard access and retry'))
   }
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose() }}>
       <DialogContent className="diagram-publish-dialog" data-testid="publish-latex-dialog">
         <DialogHeader>
-          <DialogTitle>发布到 LaTeX</DialogTitle>
+          <DialogTitle>{tr('发布到 LaTeX', 'Publish to LaTeX')}</DialogTitle>
           <p>
-            把「{figure.name}」的{isChart ? '矢量 PDF 或高清 PNG' : ' PNG '}写入 LaTeX 工程 figures/ 目录，并生成可粘贴的 figure 片段。
+            {tr(
+              `把「${figure.name}」的${isChart ? '矢量 PDF 或高清 PNG' : ' PNG '}写入 LaTeX 工程 figures/ 目录，并生成可粘贴的 figure 片段。`,
+              `Export "${figure.name}" as ${isChart ? 'vector PDF or high-res PNG' : 'PNG'} into figures/ in your LaTeX project with a ready-to-paste figure snippet.`,
+            )}
           </p>
         </DialogHeader>
         {err && <p className="paper-figures-error" role="alert">{err}</p>}
         {snippet ? (
           <div>
-            <p role="status">已发布 {publishedPath}，粘贴以下片段：</p>
+            <p role="status">{tr(`已发布 ${publishedPath}，粘贴以下片段：`, `Published to ${publishedPath}. Paste this snippet:`)}</p>
             <pre data-testid="publish-latex-snippet">{snippet}</pre>
-            <button type="button" className="paper-secondary" onClick={() => void copySnippet()}><Copy aria-hidden /> 复制片段</button>
-            <button type="button" className="paper-secondary" onClick={onClose}>关闭</button>
+            <button type="button" className="paper-secondary" onClick={() => void copySnippet()}><Copy aria-hidden /> {tr('复制片段', 'Copy Snippet')}</button>
+            <button type="button" className="paper-secondary" onClick={onClose}>{tr('关闭', 'Close')}</button>
           </div>
         ) : (
           <>
             {isChart && (
               <>
-                <label htmlFor="publish-latex-format">导出格式</label>
+                <label htmlFor="publish-latex-format">{tr('导出格式', 'Export Format')}</label>
                 <select
                   id="publish-latex-format"
                   data-testid="publish-latex-format"
                   value={format}
                   onChange={(e) => setFormat(e.target.value as 'pdf' | 'png')}
                 >
-                  <option value="pdf">矢量 PDF（推荐，投稿清晰）</option>
-                  <option value="png">高清 PNG</option>
+                  <option value="pdf">{tr('矢量 PDF（推荐，投稿清晰）', 'Vector PDF (recommended for publication)')}</option>
+                  <option value="png">{tr('高清 PNG', 'High-Res PNG')}</option>
                 </select>
               </>
             )}
-            <label htmlFor="publish-latex-stem">目标文件名（figures/&lt;名称&gt;.{isChart ? format : 'png'}）</label>
+            <label htmlFor="publish-latex-stem">{tr(`目标文件名（figures/<名称>.${isChart ? format : 'png'}）`, `Target filename (figures/<name>.${isChart ? format : 'png'})`)}</label>
             <input id="publish-latex-stem" data-testid="publish-latex-stem" value={stem}
               onChange={(e) => setStem(e.target.value)} />
             <label>
               <input type="checkbox" checked={overwrite} onChange={(e) => setOverwrite(e.target.checked)} />
-              覆盖同名文件
+              {tr('覆盖同名文件', 'Overwrite existing file')}
             </label>
             <DialogFooter>
-              <button type="button" className="paper-secondary" onClick={onClose} disabled={busy}>取消</button>
+              <button type="button" className="paper-secondary" onClick={onClose} disabled={busy}>{tr('取消', 'Cancel')}</button>
               <button type="button" className="paper-primary" data-testid="publish-latex-confirm"
-                onClick={() => void publish()} disabled={busy}>发布</button>
+                onClick={() => void publish()} disabled={busy}>{tr('发布', 'Publish')}</button>
             </DialogFooter>
           </>
         )}

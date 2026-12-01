@@ -10,6 +10,7 @@ import { latexApi } from '@/lib/api/latex'
 import { wordApi } from '@/lib/api/word'
 import { paperTemplatesApi, thumbUrl, type PaperTemplatesReply } from '@/lib/api/paperTemplates'
 import { ApiError } from '@/lib/api/net'
+import { useI18n } from '@/lib/i18n'
 import { useStudio } from '@/store'
 import { cn } from '@/lib/utils'
 
@@ -18,9 +19,10 @@ function TemplateThumb({ format, id, name, version, updatedAt, thumb, icon, clas
   format: 'latex' | 'docx'; id: string; name: string; version?: number; updatedAt?: number | null
   thumb?: boolean; icon?: React.ReactNode; className?: string
 }) {
+  const { tr } = useI18n()
   const [broken, setBroken] = useState(false)
   if (!thumb || broken) return <>{icon ?? null}</>
-  return <img src={thumbUrl({ format, id, version, updated_at: updatedAt })} alt={`${name} 首页预览`} loading="lazy" aria-hidden
+  return <img src={thumbUrl({ format, id, version, updated_at: updatedAt })} alt={tr(`${name} 首页预览`, `${name} first-page preview`)} loading="lazy" aria-hidden
     onError={() => setBroken(true)} className={cn('h-12 w-9 shrink-0 rounded-xs border border-border object-cover object-top', className)} />
 }
 
@@ -31,6 +33,7 @@ export function NewPaperProjectDialog({ open, onOpenChange, onZipImport }: {
   /** 上传压缩包：宿主（Dashboard）打开既有 ImportDialog（两段式 ZIP 导入）；未提供（移动端）时隐藏该按钮 */
   onZipImport?: () => void
 }) {
+  const { tr } = useI18n()
   const closeDialog = useStudio((s) => s.closeDialog)
   const wordEditorEnabled = useStudio((s) => s.wordEditorEnabled)
   const wordEditorReady = useStudio((s) => s.wordEditorReady)
@@ -89,14 +92,14 @@ export function NewPaperProjectDialog({ open, onOpenChange, onZipImport }: {
       let pid: string
       if (activeMode === 'latex') {
         const p = await latexApi.createDemo(templateId, title.trim() || undefined)
-        toast(`已创建「${p.title || p.id}」`, 'success')
+        toast(tr(`已创建「${p.title || p.id}」`, `Created "${p.title || p.id}"`), 'success')
         pid = p.id
       } else {
-        if (!wordAvailable) throw new Error('Word 编辑服务尚未就绪，请联系管理员配置 ONLYOFFICE 文档服务。')
+        if (!wordAvailable) throw new Error(tr('Word 编辑服务尚未就绪，请联系管理员配置 ONLYOFFICE 文档服务。', 'Word editor service is not ready. Ask an administrator to configure ONLYOFFICE Document Server.'))
         const p = wordFile
           ? await wordApi.import(wordFile, title.trim() || undefined)
-          : await wordApi.create({ title: title.trim() || '未命名论文', template: wordTemplate, venue, field, rank })
-        toast(`已创建「${p.title || p.id}」`, 'success')
+          : await wordApi.create({ title: title.trim() || tr('未命名论文', 'Untitled Paper'), template: wordTemplate, venue, field, rank })
+        toast(tr(`已创建「${p.title || p.id}」`, `Created "${p.title || p.id}"`), 'success')
         pid = p.id
       }
       onOpenChange(false)
@@ -112,23 +115,23 @@ export function NewPaperProjectDialog({ open, onOpenChange, onZipImport }: {
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent data-testid="new-paper-dialog" className="sm:max-w-2xl sm:max-h-[calc(100dvh-2rem)] sm:overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>新建项目</DialogTitle>
+          <DialogTitle>{tr('新建项目', 'New Paper')}</DialogTitle>
           <DialogDescription>
-            使用 Word 模板直接写作，或选择 LaTeX 工程进行编译预览。
+            {tr('使用 Word 模板直接写作，或选择 LaTeX 工程进行编译预览。', 'Write directly using a Word template, or start a LaTeX project with live PDF preview.')}
           </DialogDescription>
         </DialogHeader>
 
         <Segmented
           options={[
-            { value: 'word', label: 'Word 论文' },
-            { value: 'latex', label: 'LaTeX 论文' },
+            { value: 'word', label: tr('Word 论文', 'Word Paper') },
+            { value: 'latex', label: tr('LaTeX 论文', 'LaTeX Paper') },
           ]}
           value={activeMode}
           onValueChange={(v) => {
             userPickedMode.current = true
             setMode(v as 'latex' | 'word')
           }}
-          aria-label="写作模式"
+          aria-label={tr('写作模式', 'Writing mode')}
           size="md"
           data-testid="np-mode"
         />
@@ -136,16 +139,16 @@ export function NewPaperProjectDialog({ open, onOpenChange, onZipImport }: {
         {activeMode === 'latex' ? (
           <div className="space-y-3">
             <div className="space-y-1">
-              <Label htmlFor="np-paper-title">项目名称</Label>
+              <Label htmlFor="np-paper-title">{tr('项目名称', 'Paper Title')}</Label>
               <Input id="np-paper-title" value={title} onChange={(e) => setTitle(e.target.value)}
-                placeholder="可留空，使用模板默认标题" data-testid="np-title" />
+                placeholder={tr('可留空，使用模板默认标题', 'Optional — uses template default title')} data-testid="np-title" />
             </div>
             <div className="space-y-1">
-              <Label>模板库</Label>
-              {regErr && <p className="text-xs text-danger-fg">模板库加载失败：{regErr}</p>}
-              {!reg && !regErr && <Loader2 className="size-4 animate-spin text-fg-muted" aria-label="加载模板" />}
+              <Label>{tr('模板库', 'Templates')}</Label>
+              {regErr && <p className="text-xs text-danger-fg">{tr(`模板库加载失败：${regErr}`, `Failed to load templates: ${regErr}`)}</p>}
+              {!reg && !regErr && <Loader2 className="size-4 animate-spin text-fg-muted" aria-label={tr('加载模板', 'Loading templates')} />}
               <Input value={tplQuery} onChange={(e) => setTplQuery(e.target.value)}
-                placeholder="搜索模板（名称 / 出版商 / 关键词）" data-testid="np-template-search" />
+                placeholder={tr('搜索模板（名称 / 出版商 / 关键词）', 'Search templates (name / publisher / keyword)')} data-testid="np-template-search" />
               <div className="max-h-56 space-y-1 overflow-auto" data-testid="np-templates">
                 {(reg?.latex ?? [])
                   .filter((t) => {
@@ -168,8 +171,8 @@ export function NewPaperProjectDialog({ open, onOpenChange, onZipImport }: {
                           <span key={`${t.id}-${xi}`} className="rounded-xs bg-hover px-1 text-2xs text-fg-muted">{x}</span>
                         ))}
                         {t.verify === 'verified'
-                          ? <Badge tone="ok" className="h-4 px-1.5 text-2xs">已验证编译</Badge>
-                          : <Badge tone="warn" className="h-4 px-1.5 text-2xs">编译待验证</Badge>}
+                          ? <Badge tone="ok" className="h-4 px-1.5 text-2xs">{tr('已验证编译', 'Verified')}</Badge>
+                          : <Badge tone="warn" className="h-4 px-1.5 text-2xs">{tr('编译待验证', 'Unverified')}</Badge>}
                       </span>
                     </span>
                   </label>
@@ -179,25 +182,27 @@ export function NewPaperProjectDialog({ open, onOpenChange, onZipImport }: {
             {onZipImport && (
               <Button type="button" variant="outline" size="sm" className="w-full"
                 onClick={() => { onOpenChange(false); onZipImport() }} data-testid="np-zip">
-                <FileUp aria-hidden /> 上传压缩包（LaTeX 工程 ZIP）
+                <FileUp aria-hidden /> {tr('上传压缩包（LaTeX 工程 ZIP）', 'Upload Archive (LaTeX ZIP)')}
               </Button>
             )}
           </div>
         ) : (
           <div className="space-y-3">
             <div className="space-y-1">
-              <Label htmlFor="np-word-title">项目名称</Label>
+              <Label htmlFor="np-word-title">{tr('项目名称', 'Paper Title')}</Label>
               <Input id="np-word-title" value={title} onChange={(e) => setTitle(e.target.value)}
-                placeholder="未命名论文" data-testid="np-word-title" />
+                placeholder={tr('未命名论文', 'Untitled Paper')} data-testid="np-word-title" />
             </div>
             {!wordAvailable && <p className="rounded-md border border-border bg-sunken p-3 text-sm text-fg-muted" role="status" data-testid="np-word-unavailable">
-              {wordEditorEnabled === null ? '正在检查 Word 编辑服务…' : 'Word 编辑服务尚未就绪。请联系管理员启用 Word 编辑并配置 ONLYOFFICE 文档服务，然后重新打开此窗口。'}
+              {wordEditorEnabled === null
+                ? tr('正在检查 Word 编辑服务…', 'Checking Word editor service…')
+                : tr('Word 编辑服务尚未就绪。请联系管理员启用 Word 编辑并配置 ONLYOFFICE 文档服务，然后重新打开此窗口。', 'Word editor service is not ready. Ask an administrator to enable Word editing and configure ONLYOFFICE Document Server, then reopen this dialog.')}
             </p>}
             <div className="space-y-2">
-              <Label>开始写作</Label>
-              {regErr && <p role="alert" className="text-xs text-danger-fg">模板库加载失败：{regErr}</p>}
-              {!reg && !regErr && <p className="text-sm text-fg-muted" role="status">正在加载模板…</p>}
-              {reg && !reg.word?.length && <p className="text-sm text-fg-muted" role="status">暂无 Word 模板，可上传现有文档，或联系管理员添加模板。</p>}
+              <Label>{tr('开始写作', 'Start Writing')}</Label>
+              {regErr && <p role="alert" className="text-xs text-danger-fg">{tr(`模板库加载失败：${regErr}`, `Failed to load templates: ${regErr}`)}</p>}
+              {!reg && !regErr && <p className="text-sm text-fg-muted" role="status">{tr('正在加载模板…', 'Loading templates…')}</p>}
+              {reg && !reg.word?.length && <p className="text-sm text-fg-muted" role="status">{tr('暂无 Word 模板，可上传现有文档，或联系管理员添加模板。', 'No Word templates yet. Upload an existing document or ask an admin to add templates.')}</p>}
               <div className="max-h-56 space-y-2 overflow-y-auto">
               {(reg?.word ?? []).map((t) => (
                 <label key={t.id} className="flex cursor-pointer items-start gap-2 rounded-sm border border-border px-2 py-2 hover:bg-hover" data-testid={`np-word-template-${t.id}`}>
@@ -223,27 +228,27 @@ export function NewPaperProjectDialog({ open, onOpenChange, onZipImport }: {
                   onChange={(e) => {
                     const file = e.target.files?.[0] ?? null
                     setErr(null)
-                    if (file && !file.name.toLowerCase().endsWith('.docx')) { setWordFile(null); setErr('请选择 .docx 格式的 Word 文档'); e.target.value = ''; return }
+                    if (file && !file.name.toLowerCase().endsWith('.docx')) { setWordFile(null); setErr(tr('请选择 .docx 格式的 Word 文档', 'Please select a .docx Word document')); e.target.value = ''; return }
                     setWordFile(file)
                   }}
                 />
                 <FileUp aria-hidden className="size-4 shrink-0 text-fg-muted" />
-                <span className="truncate">{wordFile ? `重新选择文档（已选：${wordFile.name}）` : '上传现有 Word 文档'}</span>
+                <span className="truncate">{wordFile ? tr(`重新选择文档（已选：${wordFile.name}）`, `Change document (selected: ${wordFile.name})`) : tr('上传现有 Word 文档', 'Upload Existing Word Document')}</span>
               </Label>
-              {wordFile && <p className="text-xs text-fg-muted" data-testid="np-word-selected">将上传：{wordFile.name}。现有模板、正文和原生公式随 DOCX 保留。</p>}
+              {wordFile && <p className="text-xs text-fg-muted" data-testid="np-word-selected">{tr(`将上传：${wordFile.name}。现有模板、正文和原生公式随 DOCX 保留。`, `Will upload: ${wordFile.name}. Existing template styling, text, and native equations will be preserved.`)}</p>}
             </div>
             {!wordFile && <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <div className="space-y-1">
-                <Label htmlFor="np-venue">投稿目标</Label>
-                <Input id="np-venue" value={venue} onChange={(e) => setVenue(e.target.value)} placeholder="可选" data-testid="np-venue" />
+                <Label htmlFor="np-venue">{tr('投稿目标', 'Venue')}</Label>
+                <Input id="np-venue" value={venue} onChange={(e) => setVenue(e.target.value)} placeholder={tr('可选', 'Optional')} data-testid="np-venue" />
               </div>
               <div className="space-y-1">
-                <Label htmlFor="np-field">学科领域</Label>
-                <Input id="np-field" value={field} onChange={(e) => setField(e.target.value)} placeholder="可选" data-testid="np-field" />
+                <Label htmlFor="np-field">{tr('学科领域', 'Field')}</Label>
+                <Input id="np-field" value={field} onChange={(e) => setField(e.target.value)} placeholder={tr('可选', 'Optional')} data-testid="np-field" />
               </div>
               <div className="space-y-1">
-                <Label htmlFor="np-rank">等级分区</Label>
-                <Input id="np-rank" value={rank} onChange={(e) => setRank(e.target.value)} placeholder="可选，如 CCF-A" data-testid="np-rank" />
+                <Label htmlFor="np-rank">{tr('等级分区', 'Rank')}</Label>
+                <Input id="np-rank" value={rank} onChange={(e) => setRank(e.target.value)} placeholder={tr('可选，如 CCF-A', 'Optional, e.g. CCF-A')} data-testid="np-rank" />
               </div>
             </div>}
           </div>
@@ -251,9 +256,9 @@ export function NewPaperProjectDialog({ open, onOpenChange, onZipImport }: {
 
         {err && <p className="text-sm text-danger-fg" role="alert">{err}</p>}
         <DialogFooter>
-          <Button type="button" variant="outline" onClick={() => { onOpenChange(false); closeDialog() }}>取消</Button>
+          <Button type="button" variant="outline" onClick={() => { onOpenChange(false); closeDialog() }}>{tr('取消', 'Cancel')}</Button>
           <Button onClick={() => void create()} disabled={busy || (activeMode === 'latex' ? !templateId || !reg || !!regErr : !wordAvailable || (!wordFile && (!reg || !!regErr || !wordTemplate)))} data-testid="np-create">
-            {busy && <Loader2 aria-hidden className="size-3.5 animate-spin" />} 创建
+            {busy && <Loader2 aria-hidden className="size-3.5 animate-spin" />} {tr('创建', 'Create')}
           </Button>
         </DialogFooter>
       </DialogContent>

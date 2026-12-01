@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState } from 'react'
 import { SplitPane } from '@/components/shell/SplitPane'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useProjectPresence } from '@/hooks/useProjectPresence'
+import { useI18n } from '@/lib/i18n'
 import { useStudio } from '@/store'
 import { CrossFileSearch } from './CrossFileSearch'
 import { LatexConflictDialog } from './LatexConflictDialog'
@@ -33,6 +34,7 @@ const ScientificFigures = lazy(() =>
  * - 状态与副作用拆分在 `./hooks/*`，视图区域拆分在 `./parts/*`。
  */
 export function LatexWorkbench({ pid }: { pid: string }) {
+  const { tr } = useI18n()
   const project = useStudio((s) => s.project)
   const authStatus = useStudio((s) => s.authStatus)
   const userEmail = useStudio((s) => s.user?.email ?? null)
@@ -180,7 +182,7 @@ export function LatexWorkbench({ pid }: { pid: string }) {
       : session.previewIsOld
         ? 'old-ok'
         : configStale
-          ? '旧配置'
+          ? 'stale-config'
           : staleNow || dirty
             ? 'stale'
             : 'current'
@@ -388,9 +390,9 @@ export function LatexWorkbench({ pid }: { pid: string }) {
       <Dialog open={figuresOpen} onOpenChange={setFiguresOpen}>
         <DialogContent className="sm:max-w-5xl max-h-screen overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>科研绘图与架构图工作台</DialogTitle>
+            <DialogTitle>{tr('科研绘图与架构图工作台', 'Scientific Figures & Diagrams')}</DialogTitle>
           </DialogHeader>
-          <Suspense fallback={<div className="p-6 text-center text-sm text-fg-muted">正在加载图表引擎…</div>}>
+          <Suspense fallback={<div className="p-6 text-center text-sm text-fg-muted">{tr('正在加载图表引擎…', 'Loading figure studio…')}</div>}>
             <ScientificFigures
               pid={pid}
               embedded

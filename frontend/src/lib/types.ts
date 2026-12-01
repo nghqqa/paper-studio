@@ -1,4 +1,5 @@
 import type { Collaborator, ListState, UserBrief } from '@/types/case'
+import { getLocale, type Locale } from './i18n'
 
 /** Paper-only submission metadata. */
 export interface PaperSubmission {
@@ -53,6 +54,11 @@ export interface ProjectDetail extends ProjectSummary {
 export type Role = 'owner' | 'agent' | 'editor' | 'reviewer' | 'viewer'
 export const ROLE_RANK: Record<Role, number> = { viewer: 0, reviewer: 1, editor: 2, agent: 3, owner: 4 }
 export const ROLE_LABEL: Record<Role, string> = { owner: '所有者', agent: '负责人', editor: '编辑者', reviewer: '审阅者', viewer: '查看者' }
+export const ROLE_LABEL_EN: Record<Role, string> = { owner: 'Owner', agent: 'Agent', editor: 'Editor', reviewer: 'Reviewer', viewer: 'Viewer' }
+
+export function roleLabel(role: Role, locale: Locale = getLocale()): string {
+  return locale === 'en' ? ROLE_LABEL_EN[role] : ROLE_LABEL[role]
+}
 
 export interface User {
   id: string

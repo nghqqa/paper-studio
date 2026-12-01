@@ -1,5 +1,6 @@
 import * as React from 'react'
 import { PEER_COLORS, labelText } from '@/lib/colors'
+import { useI18n } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 
 /** Avatar 24 / 32 / 40；AvatarGroup ≤max（默认 5）+ 溢出计数。fallback 取 name 首字；底色为用户色盘时首字自动取可读前景 */
@@ -44,6 +45,7 @@ export interface AvatarGroupProps extends React.ComponentProps<'div'> {
 }
 
 function AvatarGroup({ className, size = 'sm', max = 5, items, ...props }: AvatarGroupProps) {
+  const { tr } = useI18n()
   const shown = items.slice(0, max)
   const rest = items.length - shown.length
   return (
@@ -52,7 +54,7 @@ function AvatarGroup({ className, size = 'sm', max = 5, items, ...props }: Avata
         <Avatar key={`${it.name}-${i}`} size={size} className="ring-2 ring-background" {...it} />
       ))}
       {rest > 0 && (
-        <span data-slot="avatar-overflow" className={cn('inline-flex items-center justify-center rounded-full bg-muted font-medium text-muted-foreground ring-2 ring-background', SIZE[size])} aria-label={`还有 ${rest} 人`}>
+        <span data-slot="avatar-overflow" className={cn('inline-flex items-center justify-center rounded-full bg-muted font-medium text-muted-foreground ring-2 ring-background', SIZE[size])} aria-label={tr(`还有 ${rest} 人`, `${rest} more`)}>
           +{rest}
         </span>
       )}

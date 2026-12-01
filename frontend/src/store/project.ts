@@ -1,5 +1,6 @@
 import { api, ApiError } from '@/lib/api'
 import { writeHashPid } from '@/lib/hash'
+import { tr } from '@/lib/i18n'
 import type { Health, ProjectDetail, ProjectSummary, Settings } from '@/lib/types'
 import type { Slice } from './types'
 
@@ -106,7 +107,9 @@ export const projectSlice: Slice<ProjectSlice> = (set, get) => ({
         settings: p.settings,
       })
     } catch (e) {
-      const msg = e instanceof ApiError && e.status === 404 ? `项目「${pid}」不存在` : (e as Error).message
+      const msg = e instanceof ApiError && e.status === 404
+        ? tr(`项目「${pid}」不存在`, `Project "${pid}" not found`)
+        : (e as Error).message
       if (get().pid === pid) set({ project: null, projectError: msg, projectLoading: false })
       get().toast(msg, 'error')
     }

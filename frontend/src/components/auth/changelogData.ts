@@ -5,6 +5,7 @@ export type ChangeCategory = 'feature' | 'improvement' | 'fix'
 export interface ChangeItem {
   category: ChangeCategory
   text: string
+  textEn?: string
 }
 
 export interface ReleaseEntry {
@@ -12,35 +13,83 @@ export interface ReleaseEntry {
   version: string
   date: string
   title: string
+  titleEn?: string
   summary: string
+  summaryEn?: string
   badge?: string
+  badgeEn?: string
   changes: ChangeItem[]
 }
 
-export const CHANGE_CATEGORY_META: Record<ChangeCategory, { label: string; tone: BadgeTone }> = {
-  feature: { label: '新功能', tone: 'brand' },
-  improvement: { label: '体验优化', tone: 'info' },
-  fix: { label: '问题修复', tone: 'ok' },
+export const CHANGE_CATEGORY_META: Record<ChangeCategory, { label: string; labelEn: string; tone: BadgeTone }> = {
+  feature: { label: '新功能', labelEn: 'Feature', tone: 'brand' },
+  improvement: { label: '体验优化', labelEn: 'Improvement', tone: 'info' },
+  fix: { label: '问题修复', labelEn: 'Fix', tone: 'ok' },
 }
 
-export const LATEST_RELEASE_VERSION = 'v1.4.2'
+export const LATEST_RELEASE_VERSION = 'v1.4.3'
 
 /**
  * 面向科研用户的版本演进记录（按发布时间倒序）。
  */
 export const CHANGELOG_RELEASES: ReleaseEntry[] = [
   {
+    id: 'v1.4.3',
+    version: 'v1.4.3',
+    date: '2026-12-01',
+    title: '全站中英双语国际化与自动回归覆盖',
+    titleEn: 'Full-Site Bilingual Chinese/English UI & Regression Coverage',
+    summary: '实现工作区、公开页、账户/管理后台、协同审阅、LaTeX/PDF、Word、Markdown、回复信与科研图表等全部界面完整中英双语切换，并补充自动化英文模式零中文残留校验。',
+    summaryEn: 'Completed full-site Chinese/English UI switching across workspace, public pages, account/admin, collaboration, LaTeX/PDF, Word, Markdown, rebuttal, and figures, backed by automated zero-residual-Chinese verification.',
+    badge: '最新',
+    badgeEn: 'Latest',
+    changes: [
+      {
+        category: 'feature',
+        text: '全站 169 个前端模块接入动态中英双语（i18n）支持：包含项目工作区左侧栏/筛选/分组/看板/投稿日历、共享文献库、账户设置、管理后台与科研绘图等完整英文界面。',
+        textEn: 'Bilingualized 169 frontend modules across the dashboard sidebar/filters/Kanban/calendar, shared assets, account settings, admin console, and scientific figures.',
+      },
+      {
+        category: 'improvement',
+        text: '在官网落地页、登录页、用户手册、更新日志、声明页、账户与管理后台及 LaTeX / Word / Markdown 工作台顶栏挂载一键语言切换控件，并支持 OIDC 默认登录按钮随语言同步切换。',
+        textEn: 'Mounted one-click LanguageToggle across public pages, auth, account/admin, and LaTeX/Word/Markdown workbenches, with dynamic OIDC default button translation.',
+      },
+      {
+        category: 'improvement',
+        text: '新增 i18n-coverage.test.tsx 英文模式全端到端回归测试，自动检测文本与占位符/无障碍属性在英文模式下零中文残留。',
+        textEn: 'Added i18n-coverage.test.tsx to automatically verify English rendering with zero residual Chinese copy or attributes across core surfaces.',
+      },
+    ],
+  },
+  {
     id: 'v1.4.2',
     version: 'v1.4.2',
     date: '2026-12-01',
     title: 'CI 全量门禁加固、安全防护升级与用户手册/官网文案同步',
+    titleEn: 'Full CI Gate Hardening, Security Upgrades & Documentation Sync',
     summary: '补齐 CI 全量测试与跨平台子进程会话隔离契约，加固 Git 子进程与水印兼容性，拆分前后端核心大文件，并将用户手册、README 与官网落地页文案同步至最新版本。',
-    badge: '最新',
+    summaryEn: 'Added full CI suite gates and cross-platform subprocess session isolation, hardened Git invocation and PDF watermark compatibility, modularized core files, and synced the user manual and landing copy.',
     changes: [
-      { category: 'improvement', text: '同步在线用户手册（#/manual）与仓库文档至 v1.4.2，补齐 v1.3～v1.4 全部科研功能说明，并同步官网落地页文案与 SEO 结构化数据。' },
-      { category: 'improvement', text: '将审稿回复信导出逻辑与 LaTeX 编辑器数学预览/悬停诊断能力拆分为独立子模块，提升前后端核心模块可维护性。' },
-      { category: 'fix', text: '统一跨平台子进程会话隔离契约与 POSIX 进程组安全守卫，加固远端 Git 推拉子进程参数并修复分享水印 pypdf 7.0 弃用告警。' },
-      { category: 'fix', text: '修复 CI 后端全量测试覆盖与超时门禁，修正无 Perl 环境下 latexmk 可执行性判定。' },
+      {
+        category: 'improvement',
+        text: '同步在线用户手册（#/manual）与仓库文档至 v1.4.2，补齐 v1.3～v1.4 全部科研功能说明，并同步官网落地页文案与 SEO 结构化数据。',
+        textEn: 'Synced the online user manual (#/manual) and repository docs to v1.4.2, covering all v1.3–v1.4 research capabilities and SEO structured metadata.',
+      },
+      {
+        category: 'improvement',
+        text: '将审稿回复信导出逻辑与 LaTeX 编辑器数学预览/悬停诊断能力拆分为独立子模块，提升前后端核心模块可维护性。',
+        textEn: 'Extracted rebuttal export logic and LaTeX math preview / hover diagnostics into dedicated submodules to improve maintainability.',
+      },
+      {
+        category: 'fix',
+        text: '统一跨平台子进程会话隔离契约与 POSIX 进程组安全守卫，加固远端 Git 推拉子进程参数并修复分享水印 pypdf 7.0 弃用告警。',
+        textEn: 'Unified cross-platform subprocess session isolation and POSIX process-group guards, hardened remote Git subprocess arguments, and fixed pypdf 7.0 deprecation warnings.',
+      },
+      {
+        category: 'fix',
+        text: '修复 CI 后端全量测试覆盖与超时门禁，修正无 Perl 环境下 latexmk 可执行性判定。',
+        textEn: 'Fixed full backend CI test coverage and timeout gates, and corrected latexmk executability detection when Perl is absent.',
+      },
     ],
   },
   {
@@ -48,12 +97,30 @@ export const CHANGELOG_RELEASES: ReleaseEntry[] = [
     version: 'v1.4.1',
     date: '2026-11-27',
     title: '全链路安全加固、流式配额结算与工作台稳定性修复',
+    titleEn: 'Security Hardening, Streaming Quota Accounting & Workbench Stability',
     summary: '针对 v1.4.0 开展全面代码复审，修复认证与归档边界、AI 流式配额与并发竞争、LaTeX/Word 工作台交互及跨模块数据一致性等系列问题。',
+    summaryEn: 'Comprehensive post-v1.4.0 audit fixing auth and archive edge cases, streaming AI quota accounting, concurrency races, and LaTeX/Word workbench stability.',
     changes: [
-      { category: 'fix', text: '修复 AI SSE 流式请求的组织配额延迟结算、流连接关闭与异常处理，隔离章节改写与 Rebuttal 草稿多路并发流状态。' },
-      { category: 'fix', text: '加固 OIDC 邮箱验证与 state Cookie 绑定、PAT 路由与作用域边界、MCP Server 请求校验及便携归档 .zip/管理端 SQLite 热备安全检查。' },
-      { category: 'fix', text: '修复投稿日历与在线协同头像请求路径、SSE 中断清理、鉴权保护下的文件下载及 OIDC 登录后前端引导状态同步。' },
-      { category: 'fix', text: '修复 Word 版本恢复重载与 Diff 竞态，以及 LaTeX 冲突对比、标签页状态、术语悬停与跨文件体检跳转、共享资产、PDF 阅读器及科研图表等边界问题。' },
+      {
+        category: 'fix',
+        text: '修复 AI SSE 流式请求的组织配额延迟结算、流连接关闭与异常处理，隔离章节改写与 Rebuttal 草稿多路并发流状态。',
+        textEn: 'Fixed deferred organization quota accounting, stream cleanup, and exception handling for AI SSE streams while isolating concurrent section rewrite and rebuttal streams.',
+      },
+      {
+        category: 'fix',
+        text: '加固 OIDC 邮箱验证与 state Cookie 绑定、PAT 路由与作用域边界、MCP Server 请求校验及便携归档 .zip/管理端 SQLite 热备安全检查。',
+        textEn: 'Hardened OIDC email verification and state cookie binding, PAT scope checks, MCP Server validation, portable .zip safety, and admin SQLite hot backup checks.',
+      },
+      {
+        category: 'fix',
+        text: '修复投稿日历与在线协同头像请求路径、SSE 中断清理、鉴权保护下的文件下载及 OIDC 登录后前端引导状态同步。',
+        textEn: 'Fixed submission calendar and presence avatar paths, SSE abort cleanup, authenticated downloads, and frontend state sync after OIDC login.',
+      },
+      {
+        category: 'fix',
+        text: '修复 Word 版本恢复重载与 Diff 竞态，以及 LaTeX 冲突对比、标签页状态、术语悬停与跨文件体检跳转、共享资产、PDF 阅读器及科研图表等边界问题。',
+        textEn: 'Resolved Word restore/diff races alongside edge cases in LaTeX conflict merging, tab state, glossary hover, cross-file preflight jumps, shared assets, PDF reader, and charts.',
+      },
     ],
   },
   {
@@ -61,14 +128,40 @@ export const CHANGELOG_RELEASES: ReleaseEntry[] = [
     version: 'v1.4.0',
     date: '2026-11-27',
     title: '全链路 AI 流式协同、MCP 接入与科研生产力大版本',
+    titleEn: 'Streaming AI Collaboration, MCP Integration & Research Productivity Suite',
     summary: '围绕科研写作全生命周期上线流式 AI 助手与跨多轮微调、项目术语/符号一致性体系、文献 PDF 归档与分栏阅读器、PAT + 原生 MCP Server、跨项目资产库、截稿月历与 .ics 订阅、10 类科研图表及 Vision 识图还原、OIDC 单点登录、便携整档迁移与中英双语界面。',
+    summaryEn: 'Major release introducing streaming AI with multi-turn refinement, project glossaries, PDF literature archive & reader, PAT + native MCP Server, shared assets, deadline calendar & .ics feeds, 10 chart types with Vision OCR, OIDC SSO, portable archives, and bilingual UI.',
     changes: [
-      { category: 'feature', text: 'AI 助手支持 SSE 实时流式生成、中英学术互译（translate_en/zh）、基于上轮建议的多轮微调（refine）、文献精读问答流与审稿回复信流式起草，并新增 Citation-Aware 真实文献卡片引用注入。' },
-      { category: 'feature', text: '新增项目术语表与符号规范（Glossary & Notation）：支持从 .tex 自动扫描缩略语与自定义宏、投稿体检一致性拦截及编辑器自动补全/悬停定义；文献库新增 PDF 原文归档与对照分栏阅读器。' },
-      { category: 'feature', text: '开放个人访问令牌（PAT）与原生 MCP Server（POST /api/mcp JSON-RPC 2.0），严格遵循 Proposal-Only 安全契约（外部智能体改写提案仅进人工 Diff 队列）；新增跨项目共享文献库与 LaTeX 常用片段库。' },
-      { category: 'feature', text: '外部审阅批注支持一键转为待办 Issue 或纳入审稿回复信，公开审阅链接支持查看脱敏版本差异摘要；投稿计划上线截稿月历、RFC 5545 .ics 导出及站内截稿提醒，编辑器顶栏展示轻量协同在线头像。' },
-      { category: 'feature', text: '科研图表扩展雷达图、小提琴图、森林图与水平分组柱状图（共 10 类），新增多模态 Vision 图片识别数据一键还原；支持企业 OIDC / OAuth 2.0 单点登录、便携项目整档 .zip 导出导入、管理员数据健康体检/SQLite 热备及轻量中英双语界面切换。' },
-      { category: 'improvement', text: 'LaTeX 工作台新增 Ctrl+/ 注释切换、环境折叠、全工程字数统计、已打开 Tab 栏、Ctrl+P 快速切文件、可拖拽侧栏及 409 冲突对比合并弹窗；Word 工作台新增里程碑标签、段落级 Diff、非破坏式版本恢复与返修包 ZIP，看板支持跨阶段拖拽调整。' },
+      {
+        category: 'feature',
+        text: 'AI 助手支持 SSE 实时流式生成、中英学术互译（translate_en/zh）、基于上轮建议的多轮微调（refine）、文献精读问答流与审稿回复信流式起草，并新增 Citation-Aware 真实文献卡片引用注入。',
+        textEn: 'Streaming SSE AI assistant with academic EN/ZH translation, multi-turn refinement, literature Q&A, rebuttal drafting, and citation-aware reference card injection.',
+      },
+      {
+        category: 'feature',
+        text: '新增项目术语表与符号规范（Glossary & Notation）：支持从 .tex 自动扫描缩略语与自定义宏、投稿体检一致性拦截及编辑器自动补全/悬停定义；文献库新增 PDF 原文归档与对照分栏阅读器。',
+        textEn: 'Added Project Glossary & Notation with .tex acronym/macro scanning, preflight consistency checks, editor autocomplete/hover, plus PDF archival and split-pane literature reader.',
+      },
+      {
+        category: 'feature',
+        text: '开放个人访问令牌（PAT）与原生 MCP Server（POST /api/mcp JSON-RPC 2.0），严格遵循 Proposal-Only 安全契约（外部智能体改写提案仅进人工 Diff 队列）；新增跨项目共享文献库与 LaTeX 常用片段库。',
+        textEn: 'Introduced PAT tokens and native MCP Server (POST /api/mcp JSON-RPC 2.0) under a strict Proposal-Only Diff contract, plus cross-project shared bibliography & LaTeX snippets.',
+      },
+      {
+        category: 'feature',
+        text: '外部审阅批注支持一键转为待办 Issue 或纳入审稿回复信，公开审阅链接支持查看脱敏版本差异摘要；投稿计划上线截稿月历、RFC 5545 .ics 导出及站内截稿提醒，编辑器顶栏展示轻量协同在线头像。',
+        textEn: 'One-click promotion of review comments to Issues or rebuttal items, sanitized diff summaries on review links, submission deadline calendar with .ics export, and top-bar presence avatars.',
+      },
+      {
+        category: 'feature',
+        text: '科研图表扩展雷达图、小提琴图、森林图与水平分组柱状图（共 10 类），新增多模态 Vision 图片识别数据一键还原；支持企业 OIDC / OAuth 2.0 单点登录、便携项目整档 .zip 导出导入、管理员数据健康体检/SQLite 热备及轻量中英双语界面切换。',
+        textEn: 'Added radar, violin, forest, and grouped horizontal bar charts (10 types total) with Vision OCR table extraction, OIDC SSO, portable .zip project migration, admin SQLite hot backup, and bilingual toggle.',
+      },
+      {
+        category: 'improvement',
+        text: 'LaTeX 工作台新增 Ctrl+/ 注释切换、环境折叠、全工程字数统计、已打开 Tab 栏、Ctrl+P 快速切文件、可拖拽侧栏及 409 冲突对比合并弹窗；Word 工作台新增里程碑标签、段落级 Diff、非破坏式版本恢复与返修包 ZIP，看板支持跨阶段拖拽调整。',
+        textEn: 'Added Ctrl+/ commenting, code folding, project word count, open file tabs, Ctrl+P quick open, resizable sidebars, 409 merge conflict modal in LaTeX; named milestones, paragraph diff, safe rollback, and Kanban drag-and-drop.',
+      },
     ],
   },
   {
@@ -76,13 +169,35 @@ export const CHANGELOG_RELEASES: ReleaseEntry[] = [
     version: 'v1.3.0',
     date: '2026-11-26',
     title: 'LaTeX 沉浸式编辑增强、投稿与返修闭环及科研图表升级',
+    titleEn: 'LaTeX Editor Enhancements, Submission/Revision Bundles & Chart Upgrades',
     summary: '全面升级 LaTeX 实时公式/悬停/行内诊断与插图流，补齐干净投稿源码打包、投稿就绪度体检与返修三件套一键打包，并支持 PDF 文献拖拽自动抽取与科研热力图/箱线图矢量发布。',
+    summaryEn: 'Upgraded live math preview, hover tooltips, inline diagnostics, figure drag-and-drop, clean submission ZIP packaging, submission readiness checks, 3-piece revision kits, PDF metadata extraction, and heatmaps/boxplots.',
     changes: [
-      { category: 'feature', text: 'LaTeX 编辑器支持剪贴板粘贴/拖放/工具栏上传插图，光标进入数学环境即触发 KaTeX 实时预览，新增 Ctrl/Cmd+B/I 快捷键、\\cite/\\ref/\\includegraphics 悬停预览及行内编译诊断波浪线与 AI 修复提案入口。' },
-      { category: 'feature', text: '新增「投稿打包」干净源码 ZIP 导出（安全移除 % 注释且保留 \\% 与代码环境、自动附带 .bbl、裁剪未引用图片与 50 MB 体积预警）及历史面板「返修包」三件套打包（终稿 PDF + 高亮 Diff PDF + 多格式回复信）。' },
-      { category: 'feature', text: '投稿前检查新增未使用图片/图表标签与缩略语连字符一致性规则，并上线「投稿就绪度体检」规则集（核对 PDF 页数与新鲜度、.bbl 就绪度及未引用文献）。' },
-      { category: 'feature', text: '文献库支持直接上传/拖拽论文 PDF 自动抽取 DOI / arXiv / 标题并联网补全题录；科研图表新增热力图（heatmap）、箱线图（boxplot）、误差棒（errors）、数值标注及矢量 PDF 发布到 LaTeX。' },
-      { category: 'fix', text: '补齐工作台 KaTeX 样式表消除公式重复文本，修复 \\ref 悬停跨块误匹配、插图/打包弹窗响应式尺寸与跨平台 Matplotlib 中文字体回落问题。' },
+      {
+        category: 'feature',
+        text: 'LaTeX 编辑器支持剪贴板粘贴/拖放/工具栏上传插图，光标进入数学环境即触发 KaTeX 实时预览，新增 Ctrl/Cmd+B/I 快捷键、\\cite/\\ref/\\includegraphics 悬停预览及行内编译诊断波浪线与 AI 修复提案入口。',
+        textEn: 'Clipboard/drag-and-drop figure uploads, cursor-triggered KaTeX math preview, Ctrl/Cmd+B/I shortcuts, \\cite/\\ref/\\includegraphics hover cards, and inline compiler squiggles with AI fix actions.',
+      },
+      {
+        category: 'feature',
+        text: '新增「投稿打包」干净源码 ZIP 导出（安全移除 % 注释且保留 \\% 与代码环境、自动附带 .bbl、裁剪未引用图片与 50 MB 体积预警）及历史面板「返修包」三件套打包（终稿 PDF + 高亮 Diff PDF + 多格式回复信）。',
+        textEn: 'Added clean Submission ZIP export (safe % comment stripping, .bbl inclusion, unused image pruning, 50 MB warning) and 3-piece Revision Kit packaging (final PDF + diff PDF + rebuttal).',
+      },
+      {
+        category: 'feature',
+        text: '投稿前检查新增未使用图片/图表标签与缩略语连字符一致性规则，并上线「投稿就绪度体检」规则集（核对 PDF 页数与新鲜度、.bbl 就绪度及未引用文献）。',
+        textEn: 'Added unused image/label and hyphenation consistency checks plus a Submission Readiness audit (PDF page count, freshness, .bbl readiness, uncited references).',
+      },
+      {
+        category: 'feature',
+        text: '文献库支持直接上传/拖拽论文 PDF 自动抽取 DOI / arXiv / 标题并联网补全题录；科研图表新增热力图（heatmap）、箱线图（boxplot）、误差棒（errors）、数值标注及矢量 PDF 发布到 LaTeX。',
+        textEn: 'Drag-and-drop PDF reference ingestion extracting DOI/arXiv/title metadata, plus heatmaps, boxplots, error bars, value annotations, and vector PDF publishing to LaTeX.',
+      },
+      {
+        category: 'fix',
+        text: '补齐工作台 KaTeX 样式表消除公式重复文本，修复 \\ref 悬停跨块误匹配、插图/打包弹窗响应式尺寸与跨平台 Matplotlib 中文字体回落问题。',
+        textEn: 'Included KaTeX stylesheet to eliminate duplicate math text, fixed \\ref hover cross-block matching, responsive figure/package dialogs, and cross-platform Matplotlib CJK font fallbacks.',
+      },
     ],
   },
   {
@@ -90,11 +205,25 @@ export const CHANGELOG_RELEASES: ReleaseEntry[] = [
     version: 'v1.2.2',
     date: '2026-11-26',
     title: '架构精简、PDF 预览器与后端路由模块化',
+    titleEn: 'Architecture Streamlining, PDF Viewer & Backend Route Modularization',
     summary: '下线早期实验性结构化写作遗留模块并移除冗余依赖，将 LaTeX PDF 预览器与核心后端模块拆解为独立子模块，进一步提升可维护性与接口权限一致性。',
+    summaryEn: 'Retired legacy structured-drafting dependencies and modularized the LaTeX PDF previewer and core backend route modules for cleaner maintainability and consistent ACL checks.',
     changes: [
-      { category: 'improvement', text: '下线默认关闭的早期实验性结构化写作模块及 ProseMirror 冗余依赖，进一步收口纯学术 LaTeX / Word 双主线。' },
-      { category: 'improvement', text: '拆解 LaTeX PDF 预览器、文献管理路由、LaTeX 路由与 Word 导出后处理模块，降低单文件复杂度并保持接口与交互零破坏。' },
-      { category: 'fix', text: '修复路由拆分后子路由前缀在权限矩阵匹配中的边界问题，确保全部受保护接口权限校验一致生效。' },
+      {
+        category: 'improvement',
+        text: '下线默认关闭的早期实验性结构化写作模块及 ProseMirror 冗余依赖，进一步收口纯学术 LaTeX / Word 双主线。',
+        textEn: 'Removed disabled legacy structured-writing modules and unused ProseMirror dependencies to focus cleanly on LaTeX and Word workflows.',
+      },
+      {
+        category: 'improvement',
+        text: '拆解 LaTeX PDF 预览器、文献管理路由、LaTeX 路由与 Word 导出后处理模块，降低单文件复杂度并保持接口与交互零破坏。',
+        textEn: 'Modularized the PDF previewer, reference routes, LaTeX routes, and Word export post-processing without breaking APIs or interactions.',
+      },
+      {
+        category: 'fix',
+        text: '修复路由拆分后子路由前缀在权限矩阵匹配中的边界问题，确保全部受保护接口权限校验一致生效。',
+        textEn: 'Fixed sub-router prefix matching in the ACL matrix so every protected endpoint enforces permissions consistently.',
+      },
     ],
   },
   {
@@ -102,10 +231,20 @@ export const CHANGELOG_RELEASES: ReleaseEntry[] = [
     version: 'v1.2.1',
     date: '2026-11-25',
     title: 'Word 编辑器加载稳定性与 LaTeX 侧栏排版优化',
+    titleEn: 'Word Editor Cold-Start Reliability & LaTeX Sidebar Layout Polish',
     summary: '优化 ONLYOFFICE 静态资源命中与冷加载超时容错，拓宽 LaTeX 工作台左侧栏以完整展示全部功能页签。',
+    summaryEn: 'Improved ONLYOFFICE static asset matching and cold-start tolerance, and widened the LaTeX left sidebar so all tabs fit without horizontal scrolling.',
     changes: [
-      { category: 'fix', text: '优化 Word 文档编辑器静态资源版本路由匹配与冷加载等待时长，消除服务重启后偶发打开超时问题。' },
-      { category: 'improvement', text: '拓宽 LaTeX 左侧栏并精简页签布局，完整展示「文件 / 大纲 / Issues / 检查 / 历史 / 同步」6 个页签，消除底部横向滚动条。' },
+      {
+        category: 'fix',
+        text: '优化 Word 文档编辑器静态资源版本路由匹配与冷加载等待时长，消除服务重启后偶发打开超时问题。',
+        textEn: 'Improved ONLYOFFICE versioned static route matching and cold-start wait handling to prevent occasional load timeouts after restarts.',
+      },
+      {
+        category: 'improvement',
+        text: '拓宽 LaTeX 左侧栏并精简页签布局，完整展示「文件 / 大纲 / Issues / 检查 / 历史 / 同步」6 个页签，消除底部横向滚动条。',
+        textEn: 'Widened the LaTeX left panel and refined tab sizing to display Files, Outline, Issues, Checks, History, and Sync cleanly without horizontal scrollbars.',
+      },
     ],
   },
   {
@@ -113,15 +252,45 @@ export const CHANGELOG_RELEASES: ReleaseEntry[] = [
     version: 'v1.2.0',
     date: '2026-11-25',
     title: '科研写作效率套件、返修差异 PDF 与自托管治理升级',
+    titleEn: 'Research Productivity Suite, Latexdiff PDFs & Self-Hosting Governance',
     summary: '围绕科研投稿全链路新增三线表生成、命名里程碑与 latexdiff 返修高亮 PDF、300/600 DPI 与矢量科研图表导出、arXiv 预印本一键升级，以及公网注册管控与站内通知铃铛。',
+    summaryEn: 'Added booktabs table generation, named milestones with latexdiff highlight PDFs, 300/600 DPI and vector chart exports, arXiv preprint upgrades, public registration controls, and an in-app notification bell.',
     changes: [
-      { category: 'feature', text: '新增公网自托管注册管控（支持开放注册 / 邀请码 / 关闭注册与高校邮箱域名白名单，支持环境变量预设与平台后台实时调整）。' },
-      { category: 'feature', text: '工作空间顶栏上线轻量站内通知铃铛，实时提醒成员邀请、角色变更、批注 @ 提及与外部审阅确认定稿。' },
-      { category: 'feature', text: 'LaTeX 历史面板支持命名版本里程碑（如「初稿投稿」「一审返修」）与 latexdiff 返修高亮 PDF 一键生成（红删蓝增对比当前工作区）。' },
-      { category: 'feature', text: 'LaTeX 工具栏内置 CSV/TSV 三线表（booktabs）生成器，支持粘贴/上传数据及列最大/最小值自动加粗与下划线标注。' },
-      { category: 'feature', text: '科研图表升级投稿级导出，支持 300/600 DPI 高清 PNG、矢量 PDF/SVG、学术/色盲友好/灰度配色方案及 CSV/TSV 数据粘贴导入。' },
-      { category: 'feature', text: '文献库新增 arXiv 预印本「升级正式版」入口，自动检索正式发表 DOI 元数据并预览合并差异。' },
-      { category: 'improvement', text: '同步更新在线用户手册（#/manual）至 v1.2.0，补齐各项新功能操作说明。' },
+      {
+        category: 'feature',
+        text: '新增公网自托管注册管控（支持开放注册 / 邀请码 / 关闭注册与高校邮箱域名白名单，支持环境变量预设与平台后台实时调整）。',
+        textEn: 'Added self-hosted registration controls (open, invite-only, closed, and allowed email domain lists) configurable via environment or admin panel.',
+      },
+      {
+        category: 'feature',
+        text: '工作空间顶栏上线轻量站内通知铃铛，实时提醒成员邀请、角色变更、批注 @ 提及与外部审阅确认定稿。',
+        textEn: 'Added a top-bar notification bell alerting on project invites, role changes, comment @mentions, and external review approvals.',
+      },
+      {
+        category: 'feature',
+        text: 'LaTeX 历史面板支持命名版本里程碑（如「初稿投稿」「一审返修」）与 latexdiff 返修高亮 PDF 一键生成（红删蓝增对比当前工作区）。',
+        textEn: 'Added named milestones in LaTeX history and one-click latexdiff revision PDF generation comparing any snapshot against the working tree.',
+      },
+      {
+        category: 'feature',
+        text: 'LaTeX 工具栏内置 CSV/TSV 三线表（booktabs）生成器，支持粘贴/上传数据及列最大/最小值自动加粗与下划线标注。',
+        textEn: 'Built-in CSV/TSV booktabs table generator in the LaTeX toolbar with automatic bold/underline highlighting for column extrema.',
+      },
+      {
+        category: 'feature',
+        text: '科研图表升级投稿级导出，支持 300/600 DPI 高清 PNG、矢量 PDF/SVG、学术/色盲友好/灰度配色方案及 CSV/TSV 数据粘贴导入。',
+        textEn: 'Upgraded scientific charts with 300/600 DPI PNG, vector PDF/SVG exports, academic/colorblind-safe/grayscale palettes, and CSV/TSV paste import.',
+      },
+      {
+        category: 'feature',
+        text: '文献库新增 arXiv 预印本「升级正式版」入口，自动检索正式发表 DOI 元数据并预览合并差异。',
+        textEn: 'Added one-click arXiv preprint upgrade in the library to fetch published DOI metadata and preview field diffs.',
+      },
+      {
+        category: 'improvement',
+        text: '同步更新在线用户手册（#/manual）至 v1.2.0，补齐各项新功能操作说明。',
+        textEn: 'Updated the online user manual (#/manual) to v1.2.0 covering all new capabilities.',
+      },
     ],
   },
   {
@@ -129,11 +298,25 @@ export const CHANGELOG_RELEASES: ReleaseEntry[] = [
     version: 'v1.1.1',
     date: '2026-11-25',
     title: '官网上线公开更新日志页面',
+    titleEn: 'Public Changelog Page Launched',
     summary: '官网新增公开可访问的更新日志页（#/changelog），支持按变更类型筛选与版本目录快速跳转，便于科研用户持续追踪功能迭代。',
+    summaryEn: 'Added a public Changelog page (#/changelog) with category filters and release directory anchors for tracking updates.',
     changes: [
-      { category: 'feature', text: '新增公开更新日志页（#/changelog），匿名访客与已登录用户均可按时间倒序浏览版本演进与详情。' },
-      { category: 'feature', text: '支持按「新功能 / 体验优化 / 问题修复」分类筛选条目，并提供版本目录快速定位锚点。' },
-      { category: 'improvement', text: '官网顶栏、页脚与在线用户手册同步接入「更新日志」直达入口。' },
+      {
+        category: 'feature',
+        text: '新增公开更新日志页（#/changelog），匿名访客与已登录用户均可按时间倒序浏览版本演进与详情。',
+        textEn: 'Added the public Changelog page (#/changelog) accessible to both guests and signed-in users in reverse chronological order.',
+      },
+      {
+        category: 'feature',
+        text: '支持按「新功能 / 体验优化 / 问题修复」分类筛选条目，并提供版本目录快速定位锚点。',
+        textEn: 'Supports filtering by Feature, Improvement, and Fix with quick-jump release anchor links.',
+      },
+      {
+        category: 'improvement',
+        text: '官网顶栏、页脚与在线用户手册同步接入「更新日志」直达入口。',
+        textEn: 'Linked Changelog directly from the landing header, footer, and online user manual.',
+      },
     ],
   },
   {
@@ -141,11 +324,25 @@ export const CHANGELOG_RELEASES: ReleaseEntry[] = [
     version: 'v1.1.0',
     date: '2026-11-25',
     title: '新版 LaTeX PDF 预览器与核心工作台重构',
+    titleEn: 'New LaTeX PDF Previewer & Workbench Refactoring',
     summary: '全面升级在线 PDF 阅读器交互体验，并完成前后端架构纯化与模块拆解，提升加载与渲染稳定性。',
+    summaryEn: 'Upgraded the online PDF viewer experience and refactored core frontend/backend modules for faster loading and rendering stability.',
     changes: [
-      { category: 'feature', text: '升级 LaTeX PDF 预览器，优化缩放控制、全文检索、目录大纲与 SyncTeX 双向定位体验。' },
-      { category: 'improvement', text: '完成 LaTeX 与 Word 核心工作台模块化拆解，精简前后端冗余依赖与部署镜像体积。' },
-      { category: 'fix', text: '修复生产构建下编辑器样式模块偶发循环依赖导致的加载异常，提升工作台冷启动稳定性。' },
+      {
+        category: 'feature',
+        text: '升级 LaTeX PDF 预览器，优化缩放控制、全文检索、目录大纲与 SyncTeX 双向定位体验。',
+        textEn: 'Upgraded the LaTeX PDF previewer with improved zoom controls, full-text search, outline sidebar, and SyncTeX forward/inverse navigation.',
+      },
+      {
+        category: 'improvement',
+        text: '完成 LaTeX 与 Word 核心工作台模块化拆解，精简前后端冗余依赖与部署镜像体积。',
+        textEn: 'Modularized core LaTeX and Word workbenches and trimmed redundant dependencies and container image size.',
+      },
+      {
+        category: 'fix',
+        text: '修复生产构建下编辑器样式模块偶发循环依赖导致的加载异常，提升工作台冷启动稳定性。',
+        textEn: 'Resolved an intermittent circular dependency in editor style modules during production builds.',
+      },
     ],
   },
   {
@@ -153,11 +350,25 @@ export const CHANGELOG_RELEASES: ReleaseEntry[] = [
     version: 'v1.0.14 – v1.0.16',
     date: '2026-11-24',
     title: '中文学位论文 LaTeX 转 Word 版式精修',
+    titleEn: 'Chinese Thesis LaTeX-to-Word Formatting Refinements',
     summary: '持续打磨学位论文一键导出 Word 的封面字体、下划线占位、公式编号与分页表现。',
+    summaryEn: 'Refined cover fonts, underlined placeholders, equation numbering, and page breaks for thesis LaTeX-to-Word exports.',
     changes: [
-      { category: 'improvement', text: '完整映射学位论文封面黑体、楷体、仿宋与宋体字族，保留信息下划线、无框居中并自动隐藏封面页码。' },
-      { category: 'improvement', text: '学术公式自动居中并采用右对齐编号；保留中英文双语摘要结构，并将参考文献对齐至正文章节末尾。' },
-      { category: 'fix', text: '修复章节分节符在 Word 中产生多余空白页及页眉错位的问题。' },
+      {
+        category: 'improvement',
+        text: '完整映射学位论文封面黑体、楷体、仿宋与宋体字族，保留信息下划线、无框居中并自动隐藏封面页码。',
+        textEn: 'Mapped thesis cover fonts (Heiti, Kaiti, FangSong, Songti), preserved centered field underlines, and hid cover page numbers.',
+      },
+      {
+        category: 'improvement',
+        text: '学术公式自动居中并采用右对齐编号；保留中英文双语摘要结构，并将参考文献对齐至正文章节末尾。',
+        textEn: 'Centered display equations with right-aligned numbering, preserved bilingual abstracts, and aligned bibliography placement.',
+      },
+      {
+        category: 'fix',
+        text: '修复章节分节符在 Word 中产生多余空白页及页眉错位的问题。',
+        textEn: 'Fixed stray blank pages and misaligned headers caused by section breaks in exported Word documents.',
+      },
     ],
   },
   {
@@ -165,11 +376,25 @@ export const CHANGELOG_RELEASES: ReleaseEntry[] = [
     version: 'v1.0.10 – v1.0.12',
     date: '2026-11-24',
     title: '中文硕博学位论文模板与按章编号支持',
+    titleEn: 'Chinese Thesis Multi-File Template & Chapter-Scoped Numbering',
     summary: '引入标准中文硕博学位论文多文件工程模板，同步升级跨文件大纲与按章编号导出。',
+    summaryEn: 'Added the cn_thesis multi-file thesis template alongside cross-file outline parsing and chapter-scoped numbering in Word exports.',
     changes: [
-      { category: 'feature', text: '新增 cn_thesis 中文硕博学位论文多文件模板，支持 LuaLaTeX 编译引擎与 Biber 文献编译链路。' },
-      { category: 'feature', text: 'LaTeX 大纲导航支持跨文件树状解析，自动展开与定位 \\input / \\include 子文件章节。' },
-      { category: 'improvement', text: '导出 Word 支持多行公式拆行编号，以及「图 1-1 / 表 3-1 / (2-1)」按章独立编号。' },
+      {
+        category: 'feature',
+        text: '新增 cn_thesis 中文硕博学位论文多文件模板，支持 LuaLaTeX 编译引擎与 Biber 文献编译链路。',
+        textEn: 'Added the cn_thesis multi-file Chinese thesis starter supporting LuaLaTeX and Biber.',
+      },
+      {
+        category: 'feature',
+        text: 'LaTeX 大纲导航支持跨文件树状解析，自动展开与定位 \\input / \\include 子文件章节。',
+        textEn: 'Cross-file LaTeX outline navigation automatically expands and jumps into \\input / \\include chapters.',
+      },
+      {
+        category: 'improvement',
+        text: '导出 Word 支持多行公式拆行编号，以及「图 1-1 / 表 3-1 / (2-1)」按章独立编号。',
+        textEn: 'Supported multi-line equation numbering and chapter-scoped figure/table/equation labels (e.g., Fig. 1-1, (2-1)) in Word export.',
+      },
     ],
   },
   {
@@ -177,10 +402,20 @@ export const CHANGELOG_RELEASES: ReleaseEntry[] = [
     version: 'v1.0.8 – v1.0.9',
     date: '2026-11-21 ~ 11-24',
     title: '在线用户手册与学术单栏 Word 导出',
+    titleEn: 'Online User Manual & Single-Column Academic Word Export',
     summary: '上线完整在线使用指南，并统一学术论文 Word 导出样式与引用格式体验。',
+    summaryEn: 'Launched the online user manual and standardized academic Word export typography and citation styling.',
     changes: [
-      { category: 'feature', text: '上线公开在线用户手册（#/manual），涵盖五分钟上手、工作台操作、文献核验、投稿体检与协作说明。' },
-      { category: 'feature', text: '新增 A4 单栏标准学术论文模板与统一 Word 导出入口，自动识别中英文并默认应用 GB/T 7714 参考文献样式。' },
+      {
+        category: 'feature',
+        text: '上线公开在线用户手册（#/manual），涵盖五分钟上手、工作台操作、文献核验、投稿体检与协作说明。',
+        textEn: 'Launched the public online user manual (#/manual) covering quickstart, workbenches, citation verification, preflight, and collaboration.',
+      },
+      {
+        category: 'feature',
+        text: '新增 A4 单栏标准学术论文模板与统一 Word 导出入口，自动识别中英文并默认应用 GB/T 7714 参考文献样式。',
+        textEn: 'Added an A4 single-column academic paper template and unified Word export with language detection and GB/T 7714 citation defaults.',
+      },
     ],
   },
   {
@@ -188,11 +423,25 @@ export const CHANGELOG_RELEASES: ReleaseEntry[] = [
     version: 'v1.0.5 – v1.0.7',
     date: '2026-11-21',
     title: 'LaTeX 写作效率与投稿计划增强',
+    titleEn: 'LaTeX Writing Ergonomics & Submission Tracker Upgrades',
     summary: '聚焦长文写作高频交互与多论文投稿排期管理。',
+    summaryEn: 'Focused on long-manuscript editing ergonomics and multi-paper submission deadline tracking.',
     changes: [
-      { category: 'feature', text: 'LaTeX 左侧栏新增大纲视图（点击直达章节），编辑器顶栏实时显示中文字数、英文词数与行数。' },
-      { category: 'improvement', text: '工具栏新增当前文件「查找替换」快捷入口；投稿计划视图按截止日期自动排序，并支持学科领域与等级列筛选。' },
-      { category: 'fix', text: '修复项目编辑弹窗中无法一键清空投稿截止日期的问题。' },
+      {
+        category: 'feature',
+        text: 'LaTeX 左侧栏新增大纲视图（点击直达章节），编辑器顶栏实时显示中文字数、英文词数与行数。',
+        textEn: 'Added a clickable LaTeX section outline sidebar and real-time CJK/English word & line counters in the editor header.',
+      },
+      {
+        category: 'improvement',
+        text: '工具栏新增当前文件「查找替换」快捷入口；投稿计划视图按截止日期自动排序，并支持学科领域与等级列筛选。',
+        textEn: 'Added quick Find & Replace in the toolbar and sorted Submissions by deadline with field and rank filters.',
+      },
+      {
+        category: 'fix',
+        text: '修复项目编辑弹窗中无法一键清空投稿截止日期的问题。',
+        textEn: 'Fixed clearing the submission deadline field in the project metadata dialog.',
+      },
     ],
   },
   {
@@ -200,12 +449,30 @@ export const CHANGELOG_RELEASES: ReleaseEntry[] = [
     version: 'v1.0.1 – v1.0.4',
     date: '2026-11-20',
     title: 'v1.0 开源正式版（GA）',
+    titleEn: 'v1.0 General Availability (Open Source)',
     summary: 'Paper Studio 面向科研团队正式开源发布，完善免登录体验、文献防幻觉核验与合规披露闭环。',
+    summaryEn: 'Official open-source GA release of Paper Studio with live guest demo, anti-hallucination citation verification, and AI disclosure export.',
     changes: [
-      { category: 'feature', text: '支持官网「免注册一键体验」与内置全功能演示论文，打开网页即可试用 Word 与 LaTeX 协同写作。' },
-      { category: 'feature', text: '文献库上线「真实性核验」（基于 Crossref / OpenAlex / arXiv 校验标题、作者与撤稿状态）及 Word「一键引用」。' },
-      { category: 'feature', text: '支持基于 AI 提案台账一键生成中英双语 AI 使用披露声明；管理员后台新增系统诊断面板（Doctor）。' },
-      { category: 'improvement', text: '优化中文期刊投稿前体检规则与新手三步引导流程。' },
+      {
+        category: 'feature',
+        text: '支持官网「免注册一键体验」与内置全功能演示论文，打开网页即可试用 Word 与 LaTeX 协同写作。',
+        textEn: 'Added one-click "Try Live Demo" on the homepage with a preloaded demo paper for instant Word & LaTeX exploration.',
+      },
+      {
+        category: 'feature',
+        text: '文献库上线「真实性核验」（基于 Crossref / OpenAlex / arXiv 校验标题、作者与撤稿状态）及 Word「一键引用」。',
+        textEn: 'Added Reference Authenticity Verification (via Crossref / OpenAlex / arXiv) and one-click Word citation insertion.',
+      },
+      {
+        category: 'feature',
+        text: '支持基于 AI 提案台账一键生成中英双语 AI 使用披露声明；管理员后台新增系统诊断面板（Doctor）。',
+        textEn: 'One-click bilingual AI Disclosure Statement generation from proposal logs, plus the Admin Doctor diagnostics panel.',
+      },
+      {
+        category: 'improvement',
+        text: '优化中文期刊投稿前体检规则与新手三步引导流程。',
+        textEn: 'Improved Chinese journal preflight rules and the 3-step onboarding checklist.',
+      },
     ],
   },
   {
@@ -213,12 +480,30 @@ export const CHANGELOG_RELEASES: ReleaseEntry[] = [
     version: 'v0.8.0 – v0.8.2',
     date: '2026-11-17 ~ 11-18',
     title: '科研方法图、Zotero 同步与模板库管理',
+    titleEn: 'Architecture Diagrams, Zotero Sync & Template Library',
     summary: '打通绘图、外部文献库与自定义期刊模板闭环，并对前端资源加载进行全面瘦身。',
+    summaryEn: 'Connected diagramming, external bibliography sync, and custom template management with route-level code splitting.',
     changes: [
-      { category: 'feature', text: '集成 Excalidraw 科研方法图画布（支持导入 Mermaid 自动生成可编辑矢量图）与 Zotero 私有文献库同步。' },
-      { category: 'feature', text: '扩展引文样式库（Springer LNCS / ACM / Elsevier / GB/T 7714）与多轮审稿回复信（Rebuttal）归档。' },
-      { category: 'feature', text: '管理员后台支持上传自定义期刊或学位模板，并自动编译验收与生成封面缩略图。' },
-      { category: 'improvement', text: '前端全面引入路由与编辑器按需懒加载，显著降低首屏资源下载体积。' },
+      {
+        category: 'feature',
+        text: '集成 Excalidraw 科研方法图画布（支持导入 Mermaid 自动生成可编辑矢量图）与 Zotero 私有文献库同步。',
+        textEn: 'Integrated Excalidraw method diagram canvas (with Mermaid import) and Zotero library synchronization.',
+      },
+      {
+        category: 'feature',
+        text: '扩展引文样式库（Springer LNCS / ACM / Elsevier / GB/T 7714）与多轮审稿回复信（Rebuttal）归档。',
+        textEn: 'Expanded citation styles (Springer LNCS / ACM / Elsevier / GB/T 7714) and multi-round rebuttal archives.',
+      },
+      {
+        category: 'feature',
+        text: '管理员后台支持上传自定义期刊或学位模板，并自动编译验收与生成封面缩略图。',
+        textEn: 'Admins can upload custom journal or thesis templates with automated build verification and cover thumbnails.',
+      },
+      {
+        category: 'improvement',
+        text: '前端全面引入路由与编辑器按需懒加载，显著降低首屏资源下载体积。',
+        textEn: 'Introduced lazy loading across routes and heavy editors to cut initial bundle size.',
+      },
     ],
   },
   {
@@ -226,12 +511,30 @@ export const CHANGELOG_RELEASES: ReleaseEntry[] = [
     version: 'v0.6.0 – v0.7.1',
     date: '2026-10-24 ~ 11-17',
     title: '协同论文写作核心闭环',
+    titleEn: 'Core Collaborative Paper Writing Loop',
     summary: '确立 Word + LaTeX 双引擎协作基础，补全编译、检索、审阅与版本同步关键能力。',
+    summaryEn: 'Established the dual Word + LaTeX collaboration core covering compilation, search, guest review, and version sync.',
     changes: [
-      { category: 'feature', text: 'LaTeX 工作台上线 \\cite / \\ref 智能补全、跨文件搜索（Ctrl+Shift+F）、124 项 KaTeX 符号面板与版本历史 Diff/恢复。' },
-      { category: 'feature', text: '支持运行中中止 LaTeX 编译，以及按项目绑定远端 Git 仓库（HTTPS + PAT）进行推拉同步。' },
-      { category: 'feature', text: '新增 Word .docx 导入转为 LaTeX 工程、ONLYOFFICE 科研图表插入插件、投稿前体检与审稿回复信导出。' },
-      { category: 'feature', text: '上线可配置有效期与下载权限的公开免登录 PDF 审阅链接，以及细粒度成员角色授权。' },
+      {
+        category: 'feature',
+        text: 'LaTeX 工作台上线 \\cite / \\ref 智能补全、跨文件搜索（Ctrl+Shift+F）、124 项 KaTeX 符号面板与版本历史 Diff/恢复。',
+        textEn: 'Added \\cite / \\ref autocomplete, cross-file search (Ctrl+Shift+F), 124 KaTeX symbols, and snapshot diff/restore in LaTeX.',
+      },
+      {
+        category: 'feature',
+        text: '支持运行中中止 LaTeX 编译，以及按项目绑定远端 Git 仓库（HTTPS + PAT）进行推拉同步。',
+        textEn: 'Added mid-flight LaTeX build cancellation and per-project remote Git push/pull sync (HTTPS + PAT).',
+      },
+      {
+        category: 'feature',
+        text: '新增 Word .docx 导入转为 LaTeX 工程、ONLYOFFICE 科研图表插入插件、投稿前体检与审稿回复信导出。',
+        textEn: 'Added .docx-to-LaTeX import, ONLYOFFICE chart insertion plugin, preflight checks, and rebuttal export.',
+      },
+      {
+        category: 'feature',
+        text: '上线可配置有效期与下载权限的公开免登录 PDF 审阅链接，以及细粒度成员角色授权。',
+        textEn: 'Launched guest PDF review links with configurable expiry and download permissions alongside granular member roles.',
+      },
     ],
   },
 ]

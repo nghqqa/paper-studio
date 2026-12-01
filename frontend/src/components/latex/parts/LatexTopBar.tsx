@@ -13,12 +13,13 @@ import {
   Users,
   X,
 } from 'lucide-react'
+import { LanguageToggle } from '@/components/shell/LanguageToggle'
 import { NotificationBell } from '@/components/shell/NotificationBell'
 import { PresenceAvatars } from '@/components/shell/PresenceAvatars'
 import { Button } from '@/components/ui/button'
 import type { LatexFileInfo } from '@/lib/api/latex'
 import type { PresencePeer } from '@/lib/api/presence'
-import { BRAND_NAME } from '@/lib/brand'
+import { brandName, useI18n } from '@/lib/i18n'
 
 export type LatexSideTab = 'comments' | 'library' | 'proposals' | 'rebuttal' | null
 
@@ -71,11 +72,12 @@ export function LatexTopBar({
   peers?: PresencePeer[]
   selfClientId?: string
 }) {
+  const { tr, locale } = useI18n()
   return (
     <header className="flex min-h-14 shrink-0 flex-wrap items-center gap-2 border-b border-line px-3 py-2" data-testid="latex-topbar">
-      <a className="latex-brand" href="#/" aria-label="返回项目列表">
+      <a className="latex-brand" href="#/" aria-label={tr('返回项目列表', 'Back to papers')}>
         <img src="/logo-mark.svg" alt="" />
-        {BRAND_NAME}
+        {brandName(locale)}
       </a>
       <SquareFunction aria-hidden className="size-4 text-fg-muted" />
       <h1 className="min-w-0 truncate text-sm font-semibold text-fg-strong" title={title}>
@@ -92,22 +94,23 @@ export function LatexTopBar({
             size="sm"
             onClick={onOpenFigures}
             data-testid="latex-figures-toggle"
-            title="科研绘图与方法图"
+            title={tr('科研绘图与方法图', 'Scientific figures & diagrams')}
           >
             <BarChart3 aria-hidden className="size-4" />
-            图表
+            {tr('图表', 'Figures')}
           </Button>
         )}
+        <LanguageToggle />
         <NotificationBell />
         <Button
           variant="ghost"
           size="sm"
           onClick={onShare}
           data-testid="latex-share"
-          title="邀请导师与协作者（导师按行批注，学生回复；抽屉内按角色显示可执行操作）"
+          title={tr('邀请导师与协作者（导师按行批注，学生回复；抽屉内按角色显示可执行操作）', 'Invite advisors and collaborators (inline comments & role-based permissions)')}
         >
           <Users aria-hidden className="size-4" />
-          分享
+          {tr('分享', 'Share')}
         </Button>
         <Button
           variant={sideTab === 'comments' ? 'secondary' : 'ghost'}
@@ -115,10 +118,10 @@ export function LatexTopBar({
           onClick={() => onToggleSideTab('comments')}
           aria-pressed={sideTab === 'comments'}
           data-testid="latex-comments-toggle"
-          title="批注侧栏"
+          title={tr('批注侧栏', 'Comments sidebar')}
         >
           <MessageSquarePlus aria-hidden className="size-4" />
-          批注
+          {tr('批注', 'Comments')}
         </Button>
         <Button
           variant={sideTab === 'library' ? 'secondary' : 'ghost'}
@@ -126,10 +129,10 @@ export function LatexTopBar({
           onClick={() => onToggleSideTab('library')}
           aria-pressed={sideTab === 'library'}
           data-testid="latex-library-toggle"
-          title="文献管理（导入 / DOI·arXiv 查询 / 引用插入 / 去重）"
+          title={tr('文献管理（导入 / DOI·arXiv 查询 / 引用插入 / 去重）', 'Reference library (Import / DOI·arXiv lookup / Insert cite / Deduplicate)')}
         >
           <BookOpen aria-hidden className="size-4" />
-          文献
+          {tr('文献', 'Refs')}
         </Button>
         <Button
           variant={sideTab === 'proposals' ? 'secondary' : 'ghost'}
@@ -137,10 +140,10 @@ export function LatexTopBar({
           onClick={() => onToggleSideTab('proposals')}
           aria-pressed={sideTab === 'proposals'}
           data-testid="latex-proposals-toggle"
-          title="论文助手（精读 / 写作 / 润色 / 去AI味 → 差异审阅 → 安全采纳）"
+          title={tr('论文助手（精读 / 写作 / 润色 / 去AI味 → 差异审阅 → 安全采纳）', 'Paper Assistant (Read / Write / Polish / De-AI → Diff review → Safe apply)')}
         >
           <Sparkles aria-hidden className="size-4" />
-          论文助手
+          {tr('论文助手', 'AI Assistant')}
         </Button>
         <Button
           variant={sideTab === 'rebuttal' ? 'secondary' : 'ghost'}
@@ -148,10 +151,10 @@ export function LatexTopBar({
           onClick={() => onToggleSideTab('rebuttal')}
           aria-pressed={sideTab === 'rebuttal'}
           data-testid="latex-rebuttal-toggle"
-          title="审稿回复信（意见拆条 / 进度跟踪 / AI 草稿 / 导出 Response Letter）"
+          title={tr('审稿回复信（意见拆条 / 进度跟踪 / AI 草稿 / 导出 Response Letter）', 'Rebuttal Letter (Split points / Track progress / AI drafts / Export)')}
         >
           <Reply aria-hidden className="size-4" />
-          回复信
+          {tr('回复信', 'Rebuttal')}
         </Button>
         {canEdit && (
           <Button
@@ -162,16 +165,16 @@ export function LatexTopBar({
             data-testid="latex-auto-toggle"
             title={
               autoBuild
-                ? '自动保存与自动编译均开启；点击仅关闭自动编译（自动保存保持开启）'
-                : '自动编译已关（自动保存仍会在停顿后进行）；点击重新开启'
+                ? tr('自动保存与自动编译均开启；点击仅关闭自动编译（自动保存保持开启）', 'Auto-save and auto-build are on; click to disable auto-build only')
+                : tr('自动编译已关（自动保存仍会在停顿后进行）；点击重新开启', 'Auto-build is off (auto-save stays active); click to re-enable')
             }
           >
             {autoBuild ? <Eye aria-hidden className="size-4" /> : <EyeOff aria-hidden className="size-4" />}
-            自动编译
+            {tr('自动编译', 'Auto-build')}
           </Button>
         )}
         <Button variant="ghost" size="sm" onClick={() => window.location.assign('#/')} data-testid="latex-back">
-          所有项目
+          {tr('所有项目', 'All Papers')}
         </Button>
         {canEdit && (
           <Button
@@ -180,19 +183,19 @@ export function LatexTopBar({
             onClick={onSaveNow}
             disabled={!dirty || saving || permLost}
             data-testid="latex-save"
-            title={permLost ? '当前账号无写入权限' : undefined}
+            title={permLost ? tr('当前账号无写入权限', 'No write permission for this account') : undefined}
           >
-            保存{dirty ? ' *' : ''}
+            {tr('保存', 'Save')}{dirty ? ' *' : ''}
           </Button>
         )}
         <Button size="sm" onClick={onBuildNow} disabled={building} data-testid="latex-build">
           {building ? <RefreshCw aria-hidden className="size-4 animate-spin" /> : <Play aria-hidden className="size-4" />}
-          编译
+          {tr('编译', 'Build')}
         </Button>
         {building && canEdit && (
-          <Button variant="ghost" size="sm" onClick={onCancelBuild} data-testid="latex-build-cancel" title="终止编译进程，保留已有产物">
+          <Button variant="ghost" size="sm" onClick={onCancelBuild} data-testid="latex-build-cancel" title={tr('终止编译进程，保留已有产物', 'Stop current build while keeping existing artifacts')}>
             <X aria-hidden className="size-4" />
-            取消
+            {tr('取消', 'Cancel')}
           </Button>
         )}
         {canEdit && (
@@ -201,17 +204,17 @@ export function LatexTopBar({
             size="sm"
             onClick={onToggleSettings}
             data-testid="latex-settings-toggle"
-            title="主文件与编译引擎"
+            title={tr('主文件与编译引擎', 'Main file and compiler engine')}
           >
             <Settings2 aria-hidden className="size-4" />
-            编译设置
+            {tr('编译设置', 'Settings')}
           </Button>
         )}
       </div>
       {settingsOpen && (
         <div className="flex w-full flex-wrap items-center gap-3 border-t border-border bg-panel px-4 py-3 text-sm" data-testid="latex-settings">
           <label className="flex items-center gap-2">
-            <span className="text-xs text-fg-muted">主文件</span>
+            <span className="text-xs text-fg-muted">{tr('主文件', 'Main file')}</span>
             <select
               className="rounded-sm border border-border bg-app px-2 py-1 text-xs"
               value={main}
@@ -228,7 +231,7 @@ export function LatexTopBar({
             </select>
           </label>
           <label className="flex items-center gap-2">
-            <span className="text-xs text-fg-muted">引擎</span>
+            <span className="text-xs text-fg-muted">{tr('引擎', 'Engine')}</span>
             <select
               className="rounded-sm border border-border bg-app px-2 py-1 text-xs"
               value={engine}
@@ -236,12 +239,12 @@ export function LatexTopBar({
               data-testid="latex-settings-engine"
             >
               <option value="pdflatex">pdfLaTeX</option>
-              <option value="xelatex">XeLaTeX（中文推荐）</option>
+              <option value="xelatex">{tr('XeLaTeX（中文推荐）', 'XeLaTeX (CJK recommended)')}</option>
               <option value="lualatex">LuaLaTeX</option>
             </select>
           </label>
           <span className="text-2xs text-fg-muted">
-            保存后立即持久化；旧构建将标记为「旧配置」。中文工程建议 XeLaTeX。
+            {tr('保存后立即持久化；旧构建将标记为「旧配置」。中文工程建议 XeLaTeX。', 'Saved immediately; older builds are marked stale. Use XeLaTeX for CJK projects.')}
           </span>
         </div>
       )}

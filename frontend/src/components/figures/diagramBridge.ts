@@ -3,6 +3,7 @@
  *  本模块只被 lazy 的 DiagramEditor chunk 消费，@excalidraw/* 不会进工作台首包。 */
 import { serializeAsJSON } from '@excalidraw/excalidraw'
 import type { ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types'
+import { tr } from '@/lib/i18n'
 
 export type DiagramApi = ExcalidrawImperativeAPI
 export type SceneData = {
@@ -32,7 +33,7 @@ function paperWhite(): string {
 export async function exportPng(api: DiagramApi): Promise<{ blob: Blob; scale: number }> {
   const { exportToBlob } = await import('@excalidraw/excalidraw')
   const elements = api.getSceneElements()
-  if (!elements.length) throw new Error('画布为空——先绘制内容再保存')
+  if (!elements.length) throw new Error(tr('画布为空——先绘制内容再保存', 'Canvas is empty — draw something before saving'))
   let fallback: { blob: Blob; scale: number } | null = null
   for (const scale of EXPORT_SCALES) {
     let dims = { width: 0, height: 0 }
@@ -53,7 +54,7 @@ export async function exportPng(api: DiagramApi): Promise<{ blob: Blob; scale: n
     if (blob.size <= MAX_PNG_BYTES && dims.width * dims.height <= MAX_PNG_PIXELS) return candidate
     fallback = candidate
   }
-  if (!fallback) throw new Error('导出失败：画布过大或浏览器 canvas 受限，请缩小内容后重试')
+  if (!fallback) throw new Error(tr('导出失败：画布过大或浏览器 canvas 受限，请缩小内容后重试', 'Export failed: canvas is too large or exceeds browser limits; simplify and retry'))
   return fallback
 }
 

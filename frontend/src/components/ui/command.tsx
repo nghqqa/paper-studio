@@ -1,6 +1,7 @@
 import * as React from 'react'
 import { Command as CommandPrimitive } from 'cmdk'
 import { Search } from 'lucide-react'
+import { useI18n } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 import { Dialog, DialogContent, DialogTitle } from './dialog'
 
@@ -20,11 +21,13 @@ interface CommandDialogProps extends React.ComponentProps<typeof Dialog> {
   children: React.ReactNode
 }
 
-function CommandDialog({ title = '命令面板', children, ...props }: CommandDialogProps) {
+function CommandDialog({ title, children, ...props }: CommandDialogProps) {
+  const { tr } = useI18n()
+  const resolvedTitle = title ?? tr('命令面板', 'Command Palette')
   return (
     <Dialog {...props}>
       <DialogContent size="md" className="overflow-hidden p-0" hideClose>
-        <DialogTitle className="sr-only">{title}</DialogTitle>
+        <DialogTitle className="sr-only">{resolvedTitle}</DialogTitle>
         <Command className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:text-muted-foreground [&_[cmdk-item]]:px-2">
           {children}
         </Command>

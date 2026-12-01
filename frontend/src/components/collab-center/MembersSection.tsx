@@ -6,14 +6,15 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useIsDesktop } from '@/hooks/useMisc'
 import { useBeforeUnload } from '@/hooks/useBeforeUnload'
+import { useI18n } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
-import { ROLE_LABEL, type Member, type Role } from '@/lib/types'
+import { roleLabel, type Member, type Role } from '@/lib/types'
 import { userColor } from '@/lib/colors'
 import { peerNameOf, useStudio } from '@/store'
 import type { Invite } from '@/types/collab-center'
 import { InvitesRow } from './InvitesRow'
 import { RoleSelect } from './RoleSelect'
-import { LAST_OWNER_HINT, MEMBER_ROLES, SHARE_ROLES, fmtSeen, type ShareRole } from './format'
+import { MEMBER_ROLES, SHARE_ROLES, fmtSeen, lastOwnerHint, type ShareRole } from './format'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Avatar, EmptyLine, ErrorLine, SectionHead, SectionHint } from './shared'
 
@@ -74,6 +75,7 @@ export function MembersSection({
   error = null,
   onRetry,
 }: MembersSectionProps) {
+  const { tr } = useI18n()
   const uid = useId()
   /* 批71：邀请表单草稿存 store（inviteDraft）——协同抽屉 Sheet 关闭即卸载本组件，
      输入一半的邮箱随实例死（卸载丢草稿族收口；role 随草稿一并保存） */
@@ -107,9 +109,9 @@ export function MembersSection({
           className={cn('flex flex-col rounded-md border border-border bg-sunken', desktop ? 'gap-2 p-2' : 'gap-group-m p-card-m')}
           onSubmit={submit}
           data-testid="collab-invite-form"
-          aria-label="邀请协作者"
+          aria-label={tr('邀请协作者', 'Invite collaborator')}
         >
-          <Label htmlFor={`${uid}-email`} className="text-xs text-fg-muted">邀请协作者</Label>
+          <Label htmlFor={`${uid}-email`} className="text-xs text-fg-muted">{tr('邀请协作者', 'Invite Collaborator')}</Label>
           <Input
             id={`${uid}-email`}
             type="email"
@@ -119,28 +121,28 @@ export function MembersSection({
             autoCapitalize="none"
             spellCheck={false}
             size={desktop ? 'sm' : 'lg'}
-            placeholder="邮箱（未注册也可，登录后自动入项）"
+            placeholder={tr('邮箱（未注册也可，登录后自动入项）', 'Email (joins automatically upon sign-up)')}
             value={email}
             onChange={(e) => patchDraft({ email: e.target.value })}
             data-testid="collab-invite-email"
           />
           <div className={cn('flex', desktop ? 'gap-2' : 'flex-wrap items-center gap-group-m')} data-testid="collab-invite-controls">
-            <RoleSelect value={role} options={SHARE_ROLES} onChange={(r) => patchDraft({ role: r })} label="邀请角色" size={desktop ? 'sm' : 'lg'} className={cn('flex-1', !desktop && 'min-w-40')} testId="collab-invite-role" />
+            <RoleSelect value={role} options={SHARE_ROLES} onChange={(r) => patchDraft({ role: r })} label={tr('邀请角色', 'Invite role')} size={desktop ? 'sm' : 'lg'} className={cn('flex-1', !desktop && 'min-w-40')} testId="collab-invite-role" />
             <Button type="submit" variant="secondary" size={desktop ? 'sm' : 'lg'} className={cn('shrink-0', !desktop && 'grow')} disabled={!email.trim()} data-testid="collab-invite-submit">
               <UserPlus aria-hidden />
-              邀请
+              {tr('邀请', 'Invite')}
             </Button>
           </div>
         </form>
       )}
 
       {error && onRetry && (/_501_|未开启|账号/.test(error)
-        ? <SectionHint testId="collab-members-unavailable">协同成员管理未开启（当前部署未开账号功能 / 返回 501）。</SectionHint>
-        : <ErrorLine label="成员列表加载失败" error={error} onRetry={onRetry} testId="collab-members-error" />)}
+        ? <SectionHint testId="collab-members-unavailable">{tr('协同成员管理未开启（当前部署未开账号功能 / 返回 501）。', 'Member management is unavailable (authentication disabled / 501).')}</SectionHint>
+        : <ErrorLine label={tr('成员列表加载失败', 'Failed to load members')} error={error} onRetry={onRetry} testId="collab-members-error" />)}
 
       {loading && !error && listEmpty ? (
-        <div className="flex flex-col gap-2 py-1" role="status" aria-label="加载中" data-testid="collab-members-loading">
-          <span className="sr-only">加载中…</span>
+        <div className="flex flex-col gap-2 py-1" role="status" aria-label={tr('加载中', 'Loading')} data-testid="collab-members-loading">
+          <span className="sr-only">{tr('加载中…', 'Loading…')}</span>
           <Skeleton className="h-3 w-40" />
           <Skeleton className="h-md-control" />
           <Skeleton className="h-md-control" />
@@ -150,29 +152,29 @@ export function MembersSection({
           <SectionHead
             aside={
               <span data-testid="collab-members-online">
-                在线 <span className="tabular-nums text-fg">{onlineCount}</span>
+                {tr('在线', 'Online')} <span className="tabular-nums text-fg">{onlineCount}</span>
               </span>
             }
           >
             <span data-testid="collab-members-summary">
-              成员 <span className="tabular-nums text-fg">{members.length}</span>
+              {tr('成员', 'Members')} <span className="tabular-nums text-fg">{members.length}</span>
               {invites.length > 0 && (
                 <>
-                  {' '}· 待接受 <span className="tabular-nums text-fg">{invites.length}</span>
+                  {' '}· {tr('待接受', 'Pending')} <span className="tabular-nums text-fg">{invites.length}</span>
                 </>
               )}
-              <span className="sr-only"> · 在线 {onlineCount}</span>
+              <span className="sr-only"> · {tr(`在线 ${onlineCount}`, `${onlineCount} online`)}</span>
             </span>
           </SectionHead>
 
           {!canManage && members.length === 0 && (
-            <SectionHint testId="collab-members-owner-only">成员表与邀请仅所有者可管理；下方为当前在线的协作者。</SectionHint>
+            <SectionHint testId="collab-members-owner-only">{tr('成员表与邀请仅所有者可管理；下方为当前在线的协作者。', 'Member lists and invites are managed by owners; active collaborators appear below.')}</SectionHint>
           )}
 
           {listEmpty ? (
-            !error && <EmptyLine testId="collab-members-empty">{canManage ? '暂无成员记录。' : '暂无其他人在线。'}</EmptyLine>
+            !error && <EmptyLine testId="collab-members-empty">{canManage ? tr('暂无成员记录。', 'No members yet.') : tr('暂无其他人在线。', 'No one else is online.')}</EmptyLine>
           ) : (
-            <ul className="flex flex-col divide-y divide-border" aria-label="协作者">
+            <ul className="flex flex-col divide-y divide-border" aria-label={tr('协作者', 'Collaborators')}>
               {members.map((m) => (
                 <MemberRow
                   key={m.user_id}
@@ -194,7 +196,7 @@ export function MembersSection({
         </>
       )}
 
-      {invitesUnavailable && <SectionHint testId="collab-invites-unavailable">待接受邀请列表不可用（后端未开启账号 / 返回 501）。</SectionHint>}
+      {invitesUnavailable && <SectionHint testId="collab-invites-unavailable">{tr('待接受邀请列表不可用（后端未开启账号 / 返回 501）。', 'Pending invites unavailable (authentication disabled / 501).')}</SectionHint>}
     </div>
   )
 }
@@ -211,11 +213,13 @@ interface MemberRowProps {
 }
 
 function MemberRow({ member: m, online, isSelf, lastSeen, canManage, lastOwner, onSetRole, onRemove }: MemberRowProps) {
+  const { locale, tr } = useI18n()
   const [confirming, setConfirming] = useState(false)
   const [confirmingOwner, setConfirmingOwner] = useState(false)
   const name = peerNameOf(m)
-  const seen = fmtSeen(lastSeen)
+  const seen = fmtSeen(lastSeen, undefined, locale)
   const disabledRoles = lastOwner ? MEMBER_ROLES.filter((r) => r !== 'owner') : []
+  const ownerHint = lastOwnerHint(locale)
   return (
     <li
       className="flex min-h-row-mobile items-center gap-2 py-1"
@@ -228,17 +232,17 @@ function MemberRow({ member: m, online, isSelf, lastSeen, canManage, lastOwner, 
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5 truncate text-sm text-fg-strong" title={name}>
           <span className="truncate">{name}</span>
-          {isSelf && <span className="shrink-0 text-xs text-fg-muted">（我）</span>}
-          <span className="sr-only">{online ? '在线' : '离线'}</span>
+          {isSelf && <span className="shrink-0 text-xs text-fg-muted">{tr('（我）', '(You)')}</span>}
+          <span className="sr-only">{online ? tr('在线', 'Online') : tr('离线', 'Offline')}</span>
         </div>
         <div className="flex gap-2 truncate text-xs text-fg-muted">
           {seen ? (
             <span className="shrink-0" data-testid="collab-member-seen">
-              最近 {seen}
-              {online && <span className="text-ok-fg"> · 在线</span>}
+              {tr(`最近 ${seen}`, `Seen ${seen}`)}
+              {online && <span className="text-ok-fg"> · {tr('在线', 'Online')}</span>}
             </span>
           ) : online ? (
-            <span className="shrink-0 text-ok-fg" data-testid="collab-member-editing">在线</span>
+            <span className="shrink-0 text-ok-fg" data-testid="collab-member-editing">{tr('在线', 'Online')}</span>
           ) : (
             m.display_name && <span className="truncate" title={m.email}>{m.email}</span>
           )}
@@ -247,12 +251,12 @@ function MemberRow({ member: m, online, isSelf, lastSeen, canManage, lastOwner, 
       {canManage ? (
         <>
           {confirmingOwner ? (
-            <span className="flex shrink-0 items-center gap-1" role="group" aria-label={`确认授予 ${name} 所有者`}>
-              <span className="text-xs text-danger-fg">授主？</span>
+            <span className="flex shrink-0 items-center gap-1" role="group" aria-label={tr(`确认授予 ${name} 所有者`, `Confirm making ${name} owner`)}>
+              <span className="text-xs text-danger-fg">{tr('授主？', 'Owner?')}</span>
               <Button variant="danger" size="xs" onClick={() => { setConfirmingOwner(false); onSetRole('owner') }} data-testid={`collab-member-owner-confirm-${m.user_id}`}>
-                确认
+                {tr('确认', 'Confirm')}
               </Button>
-              <Button variant="ghost" size="icon-xs" aria-label="取消" onClick={() => setConfirmingOwner(false)} data-testid={`collab-member-owner-cancel-${m.user_id}`}>
+              <Button variant="ghost" size="icon-xs" aria-label={tr('取消', 'Cancel')} onClick={() => setConfirmingOwner(false)} data-testid={`collab-member-owner-cancel-${m.user_id}`}>
                 <X aria-hidden />
               </Button>
             </span>
@@ -261,7 +265,7 @@ function MemberRow({ member: m, online, isSelf, lastSeen, canManage, lastOwner, 
               value={m.role}
               options={MEMBER_ROLES}
               onChange={(r) => (r === 'owner' && m.role !== 'owner' ? setConfirmingOwner(true) : onSetRole(r))}
-              label={`${name} 的角色`}
+              label={tr(`${name} 的角色`, `Role for ${name}`)}
               size="sm"
               className="w-24 shrink-0"
               disabledRoles={disabledRoles}
@@ -269,12 +273,12 @@ function MemberRow({ member: m, online, isSelf, lastSeen, canManage, lastOwner, 
             />
           )}
           {confirming ? (
-            <span className="flex shrink-0 items-center gap-1" role="group" aria-label={`确认移除 ${name}`}>
-              <span className="text-xs text-danger-fg">移除？</span>
+            <span className="flex shrink-0 items-center gap-1" role="group" aria-label={tr(`确认移除 ${name}`, `Confirm removing ${name}`)}>
+              <span className="text-xs text-danger-fg">{tr('移除？', 'Remove?')}</span>
               <Button variant="danger" size="xs" onClick={() => { setConfirming(false); onRemove() }} data-testid={`collab-member-remove-confirm-${m.user_id}`}>
-                确认
+                {tr('确认', 'Confirm')}
               </Button>
-              <Button variant="ghost" size="icon-xs" aria-label="取消" onClick={() => setConfirming(false)} data-testid={`collab-member-remove-cancel-${m.user_id}`}>
+              <Button variant="ghost" size="icon-xs" aria-label={tr('取消', 'Cancel')} onClick={() => setConfirming(false)} data-testid={`collab-member-remove-cancel-${m.user_id}`}>
                 <X aria-hidden />
               </Button>
             </span>
@@ -284,8 +288,8 @@ function MemberRow({ member: m, online, isSelf, lastSeen, canManage, lastOwner, 
               size="icon-xs"
               className="text-fg-muted hover:text-danger-fg"
               disabled={isSelf || lastOwner}
-              aria-label={`移除 ${name}`}
-              title={isSelf ? '不能移除自己' : lastOwner ? LAST_OWNER_HINT : `移除 ${name}`}
+              aria-label={tr(`移除 ${name}`, `Remove ${name}`)}
+              title={isSelf ? tr('不能移除自己', 'Cannot remove yourself') : lastOwner ? ownerHint : tr(`移除 ${name}`, `Remove ${name}`)}
               onClick={() => setConfirming(true)}
               data-testid={`collab-member-remove-${m.user_id}`}
             >
@@ -295,7 +299,7 @@ function MemberRow({ member: m, online, isSelf, lastSeen, canManage, lastOwner, 
         </>
       ) : (
         <Badge tone={ROLE_TONE[m.role]} data-testid={`collab-member-role-${m.user_id}`}>
-          {ROLE_LABEL[m.role]}
+          {roleLabel(m.role, locale)}
         </Badge>
       )}
     </li>

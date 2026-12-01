@@ -1,3 +1,4 @@
+import { tr } from '@/lib/i18n'
 import { ApiError, api } from '@/lib/api'
 import { accountApi } from '@/lib/api/account'
 import { queryClient } from '@/lib/query'
@@ -171,7 +172,7 @@ export const authSlice: Slice<AuthSlice> = (set, get) => ({
     writeAnonHint(true)
     get().clearSession()
     set({ authStatus: 'anon', user: null, authError: null, members: [], membersLoading: false, membersError: null, shareLinks: [], shareLinksLoading: false, shareLinksError: null, projects: [] })
-    get().toast('登录已过期，请重新登录', 'error')
+    get().toast(tr('登录已过期，请重新登录', 'Session expired, please sign in again'), 'error')
   },
   clearAuthError: () => set({ authError: null }),
   clearAnonHint: () => {

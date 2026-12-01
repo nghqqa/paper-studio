@@ -1,10 +1,11 @@
 import { ArrowLeft, Loader2, LocateFixed, Sparkles } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import type { RebuttalItem, RebuttalStatus } from '@/lib/api/rebuttal'
+import { useI18n } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 import { RebuttalAnchorPicker } from './RebuttalAnchorPicker'
 import { RebuttalPill } from './RebuttalArchiveView'
-import { CATEGORY_ZH, FIELD_CLS, type ItemForm, STATUSES, STATUS_ZH } from './rebuttalHelpers'
+import { FIELD_CLS, type ItemForm, STATUSES, categoryLabel, statusLabel } from './rebuttalHelpers'
 
 export function RebuttalItemDetail({
   pid,
@@ -53,15 +54,16 @@ export function RebuttalItemDetail({
   onSaveItem: () => void
   onReload: () => void
 }) {
+  const { tr, locale } = useI18n()
   return (
     <div className="space-y-2" data-testid="rebuttal-detail">
       <button type="button" className="flex items-center gap-1 text-2xs text-fg-muted hover:text-fg" onClick={onBack} data-testid="rebuttal-back">
-        <ArrowLeft aria-hidden className="size-3" /> 返回列表
+        <ArrowLeft aria-hidden className="size-3" /> {tr('返回列表', 'Back to list')}
       </button>
       <p className="flex items-center gap-1.5">
         <span className="rounded bg-primary-soft px-1.5 py-0.5 text-2xs text-primary">{selected.reviewer}</span>
         <span className="rounded bg-sunken px-1.5 py-0.5 text-2xs text-fg-muted">
-          {CATEGORY_ZH[selected.category] ?? selected.category}
+          {categoryLabel(selected.category, locale)}
         </span>
         <span className="ml-auto text-2xs text-fg-muted">{selected.id}</span>
       </p>
@@ -70,46 +72,46 @@ export function RebuttalItemDetail({
       </blockquote>
 
       <div className="flex items-center gap-1">
-        <span className="text-2xs text-fg-muted">状态</span>
+        <span className="text-2xs text-fg-muted">{tr('状态', 'Status')}</span>
         {STATUSES.map((st) => (
           <RebuttalPill key={st} active={form.status === st} onClick={() => onSwitchStatus(st)} testid={`rebuttal-status-${st}`}>
-            {STATUS_ZH[st]}
+            {statusLabel(st, locale)}
           </RebuttalPill>
         ))}
       </div>
 
       <label className="block space-y-1">
-        <span className="text-2xs text-fg-muted">作者回复</span>
+        <span className="text-2xs text-fg-muted">{tr('作者回复', 'Author Response')}</span>
         <textarea
           className={cn(FIELD_CLS, 'max-h-56 min-h-24 resize-y')}
           value={form.response}
           disabled={!canEdit}
-          placeholder="针对该条意见的回复（礼貌、逐点、可核查）…"
+          placeholder={tr('针对该条意见的回复（礼貌、逐点、可核查）…', 'Response to this comment (polite, point-by-point, verifiable)…')}
           onChange={(e) => onPatchForm({ response: e.target.value })}
           data-testid="rebuttal-response-input"
         />
       </label>
 
       <label className="block space-y-1">
-        <span className="text-2xs text-fg-muted">修改摘要</span>
+        <span className="text-2xs text-fg-muted">{tr('修改摘要', 'Changes Summary')}</span>
         <input
           className={FIELD_CLS}
           value={form.editsSummary}
           disabled={!canEdit}
-          placeholder="对应修改了什么（用于导出信中的 Changes）"
+          placeholder={tr('对应修改了什么（用于导出信中的 Changes）', 'Summary of manuscript edits (for exported Changes section)')}
           onChange={(e) => onPatchForm({ editsSummary: e.target.value })}
           data-testid="rebuttal-edits-input"
         />
       </label>
 
       <div className="space-y-1">
-        <span className="text-2xs text-fg-muted">修改位置</span>
+        <span className="text-2xs text-fg-muted">{tr('修改位置', 'Revision Location')}</span>
         <div className="grid grid-cols-2 gap-1">
           <input
             className={FIELD_CLS}
             value={form.location.file ?? ''}
             disabled={!canEdit}
-            placeholder="位置（如 main.tex 或 第2节）"
+            placeholder={tr('位置（如 main.tex 或 第2节）', 'Location (e.g. main.tex or Sec. 2)')}
             onChange={(e) => onPatchForm({ location: { ...form.location, file: e.target.value || null } })}
             data-testid="rebuttal-loc-file"
           />
@@ -119,7 +121,7 @@ export function RebuttalItemDetail({
             min={1}
             value={form.location.line ?? ''}
             disabled={!canEdit}
-            placeholder="行号"
+            placeholder={tr('行号', 'Line')}
             onChange={(e) => onPatchForm({ location: { ...form.location, line: e.target.value ? Number(e.target.value) : null } })}
             data-testid="rebuttal-loc-line"
           />
@@ -127,7 +129,7 @@ export function RebuttalItemDetail({
             className={FIELD_CLS}
             value={form.location.section ?? ''}
             disabled={!canEdit}
-            placeholder="章节 / 小节"
+            placeholder={tr('章节 / 小节', 'Section / Subsection')}
             onChange={(e) => onPatchForm({ location: { ...form.location, section: e.target.value || null } })}
             data-testid="rebuttal-loc-section"
           />
@@ -135,7 +137,7 @@ export function RebuttalItemDetail({
             className={FIELD_CLS}
             value={form.location.label ?? ''}
             disabled={!canEdit}
-            placeholder="图表 / 公式标记"
+            placeholder={tr('图表 / 公式标记', 'Figure / Equation label')}
             onChange={(e) => onPatchForm({ location: { ...form.location, label: e.target.value || null } })}
             data-testid="rebuttal-loc-label"
           />
@@ -146,11 +148,11 @@ export function RebuttalItemDetail({
             size="xs"
             disabled={!canEdit || !activeFile || cursorLine == null}
             onClick={onLinkCursor}
-            title={activeFile ? `关联当前光标：${activeFile} 第 ${cursorLine} 行` : '先在编辑器中打开文件'}
+            title={activeFile ? tr(`关联当前光标：${activeFile} 第 ${cursorLine} 行`, `Link cursor: ${activeFile} line ${cursorLine}`) : tr('先在编辑器中打开文件', 'Open a file in the editor first')}
             data-testid="rebuttal-link-cursor"
           >
             <LocateFixed aria-hidden className="size-3.5" />
-            关联当前光标位置
+            {tr('关联当前光标位置', 'Link Cursor Position')}
           </Button>
           {form.location.file && form.location.line ? (
             <Button
@@ -159,7 +161,7 @@ export function RebuttalItemDetail({
               onClick={() => onJump(form.location.file as string, form.location.line as number)}
               data-testid="rebuttal-jump"
             >
-              跳转
+              {tr('跳转', 'Jump')}
             </Button>
           ) : null}
         </div>
@@ -174,22 +176,22 @@ export function RebuttalItemDetail({
             size="xs"
             disabled={!canEdit || !aiEnabled || aiBusy}
             onClick={onRunDraft}
-            title={aiEnabled ? '生成 AI 回复建议（仅写入草稿建议，不改动你的回复）' : '团队已禁用 AI 功能'}
+            title={aiEnabled ? tr('生成 AI 回复建议（仅写入草稿建议，不改动你的回复）', 'Generate AI draft response (preview only; will not overwrite your response)') : tr('团队已禁用 AI 功能', 'AI features are disabled by your team')}
             data-testid="rebuttal-ai-draft"
           >
             {aiBusy ? <Loader2 aria-hidden className="size-3.5 animate-spin" /> : <Sparkles aria-hidden className="size-3.5" />}
-            AI 起草回复
+            {tr('AI 起草回复', 'AI Draft Reply')}
           </Button>
           {aiBusy && onCancelDraft && (
             <Button variant="ghost" size="xs" onClick={onCancelDraft} data-testid="rebuttal-ai-stop">
-              停止
+              {tr('停止', 'Stop')}
             </Button>
           )}
-          {!aiEnabled && <span className="text-2xs text-fg-muted">团队已禁用 AI</span>}
+          {!aiEnabled && <span className="text-2xs text-fg-muted">{tr('团队已禁用 AI', 'AI disabled by org')}</span>}
         </div>
         {aiBusy && streamingDraft !== null && streamingDraft !== undefined && (
           <p className="whitespace-pre-wrap rounded-md bg-sunken p-2 leading-5 text-fg-muted" data-testid="rebuttal-ai-streaming">
-            {streamingDraft || '正在起草回复…'}
+            {streamingDraft || tr('正在起草回复…', 'Drafting response…')}
           </p>
         )}
         {selected.ai_draft && (
@@ -199,7 +201,7 @@ export function RebuttalItemDetail({
               {selected.ai_draft.edits_summary_draft ? (
                 <>
                   {'\n'}
-                  <span className="text-2xs">修改摘要建议：{selected.ai_draft.edits_summary_draft}</span>
+                  <span className="text-2xs">{tr('修改摘要建议：', 'Suggested changes summary: ')}{selected.ai_draft.edits_summary_draft}</span>
                 </>
               ) : null}
             </p>
@@ -208,20 +210,20 @@ export function RebuttalItemDetail({
               size="xs"
               disabled={!canEdit}
               onClick={onAdoptDraft}
-              title="把 AI 草稿填入上方回复框，确认修改后再保存"
+              title={tr('把 AI 草稿填入上方回复框，确认修改后再保存', 'Fill AI draft into response box above; review and save')}
               data-testid="rebuttal-adopt-ai"
             >
-              采纳 AI 草稿填入回复框
+              {tr('采纳 AI 草稿填入回复框', 'Use AI Draft')}
             </Button>
           </div>
         )}
       </div>
 
       <div className="flex items-center justify-end gap-1">
-        {dirty && <span className="text-2xs text-fg-muted">未保存</span>}
+        {dirty && <span className="text-2xs text-fg-muted">{tr('未保存', 'Unsaved')}</span>}
         <Button variant="primary" size="xs" disabled={!canEdit || !dirty || saving} onClick={onSaveItem} data-testid="rebuttal-save">
           {saving ? <Loader2 aria-hidden className="size-3.5 animate-spin" /> : null}
-          保存回复
+          {tr('保存回复', 'Save Reply')}
         </Button>
       </div>
     </div>

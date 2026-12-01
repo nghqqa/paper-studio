@@ -2,10 +2,12 @@ import { useCallback, useEffect, useState } from 'react'
 import { CheckCircle2, Circle, Reply, RotateCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { commentsApi } from '@/lib/api/comments'
+import { useI18n } from '@/lib/i18n'
 import type { Comment } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
 export function WordCommentsPanel({ pid, canEdit }: { pid: string; canEdit: boolean }) {
+  const { tr, locale } = useI18n()
   const [comments, setComments] = useState<Comment[] | null>(null)
   const [status, setStatus] = useState<'open' | 'resolved' | 'all'>('open')
   const [error, setError] = useState('')
@@ -96,7 +98,7 @@ export function WordCommentsPanel({ pid, canEdit }: { pid: string; canEdit: bool
               onClick={() => setStatus(o)}
               data-testid={`word-comments-seg-${o}`}
             >
-              {o === 'open' ? '未解决' : o === 'resolved' ? '已解决' : '全部'}
+              {o === 'open' ? tr('未解决', 'Open') : o === 'resolved' ? tr('已解决', 'Resolved') : tr('全部', 'All')}
             </button>
           ))}
         </div>
@@ -106,13 +108,13 @@ export function WordCommentsPanel({ pid, canEdit }: { pid: string; canEdit: bool
           className="ml-auto h-6 px-1.5"
           onClick={() => void refresh()}
           data-testid="word-comments-refresh"
-          title="刷新批注"
+          title={tr('刷新批注', 'Refresh comments')}
         >
           <RotateCw aria-hidden className="size-3" />
         </Button>
       </div>
       <p className="shrink-0 border-b border-border px-2 py-1 text-2xs text-fg-muted">
-        查看来自公开审阅链接的页级批注；Word 正文内批注可直接在编辑器左侧审阅栏查看。
+        {tr('查看来自公开审阅链接的页级批注；Word 正文内批注可直接在编辑器左侧审阅栏查看。', 'View page-level comments from public review links; inline Word comments are shown in the editor’s left review pane.')}
       </p>
       {error && (
         <div role="alert" className="shrink-0 border-b border-border px-2 py-1 text-xs text-danger-fg" data-testid="word-comments-error">
@@ -121,9 +123,9 @@ export function WordCommentsPanel({ pid, canEdit }: { pid: string; canEdit: bool
       )}
       <div className="min-h-0 flex-1 overflow-auto p-2" data-testid="word-comment-list">
         {comments === null ? (
-          <div className="px-1 text-xs text-fg-muted">正在加载批注…</div>
+          <div className="px-1 text-xs text-fg-muted">{tr('正在加载批注…', 'Loading comments…')}</div>
         ) : visible.length === 0 ? (
-          <div className="px-1 text-xs text-fg-muted">暂无平台批注</div>
+          <div className="px-1 text-xs text-fg-muted">{tr('暂无平台批注', 'No platform comments yet')}</div>
         ) : (
           <ul className="space-y-2">
             {visible.map((c) => (
@@ -131,9 +133,9 @@ export function WordCommentsPanel({ pid, canEdit }: { pid: string; canEdit: bool
                 <div className="mb-1 flex items-center gap-1 text-fg-muted">
                   {c.resolved ? <CheckCircle2 aria-hidden className="size-3.5 text-ok" /> : <Circle aria-hidden className="size-3.5 text-warning" />}
                   <span className="font-medium text-fg-strong">{c.author.name}</span>
-                  {c.source === 'client' && <span className="rounded bg-sunken px-1 text-2xs text-fg-muted">外部审阅</span>}
-                  <span>· {new Date(c.created_at * 1000).toLocaleString('zh-CN')}</span>
-                  <span className={cn('ml-auto', c.resolved ? 'text-ok' : 'text-warning')}>{c.resolved ? '已解决' : '未解决'}</span>
+                  {c.source === 'client' && <span className="rounded bg-sunken px-1 text-2xs text-fg-muted">{tr('外部审阅', 'External Review')}</span>}
+                  <span>· {new Date(c.created_at * 1000).toLocaleString(locale === 'en' ? 'en-US' : 'zh-CN')}</span>
+                  <span className={cn('ml-auto', c.resolved ? 'text-ok' : 'text-warning')}>{c.resolved ? tr('已解决', 'Resolved') : tr('未解决', 'Open')}</span>
                 </div>
                 <div className="whitespace-pre-wrap text-fg">{c.body}</div>
                 {(c.anchor?.quote || c.anchor?.block_id) && (
@@ -144,7 +146,7 @@ export function WordCommentsPanel({ pid, canEdit }: { pid: string; canEdit: bool
                     {c.replies.map((rp) => (
                       <li key={rp.id} className="text-fg">
                         <span className="font-medium">{rp.author.name}</span>
-                        <span className="ml-1 text-fg-muted">{new Date(rp.created_at * 1000).toLocaleString('zh-CN')}</span>
+                        <span className="ml-1 text-fg-muted">{new Date(rp.created_at * 1000).toLocaleString(locale === 'en' ? 'en-US' : 'zh-CN')}</span>
                         <div className="whitespace-pre-wrap">{rp.body}</div>
                       </li>
                     ))}
@@ -153,7 +155,7 @@ export function WordCommentsPanel({ pid, canEdit }: { pid: string; canEdit: bool
                 {c.linked_rebuttal_id && (
                   <div className="mt-1 text-2xs">
                     <span className="rounded bg-sunken px-1.5 py-0.5 text-ok" data-testid={`word-comment-linked-rebuttal-${c.id}`}>
-                      已入回复信 {c.linked_rebuttal_id}
+                      {tr(`已入回复信 ${c.linked_rebuttal_id}`, `Linked to rebuttal ${c.linked_rebuttal_id}`)}
                     </span>
                   </div>
                 )}
@@ -162,7 +164,7 @@ export function WordCommentsPanel({ pid, canEdit }: { pid: string; canEdit: bool
                     {replyFor !== c.id ? (
                       <>
                         <Button variant="ghost" size="sm" className="h-6 px-1.5" onClick={() => setReplyFor(c.id)} data-testid={`word-comment-reply-${c.id}`}>
-                          回复
+                          {tr('回复', 'Reply')}
                         </Button>
                         {!c.linked_rebuttal_id && (
                           <Button
@@ -174,7 +176,7 @@ export function WordCommentsPanel({ pid, canEdit }: { pid: string; canEdit: bool
                             data-testid={`word-comment-to-rebuttal-${c.id}`}
                           >
                             <Reply aria-hidden className="size-3" />
-                            转回复信
+                            {tr('转回复信', 'To Rebuttal')}
                           </Button>
                         )}
                       </>
@@ -184,7 +186,7 @@ export function WordCommentsPanel({ pid, canEdit }: { pid: string; canEdit: bool
                           className="min-w-0 flex-1 rounded border border-border bg-app px-1.5 py-1 text-fg"
                           value={replyBody}
                           onChange={(e) => setReplyBody(e.target.value)}
-                          placeholder="回复…"
+                          placeholder={tr('回复…', 'Reply…')}
                           data-testid={`word-comment-reply-body-${c.id}`}
                         />
                         <Button
@@ -194,7 +196,7 @@ export function WordCommentsPanel({ pid, canEdit }: { pid: string; canEdit: bool
                           disabled={busy || !replyBody.trim()}
                           data-testid={`word-comment-reply-send-${c.id}`}
                         >
-                          发送
+                          {tr('发送', 'Send')}
                         </Button>
                       </>
                     )}
@@ -206,7 +208,7 @@ export function WordCommentsPanel({ pid, canEdit }: { pid: string; canEdit: bool
                       disabled={busy}
                       data-testid={`word-comment-resolve-${c.id}`}
                     >
-                      {c.resolved ? '重开' : '标记已解决'}
+                      {c.resolved ? tr('重开', 'Reopen') : tr('标记已解决', 'Mark Resolved')}
                     </Button>
                   </div>
                 )}

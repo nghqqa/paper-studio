@@ -15,6 +15,7 @@ export interface SymbolItem {
 
 export interface SymbolGroup {
   label: string
+  labelEn: string
   math: boolean
   items: SymbolItem[]
 }
@@ -24,6 +25,7 @@ const g = (cmd: string, demo?: string): SymbolItem => (demo ? { cmd, demo } : { 
 export const SYMBOL_GROUPS: SymbolGroup[] = [
   {
     label: '希腊字母',
+    labelEn: 'Greek Letters',
     math: true,
     items: [
       g('\\alpha'), g('\\beta'), g('\\gamma'), g('\\delta'), g('\\epsilon'), g('\\varepsilon'),
@@ -37,6 +39,7 @@ export const SYMBOL_GROUPS: SymbolGroup[] = [
   },
   {
     label: '运算与关系',
+    labelEn: 'Operators & Relations',
     math: true,
     items: [
       g('\\times'), g('\\cdot'), g('\\div'), g('\\pm'), g('\\mp'),
@@ -48,6 +51,7 @@ export const SYMBOL_GROUPS: SymbolGroup[] = [
   },
   {
     label: '箭头',
+    labelEn: 'Arrows',
     math: true,
     items: [
       g('\\rightarrow'), g('\\leftarrow'), g('\\leftrightarrow'),
@@ -58,6 +62,7 @@ export const SYMBOL_GROUPS: SymbolGroup[] = [
   },
   {
     label: '逻辑与集合',
+    labelEn: 'Logic & Sets',
     math: true,
     items: [
       g('\\forall'), g('\\exists'), g('\\nexists'), g('\\neg'), g('\\land'), g('\\lor'),
@@ -69,6 +74,7 @@ export const SYMBOL_GROUPS: SymbolGroup[] = [
   },
   {
     label: '定界符',
+    labelEn: 'Delimiters',
     math: true,
     items: [
       g('\\{'), g('\\}'), g('|'), g('\\|'),
@@ -77,6 +83,7 @@ export const SYMBOL_GROUPS: SymbolGroup[] = [
   },
   {
     label: '重音与装饰',
+    labelEn: 'Accents & Decorations',
     math: true,
     items: [
       g('\\bar{}', '\\bar{x}'), g('\\hat{}', '\\hat{x}'), g('\\tilde{}', '\\tilde{x}'),
@@ -87,6 +94,7 @@ export const SYMBOL_GROUPS: SymbolGroup[] = [
   },
   {
     label: '结构与引用',
+    labelEn: 'Structure & References',
     math: false,
     items: [
       g('\\label{}'), g('\\ref{}'), g('\\eqref{}'), g('\\cite{}'),

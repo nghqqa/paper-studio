@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Loader2, RefreshCw, ShieldCheck } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { ApiError } from '@/lib/api/net'
+import { useI18n } from '@/lib/i18n'
 
 export interface PreflightLocation {
   file: string
@@ -33,13 +34,14 @@ export interface PreflightRulesetOption<TRuleset extends string> {
 
 /** 状态徽章：通过 / 告警 / 无法判断（unknown 绝不冒充通过）。 */
 function StatusBadge({ status }: { status: PreflightItemBase['status'] }) {
+  const { tr } = useI18n()
   if (status === 'pass') {
-    return <span className="rounded bg-ok/10 px-1.5 py-0.5 text-xs text-ok">通过</span>
+    return <span className="rounded bg-ok/10 px-1.5 py-0.5 text-xs text-ok">{tr('通过', 'Pass')}</span>
   }
   if (status === 'warn') {
-    return <span className="rounded bg-warning/10 px-1.5 py-0.5 text-xs text-warning">告警</span>
+    return <span className="rounded bg-warning/10 px-1.5 py-0.5 text-xs text-warning">{tr('告警', 'Warn')}</span>
   }
-  return <span className="rounded bg-sunken px-1.5 py-0.5 text-xs text-fg-muted">无法判断</span>
+  return <span className="rounded bg-sunken px-1.5 py-0.5 text-xs text-fg-muted">{tr('无法判断', 'Unknown')}</span>
 }
 
 export interface PreflightPanelProps<TRuleset extends string, TReport extends PreflightReportBase> {
@@ -84,6 +86,7 @@ export function PreflightPanel<TRuleset extends string, TReport extends Prefligh
   onJumpLocation,
   onAskAiFix,
 }: PreflightPanelProps<TRuleset, TReport>) {
+  const { tr } = useI18n()
   const [ruleset, setRuleset] = useState<TRuleset>(defaultRuleset)
   const [report, setReport] = useState<TReport | null>(null)
   const [expired, setExpired] = useState(false)
@@ -161,14 +164,14 @@ export function PreflightPanel<TRuleset extends string, TReport extends Prefligh
           disabled={!canEdit || running || runDisabled}
           onClick={() => void run()}
           data-testid={`${testIdPrefix}-run`}
-          title={runTitle ?? (!canEdit ? '当前账号无编辑权限' : undefined)}
+          title={runTitle ?? (!canEdit ? tr('当前账号无编辑权限', 'Current account lacks edit permission') : undefined)}
         >
           {running ? <Loader2 aria-hidden className="size-3.5 animate-spin" /> : <RefreshCw aria-hidden className="size-3.5" />}
-          运行检查
+          {tr('运行检查', 'Run Checks')}
         </Button>
       </div>
       <div className="mb-2 flex items-center gap-1.5">
-        <label className="shrink-0 text-fg-muted" htmlFor={selectId}>规则集</label>
+        <label className="shrink-0 text-fg-muted" htmlFor={selectId}>{tr('规则集', 'Ruleset')}</label>
         <select
           id={selectId}
           className="min-w-0 flex-1 rounded border border-line bg-panel px-1.5 py-0.5 text-xs"
@@ -184,7 +187,7 @@ export function PreflightPanel<TRuleset extends string, TReport extends Prefligh
       <p className="mb-2 text-fg-muted/80">{hint}</p>
       {banner}
       {error && <p className="mb-2 text-danger-fg" role="alert">{error}</p>}
-      {loading && <p className="text-fg-muted"><Loader2 aria-hidden className="mr-1 inline size-3.5 animate-spin" />读取最近报告…</p>}
+      {loading && <p className="text-fg-muted"><Loader2 aria-hidden className="mr-1 inline size-3.5 animate-spin" />{tr('读取最近报告…', 'Loading latest report…')}</p>}
       {!loading && notRun && (
         <p className="text-fg-muted" data-testid={`${testIdPrefix}-notrun`}>{notRunText}</p>
       )}
@@ -216,7 +219,7 @@ export function PreflightPanel<TRuleset extends string, TReport extends Prefligh
                           type="button"
                           onClick={() => onJumpLocation(loc)}
                           className="rounded border border-border bg-sunken px-1.5 py-0.5 text-xs text-fg hover:bg-surface"
-                          title="跳转到源码位置"
+                          title={tr('跳转到源码位置', 'Jump to source location')}
                         >
                           {text}
                         </button>
@@ -232,14 +235,14 @@ export function PreflightPanel<TRuleset extends string, TReport extends Prefligh
                   </div>
                 )}
                 <div className="mt-1 flex items-center justify-between gap-2">
-                  <p className="text-fg-muted/70">依据：{item.source}</p>
+                  <p className="text-fg-muted/70">{tr('依据：', 'Source: ')}{item.source}</p>
                   {item.status === 'warn' && onAskAiFix && canEdit && (
                     <button
                       type="button"
                       onClick={() => onAskAiFix(item)}
                       className="shrink-0 rounded border border-border px-1.5 py-0.5 text-xs text-fg hover:bg-sunken"
                     >
-                      AI 修复建议
+                      {tr('AI 修复建议', 'Ask AI Fix')}
                     </button>
                   )}
                 </div>

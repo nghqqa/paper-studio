@@ -1,3 +1,4 @@
+import { getLocale, type Locale } from '@/lib/i18n'
 import { postSse, req, type SseOptions } from './net'
 
 /** 论文 AI 修改提案 API（v0.4）。生成/列表/状态流转；落地在编辑器（前端事务 / Word 插件桥）。 */
@@ -77,6 +78,22 @@ export const PROPOSAL_ACTION_LABELS: Record<ProposalAction, string> = {
   custom: '自定义',
 }
 
+export const PROPOSAL_ACTION_LABELS_EN: Record<ProposalAction, string> = {
+  polish: 'Polish',
+  deai: 'De-AI',
+  writing: 'Write',
+  academic: 'Academic',
+  condense: 'Condense',
+  expand: 'Expand',
+  translate_en: 'ZH → EN',
+  translate_zh: 'EN → ZH',
+  custom: 'Custom',
+}
+
+export function proposalActionLabel(action: ProposalAction, locale: Locale = getLocale()): string {
+  return locale === 'en' ? PROPOSAL_ACTION_LABELS_EN[action] : PROPOSAL_ACTION_LABELS[action]
+}
+
 export const PROPOSAL_STATUS_LABELS: Record<ProposalStatus, string> = {
   generating: '生成中',
   pending: '待审阅',
@@ -87,12 +104,38 @@ export const PROPOSAL_STATUS_LABELS: Record<ProposalStatus, string> = {
   undone: '已撤销',
 }
 
+export const PROPOSAL_STATUS_LABELS_EN: Record<ProposalStatus, string> = {
+  generating: 'Generating',
+  pending: 'Pending',
+  applied: 'Applied',
+  rejected: 'Rejected',
+  stale: 'Stale',
+  failed: 'Failed',
+  undone: 'Undone',
+}
+
+export function proposalStatusLabel(status: ProposalStatus, locale: Locale = getLocale()): string {
+  return locale === 'en' ? PROPOSAL_STATUS_LABELS_EN[status] : PROPOSAL_STATUS_LABELS[status]
+}
+
 export const PROTECTION_LABELS: Record<string, string> = {
   numbers: '数值改动',
   units: '单位改动',
   citations: '引用键改动',
   math: '公式改动',
   refs: 'ref/label 改动',
+}
+
+export const PROTECTION_LABELS_EN: Record<string, string> = {
+  numbers: 'numbers changed',
+  units: 'units changed',
+  citations: 'citation keys changed',
+  math: 'equations changed',
+  refs: 'ref/label changed',
+}
+
+export function protectionLabel(flag: string, locale: Locale = getLocale()): string {
+  return (locale === 'en' ? PROTECTION_LABELS_EN[flag] : PROTECTION_LABELS[flag]) ?? flag
 }
 
 export interface AiDisclosureSummary {

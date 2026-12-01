@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Segmented } from '@/components/ui/segmented'
+import { useI18n } from '@/lib/i18n'
 import { useStudio } from '@/store'
 import type { Org } from '@/types/account'
 import type { RegistrationMode } from '@/types/org'
@@ -14,13 +15,8 @@ export interface OrgPanelProps {
   onSaveName(name: string): Promise<boolean>
 }
 
-const REG_MODE_OPTIONS: { value: RegistrationMode; label: string; 'data-testid': string }[] = [
-  { value: 'open', label: '开放注册', 'data-testid': 'reg-mode-open' },
-  { value: 'invite_only', label: '仅限邀请', 'data-testid': 'reg-mode-invite_only' },
-  { value: 'closed', label: '关闭自助注册', 'data-testid': 'reg-mode-closed' },
-]
-
 export function OrgPanel({ org, orgUnavailable, onSaveName }: OrgPanelProps) {
+  const { tr } = useI18n()
   const uid = useId()
   const authStatus = useStudio((s) => s.authStatus)
   const settings = useStudio((s) => s.orgSettings)
@@ -28,6 +24,12 @@ export function OrgPanel({ org, orgUnavailable, onSaveName }: OrgPanelProps) {
   const saving = useStudio((s) => s.orgSettingsSaving)
   const loadOrgSettings = useStudio((s) => s.loadOrgSettings)
   const saveOrgSettings = useStudio((s) => s.saveOrgSettings)
+
+  const regModeOptions: { value: RegistrationMode; label: string; 'data-testid': string }[] = [
+    { value: 'open', label: tr('开放注册', 'Open'), 'data-testid': 'reg-mode-open' },
+    { value: 'invite_only', label: tr('仅限邀请', 'Invite Only'), 'data-testid': 'reg-mode-invite_only' },
+    { value: 'closed', label: tr('关闭自助注册', 'Closed'), 'data-testid': 'reg-mode-closed' },
+  ]
 
   useEffect(() => {
     if (authStatus === 'authed' && !orgUnavailable && settings === null) {
@@ -73,33 +75,33 @@ export function OrgPanel({ org, orgUnavailable, onSaveName }: OrgPanelProps) {
   return (
     <div className="grid gap-6" data-testid="admin-org-panel">
       <section className="grid gap-2">
-        <h3 className="text-sm font-semibold">团队或机构名称</h3>
+        <h3 className="text-sm font-semibold">{tr('团队或机构名称', 'Team or Organization Name')}</h3>
         <OrgForm key={org?.name ?? ''} org={org} unavailable={orgUnavailable} onSave={onSaveName} />
       </section>
 
       {authStatus !== 'off' && !orgUnavailable && !settingsUnavailable && (
         <section className="grid gap-3 border-t border-border pt-5" data-testid="admin-registration-section">
           <div>
-            <h3 className="text-sm font-semibold text-fg-strong">注册访问控制</h3>
+            <h3 className="text-sm font-semibold text-fg-strong">{tr('注册访问控制', 'Registration Access Control')}</h3>
             <p className="mt-1 text-xs text-fg-muted">
-              控制公网部署时谁可以注册新账号；受邀邮箱仍可凭成员邀请加入项目。
+              {tr('控制公网部署时谁可以注册新账号；受邀邮箱仍可凭成员邀请加入项目。', 'Control who can create accounts on public deployments. Invited emails can always join projects via member invites.')}
             </p>
           </div>
           <form onSubmit={(e) => void onSaveReg(e)} className="grid gap-4">
             <div className="grid gap-1.5">
-              <span className="text-xs font-medium text-fg">注册策略</span>
+              <span className="text-xs font-medium text-fg">{tr('注册策略', 'Registration Policy')}</span>
               <Segmented
                 value={mode}
                 onValueChange={setMode}
-                options={REG_MODE_OPTIONS}
-                aria-label="注册策略"
+                options={regModeOptions}
+                aria-label={tr('注册策略', 'Registration Policy')}
                 size="sm"
               />
             </div>
 
             {mode === 'invite_only' && (
               <div className="grid gap-1.5">
-                <Label htmlFor={`${uid}-invite-code`}>站点邀请码</Label>
+                <Label htmlFor={`${uid}-invite-code`}>{tr('站点邀请码', 'Site Invite Code')}</Label>
                 <div className="flex flex-wrap items-center gap-2">
                   <Input
                     id={`${uid}-invite-code`}
@@ -108,8 +110,8 @@ export function OrgPanel({ org, orgUnavailable, onSaveName }: OrgPanelProps) {
                     value={inviteCode}
                     placeholder={
                       reg?.has_invite_code && !clearInviteCode
-                        ? `已配置（${reg.invite_code_hint}），留空保持不变`
-                        : '输入新邀请码（如 LAB-2026）'
+                        ? tr(`已配置（${reg.invite_code_hint}），留空保持不变`, `Configured (${reg.invite_code_hint}), leave blank to keep`)
+                        : tr('输入新邀请码（如 LAB-2026）', 'Enter new invite code (e.g., LAB-2026)')
                     }
                     onChange={(e) => {
                       setInviteCode(e.target.value)
@@ -129,23 +131,23 @@ export function OrgPanel({ org, orgUnavailable, onSaveName }: OrgPanelProps) {
                       }}
                       data-testid="reg-clear-invite"
                     >
-                      清除邀请码
+                      {tr('清除邀请码', 'Clear Code')}
                     </Button>
                   )}
                 </div>
                 {clearInviteCode && (
-                  <p className="text-xs text-warn-fg">保存后将清空当前邀请码，届时仅限管理员后台预先邀请的邮箱可注册。</p>
+                  <p className="text-xs text-warn-fg">{tr('保存后将清空当前邀请码，届时仅限管理员后台预先邀请的邮箱可注册。', 'Saving will clear the site code; only pre-invited project emails will be able to register.')}</p>
                 )}
               </div>
             )}
 
             <div className="grid gap-1.5">
-              <Label htmlFor={`${uid}-allowed-domains`}>允许注册的邮箱域名白名单（可选，逗号分隔）</Label>
+              <Label htmlFor={`${uid}-allowed-domains`}>{tr('允许注册的邮箱域名白名单（可选，逗号分隔）', 'Allowed Email Domains (optional, comma-separated)')}</Label>
               <Input
                 id={`${uid}-allowed-domains`}
                 type="text"
                 value={domainsText}
-                placeholder="例：edu.cn, tsinghua.edu.cn（留空表示不限制域名）"
+                placeholder={tr('例：edu.cn, tsinghua.edu.cn（留空表示不限制域名）', 'e.g., university.edu, lab.org (leave blank for any domain)')}
                 onChange={(e) => setDomainsText(e.target.value)}
                 data-testid="reg-allowed-domains"
               />
@@ -153,7 +155,7 @@ export function OrgPanel({ org, orgUnavailable, onSaveName }: OrgPanelProps) {
 
             <div>
               <Button type="submit" variant="outline" disabled={saving} data-testid="reg-save">
-                {saving ? '保存中…' : '保存注册策略'}
+                {saving ? tr('保存中…', 'Saving…') : tr('保存注册策略', 'Save Policy')}
               </Button>
             </div>
           </form>
@@ -161,7 +163,7 @@ export function OrgPanel({ org, orgUnavailable, onSaveName }: OrgPanelProps) {
       )}
 
       <p className="text-sm leading-6 text-fg-muted">
-        论文项目可分别邀请合作者，并设置编辑、审阅或只读权限。成员的展示头衔不会自动改变项目权限。
+        {tr('论文项目可分别邀请合作者，并设置编辑、审阅或只读权限。成员的展示头衔不会自动改变项目权限。', 'Each paper manages its own collaborators with editor, reviewer, or viewer roles. Display titles do not alter project permissions.')}
       </p>
     </div>
   )

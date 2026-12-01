@@ -9,6 +9,7 @@ import { drawSelection, EditorView as EV, EditorView, highlightActiveLine, keyma
 import { applyToView, type AnchorLike, locateAnchor, revertInView } from '@/components/paper/proposalApply'
 import type { GlossaryEntry } from '@/lib/api/glossary'
 import type { LatexDiagnostic, LatexFileInfo } from '@/lib/api/latex'
+import { tr } from '@/lib/i18n'
 import { type CiteCandidate, makeCiteSource, makeRefSource } from '../citeCompletions'
 import {
   computeWholeDocStats,
@@ -261,7 +262,9 @@ export function useLatexEditorState({
           onLocateFlashRef.current('')
         } else {
           onLocateFlashRef.current(
-            loc.reason === 'ambiguous' ? '定位：原文出现多处且无法消歧' : '定位：原文已变化（找不到该段）',
+            loc.reason === 'ambiguous'
+              ? tr('定位：原文出现多处且无法消歧', 'Locate: multiple matches found, cannot disambiguate')
+              : tr('定位：原文已变化（找不到该段）', 'Locate: source text has changed (segment not found)'),
           )
         }
       }

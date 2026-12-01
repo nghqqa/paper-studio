@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
 import { Field, FieldControl, FieldDescription, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
+import { useI18n } from '@/lib/i18n'
 import { useStudio } from '@/store'
 
 /**
@@ -13,6 +14,7 @@ import { useStudio } from '@/store'
  * api_key 只写不读（回显只有尾号提示）；留空 = 保留已存 Key。
  */
 export function UserAiPanel() {
+  const { tr } = useI18n()
   const authStatus = useStudio((s) => s.authStatus)
   const toast = useStudio((s) => s.toast)
 
@@ -38,7 +40,7 @@ export function UserAiPanel() {
       setEffective(r.effective)
       setError('')
     } catch (e) {
-      setError(e instanceof Error ? e.message : '加载失败')
+      setError(e instanceof Error ? e.message : tr('加载失败', 'Failed to load'))
     } finally {
       setLoading(false)
     }
@@ -53,7 +55,11 @@ export function UserAiPanel() {
   if (authStatus === 'off') {
     return (
       <section data-testid="user-ai-panel" className="max-w-form">
-        <EmptyState icon={Bot} title="账号系统未启用" reason="本部署未开启账号系统（PATENT_STUDIO_AUTH=off），AI 接入按机构配置或环境变量生效。" />
+        <EmptyState
+          icon={Bot}
+          title={tr('账号系统未启用', 'Authentication Disabled')}
+          reason={tr('本部署未开启账号系统（PATENT_STUDIO_AUTH=off），AI 接入按机构配置或环境变量生效。', 'Authentication is disabled on this server (AUTH=off); AI routing follows team or environment settings.')}
+        />
       </section>
     )
   }
@@ -70,15 +76,15 @@ export function UserAiPanel() {
     e.preventDefault()
     const trimmedUrl = baseUrl.trim()
     if (!/^https?:\/\//i.test(trimmedUrl)) {
-      setError('接口地址必须以 http:// 或 https:// 开头')
+      setError(tr('接口地址必须以 http:// 或 https:// 开头', 'Base URL must start with http:// or https://'))
       return
     }
     if (!modelInteractive.trim()) {
-      setError('请填写交互模型名（如 deepseek-chat、gpt-4o-mini）')
+      setError(tr('请填写交互模型名（如 deepseek-chat、gpt-4o-mini）', 'Please enter an interactive model name (e.g., deepseek-chat, gpt-4o-mini)'))
       return
     }
     if (!apiKey.trim() && !(provider?.has_api_key)) {
-      setError('请填写 API Key（已配置时留空表示保留原 Key）')
+      setError(tr('请填写 API Key（已配置时留空表示保留原 Key）', 'Please enter an API Key (leave blank to keep existing key once saved)'))
       return
     }
     setSaving(true)
@@ -94,10 +100,10 @@ export function UserAiPanel() {
       applyMasked(r.provider)
       setApiKey('')
       setEffective('user')
-      toast('AI 接入已保存', 'success')
+      toast(tr('AI 接入已保存', 'AI provider saved'), 'success')
       await refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : '保存失败')
+      setError(err instanceof Error ? err.message : tr('保存失败', 'Failed to save'))
     } finally {
       setSaving(false)
     }
@@ -109,29 +115,31 @@ export function UserAiPanel() {
       await aiApi.clearMyProvider()
       applyMasked(null)
       setApiKey('')
-      toast('已清除自己的接入' + (orgFallback ? '，回退机构配置' : ''))
+      toast(tr('已清除自己的接入' + (orgFallback ? '，回退机构配置' : ''), 'Cleared personal AI provider' + (orgFallback ? '; falling back to team default' : '')))
       await refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : '清除失败')
+      setError(err instanceof Error ? err.message : tr('清除失败', 'Failed to clear'))
     }
   }
 
-  const effectiveLabel = effective === 'user' ? '你的接入' : effective === 'org' ? '机构接入' : '未配置'
+  const effectiveLabel = effective === 'user' ? tr('你的接入', 'Your Key') : effective === 'org' ? tr('机构接入', 'Team Default') : tr('未配置', 'Not Configured')
 
   return (
     <section data-testid="user-ai-panel" aria-busy={loading} className="grid max-w-form gap-5">
       <div>
-        <h2 className="text-sm font-semibold">我的模型接入</h2>
+        <h2 className="text-sm font-semibold">{tr('我的模型接入', 'My Model Provider')}</h2>
         <p className="mt-1 text-xs text-fg-muted">
-          配置 OpenAI 兼容接口（/v1/chat/completions）。论文助手的生成/精读、文献 AI 补全、论文润色优先走你自己的接入；
-          未配置时回退机构配置。API Key 只保存在服务器、任何页面都不回显明文。
+          {tr(
+            '配置 OpenAI 兼容接口（/v1/chat/completions）。论文助手的生成/精读、文献 AI 补全、论文润色优先走你自己的接入；未配置时回退机构配置。API Key 只保存在服务器、任何页面都不回显明文。',
+            'Configure an OpenAI-compatible endpoint (/v1/chat/completions). Writing assistance, literature Q&A, and polishing prioritize your personal key and fall back to the team default when unset. API keys are stored encrypted on the server and never echoed in plaintext.',
+          )}
         </p>
       </div>
 
       <div className="flex items-center gap-2 rounded-md border bg-panel px-2.5 py-2 text-xs" data-testid="user-ai-effective">
-        <span className="text-fg-muted">当前生效</span>
+        <span className="text-fg-muted">{tr('当前生效', 'Active')}</span>
         <span className={effective === 'none' ? 'text-warning-foreground' : 'font-medium text-ok'}>
-          {loading ? '读取中…' : effectiveLabel}
+          {loading ? tr('读取中…', 'Loading…') : effectiveLabel}
         </span>
         {effective === 'org' && orgFallback && (
           <span className="min-w-0 truncate text-fg-muted">
@@ -142,7 +150,7 @@ export function UserAiPanel() {
 
       <form className="grid gap-3" onSubmit={(e) => void onSave(e)} noValidate>
         <Field>
-          <FieldLabel>接口地址（base_url）</FieldLabel>
+          <FieldLabel>{tr('接口地址（base_url）', 'Base URL (base_url)')}</FieldLabel>
           <FieldControl>
             <Input
               className="font-mono text-xs"
@@ -152,7 +160,7 @@ export function UserAiPanel() {
               data-testid="user-ai-base-url"
             />
           </FieldControl>
-          <FieldDescription>OpenAI 兼容服务的根地址（到 /v1）。</FieldDescription>
+          <FieldDescription>{tr('OpenAI 兼容服务的根地址（到 /v1）。', 'Root URL of your OpenAI-compatible service (ending in /v1).')}</FieldDescription>
         </Field>
         <Field>
           <FieldLabel>API Key</FieldLabel>
@@ -160,20 +168,20 @@ export function UserAiPanel() {
             <Input
               type="password"
               className="font-mono text-xs"
-              placeholder={provider?.has_api_key ? '留空 = 保留已存 Key' : 'sk-…'}
+              placeholder={provider?.has_api_key ? tr('留空 = 保留已存 Key', 'Leave blank to keep existing key') : 'sk-…'}
               value={apiKey}
               onChange={(e) => setApiKey(e.target.value)}
               data-testid="user-ai-key"
             />
           </FieldControl>
-          {provider?.has_api_key && <FieldDescription>已存 Key 尾号 {provider.api_key_hint}。</FieldDescription>}
+          {provider?.has_api_key && <FieldDescription>{tr(`已存 Key 尾号 ${provider.api_key_hint}。`, `Saved key ending in ${provider.api_key_hint}.`)}</FieldDescription>}
         </Field>
         <Field>
-          <FieldLabel>交互模型（必填）</FieldLabel>
+          <FieldLabel>{tr('交互模型（必填）', 'Interactive Model (required)')}</FieldLabel>
           <FieldControl>
             <Input
               className="font-mono text-xs"
-              placeholder="如 deepseek-chat / gpt-4o-mini"
+              placeholder={tr('如 deepseek-chat / gpt-4o-mini', 'e.g., deepseek-chat / gpt-4o-mini')}
               value={modelInteractive}
               onChange={(e) => setModelInteractive(e.target.value)}
               data-testid="user-ai-model"
@@ -182,13 +190,13 @@ export function UserAiPanel() {
         </Field>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field>
-            <FieldLabel>重模型（选填）</FieldLabel>
+            <FieldLabel>{tr('重模型（选填）', 'Heavy Model (optional)')}</FieldLabel>
             <FieldControl>
               <Input className="font-mono text-xs" value={modelHeavy} onChange={(e) => setModelHeavy(e.target.value)} data-testid="user-ai-model-heavy" />
             </FieldControl>
           </Field>
           <Field>
-            <FieldLabel>备用模型（选填）</FieldLabel>
+            <FieldLabel>{tr('备用模型（选填）', 'Fallback Model (optional)')}</FieldLabel>
             <FieldControl>
               <Input className="font-mono text-xs" value={modelFallback} onChange={(e) => setModelFallback(e.target.value)} data-testid="user-ai-model-fallback" />
             </FieldControl>
@@ -202,21 +210,21 @@ export function UserAiPanel() {
           )}
           <Button type="submit" disabled={saving} data-testid="user-ai-save">
             <Check aria-hidden />
-            {saving ? '保存中…' : '保存接入'}
+            {saving ? tr('保存中…', 'Saving…') : tr('保存接入', 'Save Provider')}
           </Button>
           {provider?.has_api_key && !confirmClear && (
             <Button type="button" variant="ghost" className="text-fg-muted hover:text-danger-fg" onClick={() => setConfirmClear(true)} data-testid="user-ai-clear">
-              <Trash2 aria-hidden /> 清除自己的接入
+              <Trash2 aria-hidden /> {tr('清除自己的接入', 'Clear My Key')}
             </Button>
           )}
           {confirmClear && (
-            <span className="flex items-center gap-1 text-xs" role="group" aria-label="确认清除自己的 AI 接入">
-              <span className="text-danger-fg">清除后回退机构配置，确认？</span>
+            <span className="flex items-center gap-1 text-xs" role="group" aria-label={tr('确认清除自己的 AI 接入', 'Confirm clearing personal AI provider')}>
+              <span className="text-danger-fg">{tr('清除后回退机构配置，确认？', 'Revert to team configuration?')}</span>
               <Button type="button" variant="danger" size="sm" onClick={() => void onClear()} data-testid="user-ai-clear-confirm">
-                确认
+                {tr('确认', 'Confirm')}
               </Button>
               <Button type="button" variant="ghost" size="sm" onClick={() => setConfirmClear(false)}>
-                取消
+                {tr('取消', 'Cancel')}
               </Button>
             </span>
           )}

@@ -1,3 +1,5 @@
+import { tr } from '@/lib/i18n'
+
 export interface ErrorDetail {
   kind: string
   message: string
@@ -53,7 +55,12 @@ function toastNetFailure() {
   if (now - lastNetToastAt < 3000) return
   lastNetToastAt = now
   const offline = typeof navigator !== 'undefined' && navigator.onLine === false
-  void import('@/store').then((m) => m.useStudio.getState().toast(offline ? '网络已离线，操作未发送' : '网络不可用，请检查连接', 'error'))
+  void import('@/store').then((m) =>
+    m.useStudio.getState().toast(
+      offline ? tr('网络已离线，操作未发送', 'Network offline, request not sent') : tr('网络不可用，请检查连接', 'Network unavailable, check connection'),
+      'error',
+    ),
+  )
 }
 
 export async function netFetch(url: string, init?: RequestInit): Promise<Response> {
@@ -90,7 +97,7 @@ export async function req<T>(url: string, init?: ReqInit): Promise<T> {
     return await handle<T>(r, { expireOn401 })
   } catch (e) {
     if (e instanceof DOMException && e.name === 'TimeoutError') {
-      throw new ApiError(0, '请求超时，请检查网络后重试')
+      throw new ApiError(0, tr('请求超时，请检查网络后重试', 'Request timed out, please retry'))
     }
     throw e
   }
@@ -112,6 +119,26 @@ const STATUS_ZH: Record<number, string> = {
   503: '服务暂不可用，请稍后再试',
 }
 
+const STATUS_EN: Record<number, string> = {
+  400: 'Invalid request',
+  401: 'Not signed in or session expired',
+  403: 'Permission denied',
+  404: 'Resource not found',
+  405: 'Method not allowed',
+  409: 'Conflict detected, please refresh and retry',
+  410: 'Link expired or revoked',
+  413: 'Request payload too large',
+  422: 'Validation failed',
+  429: 'Too many requests, please try again later',
+  500: 'Server error',
+  502: 'Bad gateway, please try again later',
+  503: 'Service temporarily unavailable',
+}
+
+function statusFallback(status: number): string | undefined {
+  return tr(STATUS_ZH[status] ?? '', STATUS_EN[status] ?? '') || undefined
+}
+
 function pydanticDetailText(detail: unknown[]): string | null {
   const parts = detail.map((d) => {
     if (typeof d !== 'object' || d === null) return null
@@ -119,17 +146,17 @@ function pydanticDetailText(detail: unknown[]): string | null {
     if (typeof msg !== 'string' || !msg) return null
     const loc = (d as { loc?: unknown }).loc
     const field = Array.isArray(loc) && typeof loc.at(-1) === 'string' ? String(loc.at(-1)) : ''
-    const zh = /not a valid email/i.test(msg)
-      ? '邮箱格式无效'
+    const localized = /not a valid email/i.test(msg)
+      ? tr('邮箱格式无效', 'Invalid email address')
       : /field required/i.test(msg)
-        ? '缺少必填字段'
+        ? tr('缺少必填字段', 'Required field missing')
         : /at least (\d+) characters?/i.test(msg)
-          ? `至少 ${msg.match(/at least (\d+) characters?/i)?.[1]} 个字符`
+          ? tr(`至少 ${msg.match(/at least (\d+) characters?/i)?.[1]} 个字符`, `At least ${msg.match(/at least (\d+) characters?/i)?.[1]} characters`)
           : msg
-    return field && field !== 'body' ? `${field}：${zh}` : zh
+    return field && field !== 'body' ? `${field}${tr('：', ': ')}${localized}` : localized
   })
   const ok = parts.filter((p): p is string => Boolean(p))
-  return ok.length ? ok.join('；') : null
+  return ok.length ? ok.join(tr('；', '; ')) : null
 }
 
 export async function handle<T>(r: Response, opts?: { expireOn401?: boolean }): Promise<T> {
@@ -137,7 +164,7 @@ export async function handle<T>(r: Response, opts?: { expireOn401?: boolean }): 
     if (r.status === 401 && opts?.expireOn401 !== false) {
       void import('@/store').then((m) => m.useStudio.getState().expireSession())
     }
-    let msg = STATUS_ZH[r.status] ?? r.statusText
+    let msg = statusFallback(r.status) ?? r.statusText
     let detail: ErrorDetail | null = null
     try {
       const j = (await r.json()) as { detail?: unknown }
@@ -146,7 +173,7 @@ export async function handle<T>(r: Response, opts?: { expireOn401?: boolean }): 
         detail = j.detail
         msg = detail.message
       } else if (Array.isArray(j.detail)) {
-        msg = pydanticDetailText(j.detail) ?? STATUS_ZH[r.status] ?? r.statusText
+        msg = pydanticDetailText(j.detail) ?? statusFallback(r.status) ?? r.statusText
       } else if (j.detail) msg = JSON.stringify(j.detail)
     } catch {
       /* ignore */
@@ -180,7 +207,7 @@ export async function postSse<T>(url: string, body: unknown, opts: SseOptions = 
     })
   } catch (e) {
     if (e instanceof DOMException && e.name === 'TimeoutError') {
-      throw new ApiError(0, '请求超时，请检查网络后重试')
+      throw new ApiError(0, tr('请求超时，请检查网络后重试', 'Request timed out, please retry'))
     }
     throw e
   }
@@ -217,12 +244,12 @@ export async function postSse<T>(url: string, body: unknown, opts: SseOptions = 
       if (chunk) onDelta?.(chunk)
     } else if (evName === 'done') {
       if (parsed === null) {
-        errMsg = '流式响应结果解析失败'
+        errMsg = tr('流式响应结果解析失败', 'Failed to parse stream response')
       } else {
         donePayload = parsed as T
       }
     } else if (evName === 'error') {
-      errMsg = typeof parsed?.message === 'string' ? parsed.message : raw || '生成失败'
+      errMsg = typeof parsed?.message === 'string' ? parsed.message : raw || tr('生成失败', 'Generation failed')
     }
   }
   try {
@@ -243,12 +270,12 @@ export async function postSse<T>(url: string, body: unknown, opts: SseOptions = 
       if (errMsg) throw new ApiError(502, errMsg)
     }
     if (donePayload === undefined) {
-      throw new ApiError(502, '流式响应未完整结束')
+      throw new ApiError(502, tr('流式响应未完整结束', 'Stream ended unexpectedly'))
     }
     return donePayload
   } catch (e) {
     if (e instanceof DOMException && e.name === 'TimeoutError') {
-      throw new ApiError(0, '请求超时，请检查网络后重试')
+      throw new ApiError(0, tr('请求超时，请检查网络后重试', 'Request timed out, please retry'))
     }
     throw e
   } finally {

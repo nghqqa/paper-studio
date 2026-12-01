@@ -12,6 +12,7 @@ import type { PDFDocumentProxy } from 'pdfjs-dist'
 import { Loader2, RotateCw } from 'lucide-react'
 import { pdfDocumentOptions } from '@/lib/pdfjs'
 import { withFetchTimeout } from '@/lib/api'
+import { useI18n } from '@/lib/i18n'
 import { FOCUS_RING_INSET, cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { extractPageTexts, findMatches, highlightHtml } from './pdfFind'
@@ -57,6 +58,7 @@ export default function LatexPdfViewer({
   stale = false,
   className,
 }: LatexPdfViewerProps) {
+  const { tr } = useI18n()
   const scroller = useRef<HTMLDivElement>(null)
   const findInputRef = useRef<HTMLInputElement>(null)
   const [box, setBox] = useState({ w: 600, h: 800 })
@@ -550,7 +552,7 @@ export default function LatexPdfViewer({
         ref={scroller}
         onScroll={onScroll}
         role="region"
-        aria-label="PDF 预览正文"
+        aria-label={tr('PDF 预览正文', 'PDF preview content')}
         tabIndex={0}
         className={cn(
           'relative min-h-0 flex-1 overflow-y-auto p-3',
@@ -597,7 +599,7 @@ export default function LatexPdfViewer({
         )}
         {effectiveFailed && (
           <div className="my-6 flex flex-col items-center gap-2" role="alert" data-testid="latex-pdf-error">
-            <p className="text-xs text-danger-fg">PDF 加载失败</p>
+            <p className="text-xs text-danger-fg">{tr('PDF 加载失败', 'Failed to load PDF')}</p>
             <Button
               variant="ghost"
               size="sm"
@@ -608,7 +610,7 @@ export default function LatexPdfViewer({
               data-testid="latex-pdf-retry"
             >
               <RotateCw aria-hidden className="size-3.5" />
-              重试
+              {tr('重试', 'Retry')}
             </Button>
           </div>
         )}

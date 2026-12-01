@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { latexApi } from '@/lib/api/latex'
+import { useI18n } from '@/lib/i18n'
 
 function deriveStem(file: File | null): string {
   if (!file) return `fig-${Math.floor(Date.now() / 1000)}`
@@ -40,6 +41,7 @@ export function PasteImageDialog({
   onUploaded: () => void
   onInsert: (snippet: string) => void
 }) {
+  const { tr } = useI18n()
   const [file, setFile] = useState<File | null>(initialFile)
   const [stem, setStem] = useState('')
   const [caption, setCaption] = useState('')
@@ -101,10 +103,13 @@ export function PasteImageDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-1.5 text-sm">
             <ImagePlus aria-hidden className="size-4 text-primary" />
-            上传插图并插入 figure 环境
+            {tr('上传插图并插入 figure 环境', 'Upload Image & Insert Figure')}
           </DialogTitle>
           <p className="text-xs text-fg-muted">
-            图片将上传至工程 {relPath} 并自动在光标处生成可编译的 LaTeX 插图代码。
+            {tr(
+              `图片将上传至工程 ${relPath} 并自动在光标处生成可编译的 LaTeX 插图代码。`,
+              `Uploads to ${relPath} and inserts a compilable LaTeX figure environment at the cursor.`,
+            )}
           </p>
         </DialogHeader>
 
@@ -112,7 +117,7 @@ export function PasteImageDialog({
           <div className="flex items-center gap-2">
             <label className="inline-flex cursor-pointer items-center gap-1 rounded border border-border bg-panel px-2 py-1 hover:bg-hover">
               <Upload aria-hidden className="size-3.5" />
-              {file ? '更换图片' : '选择本地图片'}
+              {file ? tr('更换图片', 'Replace image') : tr('选择本地图片', 'Choose image')}
               <input
                 type="file"
                 accept="image/png,image/jpeg,image/webp,image/svg+xml,application/pdf"
@@ -128,17 +133,21 @@ export function PasteImageDialog({
                 }}
               />
             </label>
-            <span className="truncate text-fg-muted">{file ? `${file.name} (${Math.max(1, Math.round(file.size / 1024))} KB)` : '未选择文件（亦可在编辑器中 Ctrl+V 粘贴截图）'}</span>
+            <span className="truncate text-fg-muted">
+              {file
+                ? `${file.name} (${Math.max(1, Math.round(file.size / 1024))} KB)`
+                : tr('未选择文件（亦可在编辑器中 Ctrl+V 粘贴截图）', 'No file chosen (you can also paste Ctrl+V in the editor)')}
+            </span>
           </div>
 
           {previewUrl && (
             <div className="flex max-h-40 justify-center overflow-hidden rounded border border-border bg-panel p-1.5">
-              <img src={previewUrl} alt="待插入图片预览" className="max-h-36 object-contain" />
+              <img src={previewUrl} alt={tr('待插入图片预览', 'Image preview')} className="max-h-36 object-contain" />
             </div>
           )}
 
           <div>
-            <label htmlFor="paste-img-stem" className="mb-1 block text-fg-muted">保存文件名（figures/&lt;名称&gt;.{ext}）</label>
+            <label htmlFor="paste-img-stem" className="mb-1 block text-fg-muted">{tr(`保存文件名（figures/<名称>.${ext}）`, `Filename (figures/<name>.${ext})`)}</label>
             <Input
               id="paste-img-stem"
               size="sm"
@@ -149,34 +158,34 @@ export function PasteImageDialog({
             {exists && (
               <label className="mt-1 flex cursor-pointer items-center gap-1.5 text-warn-fg">
                 <input type="checkbox" checked={overwrite} onChange={(e) => setOverwrite(e.target.checked)} />
-                <span>目标路径 {relPath} 已存在，勾选以覆盖</span>
+                <span>{tr(`目标路径 ${relPath} 已存在，勾选以覆盖`, `${relPath} already exists — check to overwrite`)}</span>
               </label>
             )}
           </div>
 
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <label htmlFor="paste-img-cap" className="mb-1 block text-fg-muted">图注（\\caption）</label>
+              <label htmlFor="paste-img-cap" className="mb-1 block text-fg-muted">{tr('图注（\\\\caption）', 'Caption (\\caption)')}</label>
               <Input id="paste-img-cap" size="sm" value={caption} placeholder={cleanStem} onChange={(e) => setCaption(e.target.value)} />
             </div>
             <div>
-              <label htmlFor="paste-img-lbl" className="mb-1 block text-fg-muted">标签（\\label）</label>
+              <label htmlFor="paste-img-lbl" className="mb-1 block text-fg-muted">{tr('标签（\\\\label）', 'Label (\\label)')}</label>
               <Input id="paste-img-lbl" size="sm" value={label} onChange={(e) => setLabel(e.target.value)} />
             </div>
           </div>
 
           <div>
-            <label htmlFor="paste-img-width" className="mb-1 block text-fg-muted">排版宽度</label>
+            <label htmlFor="paste-img-width" className="mb-1 block text-fg-muted">{tr('排版宽度', 'Width')}</label>
             <select
               id="paste-img-width"
               value={width}
               onChange={(e) => setWidth(e.target.value)}
               className="h-sm w-full rounded border border-border bg-panel px-2 text-xs"
             >
-              <option value="0.8\\linewidth">0.8\linewidth（单栏常用）</option>
-              <option value="\\linewidth">\linewidth（满栏宽）</option>
-              <option value="0.6\\linewidth">0.6\linewidth（紧凑）</option>
-              <option value="0.45\\textwidth">0.45\textwidth（并排子图）</option>
+              <option value="0.8\\linewidth">{tr('0.8\\linewidth（单栏常用）', '0.8\\linewidth (Single-column)')}</option>
+              <option value="\\linewidth">{tr('\\linewidth（满栏宽）', '\\linewidth (Full width)')}</option>
+              <option value="0.6\\linewidth">{tr('0.6\\linewidth（紧凑）', '0.6\\linewidth (Compact)')}</option>
+              <option value="0.45\\textwidth">{tr('0.45\\textwidth（并排子图）', '0.45\\textwidth (Side-by-side)')}</option>
             </select>
           </div>
         </div>
@@ -185,7 +194,7 @@ export function PasteImageDialog({
 
         <DialogFooter>
           <Button type="button" variant="outline" size="sm" onClick={() => onOpenChange(false)} disabled={busy}>
-            取消
+            {tr('取消', 'Cancel')}
           </Button>
           <Button
             type="button"
@@ -195,7 +204,7 @@ export function PasteImageDialog({
             data-testid="paste-image-confirm"
           >
             {busy && <Loader2 aria-hidden className="size-3.5 animate-spin" />}
-            上传并插入光标
+            {tr('上传并插入光标', 'Upload & Insert')}
           </Button>
         </DialogFooter>
       </DialogContent>

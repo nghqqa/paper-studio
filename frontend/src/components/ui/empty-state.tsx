@@ -1,6 +1,7 @@
 import * as React from 'react'
 import { motion, useReducedMotion } from 'motion/react'
 import type { LucideIcon } from 'lucide-react'
+import { getLocale, tr, useI18n, type Locale } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 
 /**
@@ -10,6 +11,9 @@ import { cn } from '@/lib/utils'
  */
 /** 501 / 未落地单元统一标题（EmptyState title 与内联提示共用） */
 export const NOT_IMPLEMENTED_TITLE = '功能开发中'
+export function notImplementedTitle(locale: Locale = getLocale()): string {
+  return tr(NOT_IMPLEMENTED_TITLE, 'Feature in development', locale)
+}
 
 export interface EmptyStateProps extends React.ComponentProps<'div'> {
   icon?: LucideIcon
@@ -24,7 +28,9 @@ export interface EmptyStateProps extends React.ComponentProps<'div'> {
 }
 
 function EmptyState({ className, icon: Icon, illustration, title, reason, action, size = 'md', ...props }: EmptyStateProps) {
+  const { tr } = useI18n()
   const reduce = useReducedMotion()
+  const resolvedTitle = title === NOT_IMPLEMENTED_TITLE ? tr(NOT_IMPLEMENTED_TITLE, 'Feature in development') : title
   // motion 与 HTML 同名事件签名冲突（onDrag/onAnimationStart 等）——剥离后再展开
   const { onDrag, onDragStart, onDragEnd, onAnimationStart, onAnimationEnd, onAnimationIteration, ...rest } = props
   return (
@@ -57,7 +63,7 @@ function EmptyState({ className, icon: Icon, illustration, title, reason, action
           <Icon className={size === 'md' ? 'size-8' : 'size-5'} strokeWidth={1.5} />
         </span>
       )}
-      <div className={cn('font-medium text-fg-strong', size === 'md' ? 'text-lg' : 'text-sm')} data-slot="empty-state-title">{title}</div>
+      <div className={cn('font-medium text-fg-strong', size === 'md' ? 'text-lg' : 'text-sm')} data-slot="empty-state-title">{resolvedTitle}</div>
       {reason && <div className={cn('max-w-form-col text-fg-muted', size === 'md' ? 'text-base' : 'text-xs')} data-slot="empty-state-reason">{reason}</div>}
       {action && <div className="mt-2" data-slot="empty-state-action">{action}</div>}
     </motion.div>

@@ -2,10 +2,12 @@ import { useCallback, useEffect, useState } from 'react'
 import { BookMarked, Code2, Plus, Send, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { sharedAssetsApi, type LatexSnippetItem, type SharedLibraryItem } from '@/lib/api/sharedAssets'
+import { useI18n } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 import { useStudio } from '@/store'
 
 export function SharedAssetsView() {
+  const { tr } = useI18n()
   const projects = useStudio((s) => s.projects)
   const authOff = useStudio((s) => s.authStatus === 'off')
   const editableProjects = projects.filter(
@@ -20,8 +22,9 @@ export function SharedAssetsView() {
   const [sourcePid, setSourcePid] = useState('')
   const [bibtex, setBibtex] = useState('')
   const [snpTitle, setSnpTitle] = useState('')
-  const [snpCategory, setSnpCategory] = useState('常用')
+  const [snpCategory, setSnpCategory] = useState<string | null>(null)
   const [snpCode, setSnpCode] = useState('')
+  const effectiveCategory = snpCategory ?? tr('常用', 'General')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const [notice, setNotice] = useState('')
@@ -48,7 +51,7 @@ export function SharedAssetsView() {
       const r = await sharedAssetsApi.addLibrary({ bibtex })
       setLibItems(r.items)
       setBibtex('')
-      setNotice(`已存入 ${r.added} 条文献到个人共享库`)
+      setNotice(tr(`已存入 ${r.added} 条文献到个人共享库`, `Saved ${r.added} ${r.added === 1 ? 'reference' : 'references'} to personal library`))
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e))
     } finally {
@@ -62,7 +65,7 @@ export function SharedAssetsView() {
     try {
       const r = await sharedAssetsApi.addLibrary({ from_project_id: sourcePid })
       setLibItems(r.items)
-      setNotice(`已从项目采集 ${r.added} 条不重复文献`)
+      setNotice(tr(`已从项目采集 ${r.added} 条不重复文献`, `Collected ${r.added} unique ${r.added === 1 ? 'reference' : 'references'} from paper`))
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e))
     } finally {
@@ -75,7 +78,7 @@ export function SharedAssetsView() {
     setBusy(true); setErr(''); setNotice('')
     try {
       const r = await sharedAssetsApi.importToProject(targetPid, [...selectedIds])
-      setNotice(`已导入 ${r.imported} 条文献至所选项目`)
+      setNotice(tr(`已导入 ${r.imported} 条文献至所选项目`, `Imported ${r.imported} ${r.imported === 1 ? 'reference' : 'references'} into selected paper`))
       setSelectedIds(new Set())
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e))
@@ -88,11 +91,11 @@ export function SharedAssetsView() {
     if (!snpTitle.trim() || !snpCode.trim() || busy) return
     setBusy(true); setErr(''); setNotice('')
     try {
-      const r = await sharedAssetsApi.saveSnippet({ title: snpTitle.trim(), category: snpCategory.trim() || '常用', code: snpCode })
+      const r = await sharedAssetsApi.saveSnippet({ title: snpTitle.trim(), category: effectiveCategory.trim() || tr('常用', 'General'), code: snpCode })
       setSnippets(r.items)
       setSnpTitle('')
       setSnpCode('')
-      setNotice('LaTeX 片段已保存')
+      setNotice(tr('LaTeX 片段已保存', 'LaTeX snippet saved'))
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e))
     } finally {
@@ -144,7 +147,7 @@ export function SharedAssetsView() {
           )}
           data-testid="shared-tab-library"
         >
-          <BookMarked aria-hidden className="size-3.5" /> 个人共享文献库 ({libItems.length})
+          <BookMarked aria-hidden className="size-3.5" /> {tr('个人共享文献库', 'Shared Reference Library')} ({libItems.length})
         </button>
         <button
           type="button"
@@ -155,7 +158,7 @@ export function SharedAssetsView() {
           )}
           data-testid="shared-tab-snippets"
         >
-          <Code2 aria-hidden className="size-3.5" /> LaTeX 常用片段库 ({snippets.length})
+          <Code2 aria-hidden className="size-3.5" /> {tr('LaTeX 常用片段库', 'LaTeX Snippet Library')} ({snippets.length})
         </button>
       </div>
 
@@ -166,26 +169,26 @@ export function SharedAssetsView() {
         <div className="space-y-4">
           <div className="grid gap-3 md:grid-cols-2">
             <div className="space-y-2 rounded-lg border border-border bg-panel p-3">
-              <div className="text-xs font-medium text-fg-strong">从项目文献库沉淀到共享库</div>
+              <div className="text-xs font-medium text-fg-strong">{tr('从项目文献库沉淀到共享库', 'Collect from Paper References')}</div>
               <div className="flex items-center gap-2">
                 <select
                   value={sourcePid}
                   onChange={(e) => setSourcePid(e.target.value)}
                   className="min-w-0 flex-1 rounded border border-border bg-app px-2 py-1 text-xs"
-                  aria-label="选择源论文项目"
+                  aria-label={tr('选择源论文项目', 'Select source paper')}
                 >
-                  <option value="">选择论文项目…</option>
+                  <option value="">{tr('选择论文项目…', 'Select a paper…')}</option>
                   {projects.filter((p) => (p.list_state ?? 'active') === 'active').map((p) => (
                     <option key={p.id} value={p.id}>{p.title || p.id}</option>
                   ))}
                 </select>
                 <Button size="xs" disabled={!sourcePid || busy} onClick={() => void syncFromProject()} data-testid="shared-sync-project-btn">
-                  采集文献
+                  {tr('采集文献', 'Collect')}
                 </Button>
               </div>
             </div>
             <div className="space-y-2 rounded-lg border border-border bg-panel p-3">
-              <div className="text-xs font-medium text-fg-strong">粘贴 BibTeX 入个人共享库</div>
+              <div className="text-xs font-medium text-fg-strong">{tr('粘贴 BibTeX 入个人共享库', 'Paste BibTeX into Library')}</div>
               <textarea
                 rows={2}
                 value={bibtex}
@@ -195,32 +198,32 @@ export function SharedAssetsView() {
                 data-testid="shared-bibtex-input"
               />
               <Button size="xs" disabled={!bibtex.trim() || busy} onClick={() => void importBibtex()} data-testid="shared-import-bibtex-btn">
-                <Plus aria-hidden className="size-3" /> 解析并存入共享库
+                <Plus aria-hidden className="size-3" /> {tr('解析并存入共享库', 'Parse & Save')}
               </Button>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-sunken p-2.5 text-xs">
-            <span>已选 {selectedIds.size} 条 → 推送至项目：</span>
+            <span>{tr(`已选 ${selectedIds.size} 条 → 推送至项目：`, `${selectedIds.size} selected → Push to paper:`)}</span>
             <select
               value={targetPid}
               onChange={(e) => setTargetPid(e.target.value)}
               className="rounded border border-border bg-app px-2 py-1 text-xs"
               data-testid="shared-target-project"
-              aria-label="目标导入项目"
+              aria-label={tr('目标导入项目', 'Target paper')}
             >
-              <option value="">选择可写项目…</option>
+              <option value="">{tr('选择可写项目…', 'Select an editable paper…')}</option>
               {editableProjects.map((p) => (
                 <option key={p.id} value={p.id}>{p.title || p.id}</option>
               ))}
             </select>
             <Button size="xs" disabled={!targetPid || selectedIds.size === 0 || busy} onClick={() => void pushToProject()} data-testid="shared-push-project-btn">
-              <Send aria-hidden className="size-3" /> 一键导入到项目
+              <Send aria-hidden className="size-3" /> {tr('一键导入到项目', 'Import to Paper')}
             </Button>
           </div>
 
           {libItems.length === 0 ? (
-            <p className="text-xs text-fg-muted">共享文献库为空，请先从现有项目采集或粘贴 BibTeX。</p>
+            <p className="text-xs text-fg-muted">{tr('共享文献库为空，请先从现有项目采集或粘贴 BibTeX。', 'Shared library is empty. Collect from an existing paper or paste BibTeX.')}</p>
           ) : (
             <ul className="space-y-2">
               {libItems.map((it) => (
@@ -241,13 +244,13 @@ export function SharedAssetsView() {
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <div className="flex flex-wrap items-center gap-2">
                       <code className="rounded bg-sunken px-1.5 py-0.5 font-mono text-primary">{it.citation_key}</code>
-                      <strong className="text-fg-strong">{it.title || '（无标题）'}</strong>
+                      <strong className="text-fg-strong">{it.title || tr('（无标题）', '(Untitled)')}</strong>
                     </div>
                     <p className="text-fg-muted">
                       {it.authors.slice(0, 3).join(', ')}
                       {it.year ? ` (${it.year})` : ''}
                       {it.venue ? ` · ${it.venue}` : ''}
-                      {it.source_project ? ` · 来自「${it.source_project}」` : ''}
+                      {it.source_project ? tr(` · 来自「${it.source_project}」`, ` · from "${it.source_project}"`) : ''}
                     </p>
                   </div>
                   <Button
@@ -256,7 +259,7 @@ export function SharedAssetsView() {
                     className="text-danger"
                     disabled={busy}
                     onClick={() => void deleteLibraryItem(it.id)}
-                    aria-label={`移除 ${it.citation_key}`}
+                    aria-label={tr(`移除 ${it.citation_key}`, `Remove ${it.citation_key}`)}
                   >
                     <Trash2 aria-hidden className="size-3" />
                   </Button>
@@ -268,21 +271,21 @@ export function SharedAssetsView() {
       ) : (
         <div className="space-y-4">
           <div className="space-y-2 rounded-lg border border-border bg-panel p-3 text-xs">
-            <div className="font-medium text-fg-strong">新建自定义 LaTeX 片段（在工作台编辑器可一键插入）</div>
+            <div className="font-medium text-fg-strong">{tr('新建自定义 LaTeX 片段（在工作台编辑器可一键插入）', 'New Custom LaTeX Snippet (insert into the editor with one click)')}</div>
             <div className="flex flex-wrap gap-2">
               <input
                 type="text"
                 value={snpTitle}
                 onChange={(e) => setSnpTitle(e.target.value)}
-                placeholder="片段标题"
+                placeholder={tr('片段标题', 'Snippet title')}
                 className="min-w-44 flex-1 rounded border border-border bg-app px-2 py-1 text-xs"
                 data-testid="snippet-title-input"
               />
               <input
                 type="text"
-                value={snpCategory}
+                value={effectiveCategory}
                 onChange={(e) => setSnpCategory(e.target.value)}
-                placeholder="分类（如 表格/公式）"
+                placeholder={tr('分类（如 表格/公式）', 'Category (e.g., Table / Equation)')}
                 className="w-32 rounded border border-border bg-app px-2 py-1 text-xs"
               />
             </div>
@@ -295,7 +298,7 @@ export function SharedAssetsView() {
               data-testid="snippet-code-input"
             />
             <Button size="xs" disabled={!snpTitle.trim() || !snpCode.trim() || busy} onClick={() => void saveSnippet()} data-testid="snippet-save-btn">
-              <Plus aria-hidden className="size-3" /> 保存片段
+              <Plus aria-hidden className="size-3" /> {tr('保存片段', 'Save Snippet')}
             </Button>
           </div>
           <div className="grid gap-3 md:grid-cols-2">
@@ -313,7 +316,7 @@ export function SharedAssetsView() {
                       className="text-danger"
                       disabled={busy}
                       onClick={() => void deleteSnippet(s.id)}
-                      aria-label={`删除 ${s.title}`}
+                      aria-label={tr(`删除 ${s.title}`, `Delete ${s.title}`)}
                     >
                       <Trash2 aria-hidden className="size-3" />
                     </Button>

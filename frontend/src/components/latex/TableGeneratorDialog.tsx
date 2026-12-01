@@ -13,13 +13,14 @@ import {
   parseDelimitedTable,
   type ColumnHighlightMode,
 } from '@/lib/latexTable'
+import { useI18n } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 
 const MODE_CYCLE: ColumnHighlightMode[] = ['none', 'max', 'min']
-const MODE_LABEL: Record<ColumnHighlightMode, string> = {
-  none: '不标',
-  max: '↑ 最大优',
-  min: '↓ 最小优',
+const MODE_LABEL: Record<ColumnHighlightMode, { zh: string; en: string }> = {
+  none: { zh: '不标', en: 'None' },
+  max: { zh: '↑ 最大优', en: '↑ Max best' },
+  min: { zh: '↓ 最小优', en: '↓ Min best' },
 }
 
 export interface TableGeneratorDialogProps {
@@ -32,9 +33,12 @@ export interface TableGeneratorDialogProps {
  * CSV / TSV → LaTeX booktabs 三线表生成器：支持自动最优加粗、次优下划线与一键插入编辑器。
  */
 export function TableGeneratorDialog({ open, onOpenChange, onInsert }: TableGeneratorDialogProps) {
+  const { tr } = useI18n()
   const [rawText, setRawText] = useState(SAMPLE_ABLATION_TSV)
   const [modesMap, setModesMap] = useState<Record<number, ColumnHighlightMode>>({ 1: 'max', 2: 'max', 3: 'min' })
-  const [caption, setCaption] = useState('消融实验对比结果（最优指标加粗，次优指标加下划线）。')
+  const [caption, setCaption] = useState(() =>
+    tr('消融实验对比结果（最优指标加粗，次优指标加下划线）。', 'Ablation study results (best in bold, second best underlined).'),
+  )
   const [label, setLabel] = useState('tab:ablation')
   const [boldBest, setBoldBest] = useState(true)
   const [underlineSecond, setUnderlineSecond] = useState(true)
@@ -98,17 +102,19 @@ export function TableGeneratorDialog({ open, onOpenChange, onInsert }: TableGene
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Table2 className="size-4 text-primary" aria-hidden />
-            CSV / Excel → LaTeX 三线表生成器
+            {tr('CSV / Excel → LaTeX 三线表生成器', 'CSV / Excel → LaTeX Booktabs Table Generator')}
           </DialogTitle>
           <DialogDescription>
-            从 Excel / Google Sheets 直接粘贴表格或导入 CSV/TSV，自动生成标准 <code className="font-mono">booktabs</code> 三线表代码。
+            {tr('从 Excel / Google Sheets 直接粘贴表格或导入 CSV/TSV，自动生成标准 ', 'Paste from Excel / Google Sheets or import CSV/TSV to generate a ')}
+            <code className="font-mono">booktabs</code>
+            {tr(' 三线表代码。', ' LaTeX table.')}
           </DialogDescription>
         </DialogHeader>
 
         <div className="grid gap-4 py-1">
           <div className="grid gap-1.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <Label htmlFor="table-gen-raw">粘贴表格数据（Tab 或逗号分隔）</Label>
+              <Label htmlFor="table-gen-raw">{tr('粘贴表格数据（Tab 或逗号分隔）', 'Paste table data (Tab or comma-separated)')}</Label>
               <div className="flex items-center gap-2">
                 <Button
                   type="button"
@@ -120,7 +126,7 @@ export function TableGeneratorDialog({ open, onOpenChange, onInsert }: TableGene
                   }}
                   data-testid="table-gen-sample"
                 >
-                  <Sparkles className="size-3" aria-hidden /> 填入示例
+                  <Sparkles className="size-3" aria-hidden /> {tr('填入示例', 'Load sample')}
                 </Button>
                 <Button
                   type="button"
@@ -129,13 +135,13 @@ export function TableGeneratorDialog({ open, onOpenChange, onInsert }: TableGene
                   onClick={() => fileRef.current?.click()}
                   data-testid="table-gen-upload"
                 >
-                  <FileUp className="size-3" aria-hidden /> 导入 .csv/.tsv
+                  <FileUp className="size-3" aria-hidden /> {tr('导入 .csv/.tsv', 'Import .csv/.tsv')}
                 </Button>
                 <input
                   ref={fileRef}
                   type="file"
                   accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values"
-                  aria-label="选择 CSV 或 TSV 文件"
+                  aria-label={tr('选择 CSV 或 TSV 文件', 'Select CSV or TSV file')}
                   className="sr-only"
                   onChange={(e) => void onFilePick(e)}
                 />
@@ -146,7 +152,7 @@ export function TableGeneratorDialog({ open, onOpenChange, onInsert }: TableGene
               rows={4}
               value={rawText}
               onChange={(e) => setRawText(e.target.value)}
-              placeholder="直接粘贴 Excel / Sheets 选区或 CSV 文本…"
+              placeholder={tr('直接粘贴 Excel / Sheets 选区或 CSV 文本…', 'Paste Excel / Sheets cells or CSV text…')}
               className="font-mono text-xs"
               data-testid="table-gen-raw"
             />
@@ -154,7 +160,7 @@ export function TableGeneratorDialog({ open, onOpenChange, onInsert }: TableGene
 
           {parsed.headers.length > 0 && (
             <div className="grid gap-1.5">
-              <span className="text-xs font-medium text-fg">实时预览与列指标方向（点击表头切换 ↑ / ↓）</span>
+              <span className="text-xs font-medium text-fg">{tr('实时预览与列指标方向（点击表头切换 ↑ / ↓）', 'Live preview & column ranking (click header to cycle ↑ / ↓)')}</span>
               <div className="max-h-44 overflow-auto rounded-md border border-border bg-panel">
                 <table className="w-full border-collapse text-xs">
                   <thead>
@@ -164,7 +170,7 @@ export function TableGeneratorDialog({ open, onOpenChange, onInsert }: TableGene
                         return (
                           <th key={colIdx} className="px-2.5 py-1.5 text-left font-medium text-fg-strong">
                             <div className="flex flex-col gap-1">
-                              <span>{h || `列 ${colIdx + 1}`}</span>
+                              <span>{h || tr(`列 ${colIdx + 1}`, `Col ${colIdx + 1}`)}</span>
                               <button
                                 type="button"
                                 onClick={() => cycleMode(colIdx)}
@@ -176,7 +182,7 @@ export function TableGeneratorDialog({ open, onOpenChange, onInsert }: TableGene
                                     : 'border-primary bg-primary-soft font-medium text-link',
                                 )}
                               >
-                                {MODE_LABEL[m]}
+                                {tr(MODE_LABEL[m].zh, MODE_LABEL[m].en)}
                               </button>
                             </div>
                           </th>
@@ -213,7 +219,7 @@ export function TableGeneratorDialog({ open, onOpenChange, onInsert }: TableGene
 
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="grid gap-1">
-              <Label htmlFor="table-gen-caption">表题（caption）</Label>
+              <Label htmlFor="table-gen-caption">{tr('表题（caption）', 'Caption')}</Label>
               <Input
                 id="table-gen-caption"
                 size="sm"
@@ -223,7 +229,7 @@ export function TableGeneratorDialog({ open, onOpenChange, onInsert }: TableGene
               />
             </div>
             <div className="grid gap-1">
-              <Label htmlFor="table-gen-label">引用标签（label）</Label>
+              <Label htmlFor="table-gen-label">{tr('引用标签（label）', 'Label')}</Label>
               <Input
                 id="table-gen-label"
                 size="sm"
@@ -237,30 +243,30 @@ export function TableGeneratorDialog({ open, onOpenChange, onInsert }: TableGene
           <div className="flex flex-wrap items-center gap-4 text-xs text-fg">
             <label className="inline-flex cursor-pointer items-center gap-1.5">
               <Checkbox checked={boldBest} onCheckedChange={(v) => setBoldBest(v === true)} />
-              <span>最优值加粗（\textbf）</span>
+              <span>{tr('最优值加粗（\\textbf）', 'Bold best (\\textbf)')}</span>
             </label>
             <label className="inline-flex cursor-pointer items-center gap-1.5">
               <Checkbox checked={underlineSecond} onCheckedChange={(v) => setUnderlineSecond(v === true)} />
-              <span>次优值下划线（\underline）</span>
+              <span>{tr('次优值下划线（\\underline）', 'Underline 2nd best (\\underline)')}</span>
             </label>
             <label className="inline-flex cursor-pointer items-center gap-1.5">
               <Checkbox checked={twoColumn} onCheckedChange={(v) => setTwoColumn(v === true)} />
-              <span>跨双栏（table*）</span>
+              <span>{tr('跨双栏（table*）', 'Two-column (table*)')}</span>
             </label>
             <label className="inline-flex cursor-pointer items-center gap-1.5">
               <Checkbox checked={resizeToWidth} onCheckedChange={(v) => setResizeToWidth(v === true)} />
-              <span>自适应栏宽（\resizebox）</span>
+              <span>{tr('自适应栏宽（\\resizebox）', 'Fit width (\\resizebox)')}</span>
             </label>
           </div>
 
           <div className="grid gap-1">
-            <Label htmlFor="table-gen-preview">LaTeX 源码预览（需导言区 {'\\usepackage{booktabs}'}）</Label>
+            <Label htmlFor="table-gen-preview">{tr('LaTeX 源码预览（需导言区 ', 'LaTeX preview (requires ')}{'\\usepackage{booktabs}'}{tr('）', ' in preamble)')}</Label>
             <pre
               id="table-gen-preview"
               data-testid="table-gen-code"
               className="max-h-40 overflow-auto rounded-md border border-border bg-sunken p-2.5 font-mono text-2xs leading-relaxed text-fg"
             >
-              {latexCode || '% 请输入至少一行表头'}
+              {latexCode || tr('% 请输入至少一行表头', '% Enter at least one header row')}
             </pre>
           </div>
         </div>
@@ -268,7 +274,7 @@ export function TableGeneratorDialog({ open, onOpenChange, onInsert }: TableGene
         <DialogFooter className="gap-2">
           <Button type="button" variant="outline" size="sm" disabled={!latexCode} onClick={() => void onCopy()} data-testid="table-gen-copy">
             {copied ? <Check className="size-3.5" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
-            {copied ? '已复制' : '复制代码'}
+            {copied ? tr('已复制', 'Copied') : tr('复制代码', 'Copy code')}
           </Button>
           <Button
             type="button"
@@ -280,7 +286,7 @@ export function TableGeneratorDialog({ open, onOpenChange, onInsert }: TableGene
             }}
             data-testid="table-gen-insert"
           >
-            插入到光标处
+            {tr('插入到光标处', 'Insert at cursor')}
           </Button>
         </DialogFooter>
       </DialogContent>

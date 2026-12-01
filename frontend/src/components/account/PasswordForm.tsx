@@ -3,6 +3,7 @@ import { PASSWORD_MIN } from '@/components/auth/session'
 import { Button } from '@/components/ui/button'
 import { Field, FieldControl, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
+import { useI18n } from '@/lib/i18n'
 import type { MeIn } from '@/types/account'
 import { validatePassword, type FormErrors } from './formErrors'
 
@@ -17,6 +18,7 @@ export interface PasswordFormProps {
  * 唯一改密入口；字段级错误用 Field.error；借鉴 Overleaf「Change Password」要求当前密码。
  */
 export function PasswordForm({ saving, unavailable, onSave }: PasswordFormProps) {
+  const { locale, tr } = useI18n()
   const [current, setCurrent] = useState('')
   const [next, setNext] = useState('')
   const [confirm, setConfirm] = useState('')
@@ -24,7 +26,7 @@ export function PasswordForm({ saving, unavailable, onSave }: PasswordFormProps)
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
-    const errs = validatePassword({ current, next, confirm })
+    const errs = validatePassword({ current, next, confirm }, locale)
     setErrors(errs)
     if (Object.keys(errs).length) return
     const fe = await onSave({ password: { current, new: next } })
@@ -40,22 +42,22 @@ export function PasswordForm({ saving, unavailable, onSave }: PasswordFormProps)
   return (
     <form data-slot="PasswordForm" data-testid="password-form" className="grid max-w-form gap-4" onSubmit={(e) => void submit(e)} aria-busy={saving || undefined} noValidate>
       <Field error={errors.current}>
-        <FieldLabel>当前密码</FieldLabel>
+        <FieldLabel>{tr('当前密码', 'Current Password')}</FieldLabel>
         <FieldControl>
           <Input type="password" value={current} onChange={(e) => setCurrent(e.target.value)} autoComplete="current-password" disabled={unavailable} data-testid="password-current" />
         </FieldControl>
         <FieldError data-testid="password-current-error" />
       </Field>
       <Field error={errors.next}>
-        <FieldLabel>新密码</FieldLabel>
+        <FieldLabel>{tr('新密码', 'New Password')}</FieldLabel>
         <FieldControl>
           <Input type="password" value={next} onChange={(e) => setNext(e.target.value)} autoComplete="new-password" disabled={unavailable} data-testid="password-new" />
         </FieldControl>
-        <FieldDescription>至少 {PASSWORD_MIN} 位；改密后所有设备（含本会话）需重新登录。</FieldDescription>
+        <FieldDescription>{tr(`至少 ${PASSWORD_MIN} 位；改密后所有设备（含本会话）需重新登录。`, `At least ${PASSWORD_MIN} characters. Changing your password signs out all sessions.`)}</FieldDescription>
         <FieldError data-testid="password-new-error" />
       </Field>
       <Field error={errors.confirm}>
-        <FieldLabel>确认新密码</FieldLabel>
+        <FieldLabel>{tr('确认新密码', 'Confirm New Password')}</FieldLabel>
         <FieldControl>
           <Input type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)} autoComplete="new-password" disabled={unavailable} data-testid="password-confirm" />
         </FieldControl>
@@ -63,12 +65,12 @@ export function PasswordForm({ saving, unavailable, onSave }: PasswordFormProps)
       </Field>
       <div className="flex flex-wrap items-center gap-2">
         <Button type="submit" disabled={saving || unavailable || !current || !next || !confirm} data-testid="password-save">
-          {saving ? '修改中…' : '修改密码'}
+          {saving ? tr('修改中…', 'Updating…') : tr('修改密码', 'Update Password')}
         </Button>
-        {unavailable && <span className="text-xs text-fg-muted">账户接口当前不可用（501），暂不可修改</span>}
+        {unavailable && <span className="text-xs text-fg-muted">{tr('账户接口当前不可用（501），暂不可修改', 'Account API is unavailable (501); password cannot be updated.')}</span>}
         {(errors._form || Object.keys(errors).length > 0) && (
           <span role="alert" className="text-xs text-danger-fg" data-testid="password-error">
-            {errors._form ?? '请修正标红的字段后再提交'}
+            {errors._form ?? tr('请修正标红的字段后再提交', 'Please fix the highlighted fields before submitting')}
           </span>
         )}
       </div>
