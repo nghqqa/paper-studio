@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+import os
 import subprocess
 import sys
 import threading
@@ -56,6 +57,15 @@ def _backdate_window(lh, projects_dir, pid, seconds):
     import time
 
     lh._last_commit_at[os.path.realpath(os.path.join(str(projects_dir), pid))] = time.time() - seconds
+
+
+def _spawn_sleeper() -> subprocess.Popen:
+    """可被终止的长睡子进程（充当编译器桩）。POSIX 下须与真实 run_task 同契约：setsid 独立进程组；
+    否则取消时的 killpg 会连坐 pytest 自身进程组（Linux CI 上直接杀掉 runner）。"""
+    return subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(30)"],
+        **({"start_new_session": True} if os.name == "posix" else {}),
+    )
 
 
 def test_save_commits_then_coalesces(client):
@@ -179,7 +189,7 @@ def test_cancel_running_build(client, monkeypatch):
 
     def fake_run(cmd, cwd, timeout_s, log_file=None, env=None, on_proc=None):
         # 真实 run_build 全链照常（快照/锁/manifest），只把编译子进程换成可被终止的长睡进程
-        proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        proc = _spawn_sleeper()
         if on_proc is not None:
             on_proc(proc)
         started.set()
@@ -220,20 +230,14 @@ def test_cancel_before_process_attach(client, monkeypatch):
 
     state = latex_build._RunState()
     state.canceled = True
-
-    class DummyProc:
-        def __init__(self):
-            self.killed = False
-
-        def poll(self):
-            return None
-
-        def kill(self):
-            self.killed = True
-
-    dummy = DummyProc()
-    state.attach(dummy)  # type: ignore[arg-type]
-    assert dummy.killed
+    # 用真实子进程而非手写桩：POSIX 下 terminate 走 killpg，需要真实 pid/进程组
+    proc = _spawn_sleeper()
+    try:
+        state.attach(proc)
+        assert proc.wait(timeout=15) != 0  # 被立即终止（非睡满 30s 的自然退出）
+    finally:
+        proc.kill()
+        proc.wait()
 
 
 def test_build_always_snapshots_despite_coalesce_window(client, monkeypatch):
