@@ -361,6 +361,7 @@ export function LatexWorkbench({ pid }: { pid: string }) {
             onInsertCitations={editor.insertCitations}
             onLibraryChanged={session.onLibraryChanged}
             getSelection={editor.getSelection}
+            selectionChars={editor.selectionChars}
             applyProposal={editor.doApplyProposal}
             revertProposal={editor.doRevertProposal}
             locateProposal={editor.locateProposal}

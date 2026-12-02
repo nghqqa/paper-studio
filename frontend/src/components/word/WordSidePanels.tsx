@@ -185,6 +185,7 @@ export function WordSidePanels({
           mode="word"
           hideSectionOption
           getSelection={br.getWordSelection}
+          selectionChars={br.selection.trim().length}
           applyProposal={br.applyWordProposal}
           revertProposal={br.revertWordProposal}
           locateProposal={() => {}}

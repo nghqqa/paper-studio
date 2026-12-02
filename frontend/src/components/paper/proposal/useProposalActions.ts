@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { errorKind } from '@/lib/api/net'
+import { useStudio } from '@/store'
 import {
   assistantApi,
   paperProposalApi,
@@ -22,6 +23,7 @@ export function useProposalActions({
   activePath,
   reloadSignal,
   mode,
+  hideSectionOption = false,
   getSelection,
   applyProposal,
   revertProposal,
@@ -31,6 +33,7 @@ export function useProposalActions({
   activePath: string | null
   reloadSignal: number
   mode: 'latex' | 'word'
+  hideSectionOption?: boolean
   getSelection: () => SelectionSnapshot | null
   applyProposal: (anchor: AnchorLike, suggested: string) => ApplyOutcome | Promise<ApplyOutcome>
   revertProposal: (anchor: AnchorLike, appliedText: string) => ApplyOutcome | Promise<ApplyOutcome>
@@ -40,6 +43,8 @@ export function useProposalActions({
   const [proposals, setProposals] = useState<PaperProposal[] | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [noticeTone, setNoticeTone] = useState<'info' | 'warn'>('info')
+  const [noticeNonce, setNoticeNonce] = useState(0)
   const [busy, setBusy] = useState(false)
   const [expanded, setExpanded] = useState<string | null>(null)
   const [protectedAck, setProtectedAck] = useState<Set<string>>(new Set())
@@ -82,6 +87,16 @@ export function useProposalActions({
     genAbortRef.current?.abort()
   }, [])
 
+  const showNotice = useCallback(
+    (msg: string, tone: 'info' | 'warn' = 'info', opts?: { toast?: boolean }) => {
+      setNotice(msg)
+      setNoticeTone(tone)
+      setNoticeNonce((n) => n + 1)
+      if (opts?.toast) useStudio.getState().toast(msg, tone === 'warn' ? 'warning' : 'info')
+    },
+    [],
+  )
+
   const cancelReading = useCallback(() => {
     readAbortRef.current?.abort()
   }, [])
@@ -108,14 +123,14 @@ export function useProposalActions({
           },
         })
         if (genAbortRef.current !== ac) return
-        setNotice(tr(`已生成提案（${label}），请在下方审阅`, `Proposal generated (${label}); review below`, locale))
+        showNotice(tr(`已生成提案（${label}），请在下方审阅`, `Proposal generated (${label}); review below`, locale), 'info')
         setExpanded(r.proposal.proposal_id)
         await refresh()
       } catch (e) {
         if (genAbortRef.current !== ac) return
-        if (isAbortError(e)) setNotice(tr('已停止生成提案', 'Stopped generating proposal', locale))
+        if (isAbortError(e)) showNotice(tr('已停止生成提案', 'Stopped generating proposal', locale), 'info')
         else if (errorKind(e) === 'empty') {
-          setNotice(errText(e))
+          showNotice(errText(e), 'info')
           await refresh()
         } else {
           setError(errText(e))
@@ -129,7 +144,7 @@ export function useProposalActions({
         }
       }
     },
-    [pid, refresh, locale],
+    [pid, refresh, locale, showNotice],
   )
 
   const generate = useCallback(
@@ -140,23 +155,45 @@ export function useProposalActions({
       contextOpts?: { useGlossary?: boolean; citeKeys?: string[] },
     ) => {
       const sel = getSelection()
-      if (action !== 'writing' && (!sel || !sel.text.trim())) {
-        setNotice(tr('请先在编辑器中选中要修改的文字', 'Select text in the editor first', locale))
-        return
-      }
-      if (!activePath) return
       const insertMode = action === 'writing'
       let text = sel ? sel.text : ''
       let rangeFrom = sel ? sel.from : undefined
       let rangeTo = sel ? sel.to : undefined
-      if (!insertMode && useSection) {
-        const range = sectionRangeOf(sel!.doc, sel!.from)
-        if (range) {
-          text = sel!.doc.slice(range.from, range.to)
-          rangeFrom = range.from
-          rangeTo = range.to
+      if (!insertMode) {
+        if (useSection) {
+          if (!sel || !sel.doc.trim()) {
+            showNotice(
+              tr('请先在编辑器中打开文档或选中要修改的文字', 'Open a file or select text in the editor first', locale),
+              'warn',
+              { toast: true },
+            )
+            return
+          }
+          const range = sectionRangeOf(sel.doc, sel.from)
+          if (range) {
+            text = sel.doc.slice(range.from, range.to)
+            rangeFrom = range.from
+            rangeTo = range.to
+          } else if (!sel.text.trim()) {
+            showNotice(
+              tr('光标不在任何章节内，请将光标移至章节正文或直接拖选文字', 'Cursor is not inside a section; move cursor into a section or select text first', locale),
+              'warn',
+              { toast: true },
+            )
+            return
+          }
+        } else if (!sel || !sel.text.trim()) {
+          showNotice(
+            hideSectionOption
+              ? tr('请先在编辑器中选中要修改的文字', 'Select text in the editor first', locale)
+              : tr('请先在编辑器中选中要修改的文字（或勾选底部「作用于当前章节」）', 'Select text in the editor first (or enable "Current Section" below)', locale),
+            'warn',
+            { toast: true },
+          )
+          return
         }
       }
+      if (!activePath) return
       if (text.length > 8000) {
         setError(tr('选区过长（>8000 字符），请缩小范围（不支持外发整篇论文）', 'Selection too long (>8,000 chars); please select a smaller range', locale))
         return
@@ -182,7 +219,7 @@ export function useProposalActions({
         proposalActionLabel(action, locale),
       )
     },
-    [getSelection, activePath, mode, runGenerateRequest, locale],
+    [getSelection, activePath, mode, runGenerateRequest, locale, hideSectionOption, showNotice],
   )
 
   const refine = useCallback(
@@ -210,67 +247,97 @@ export function useProposalActions({
     [mode, runGenerateRequest, locale],
   )
 
-  const runReading = useCallback(async () => {
-    const sel = getSelection()
-    if (!sel || !sel.text.trim()) {
-      setNotice(tr('请先在编辑器中选中要精读的文字', 'Select text in the editor to analyze first', locale))
-      return
-    }
-    if (!activePath) return
-    if (sel.text.length > 20000) {
-      setReadingError(tr('选区过长（>2 万字符），请缩小范围', 'Selection too long (>20,000 chars); please select a smaller range', locale))
-      return
-    }
-    genAbortRef.current?.abort()
-    readAbortRef.current?.abort()
-    const ac = new AbortController()
-    readAbortRef.current = ac
-    setReadingBusy(true)
-    setReadingError('')
-    setActiveTask('read')
-    setReading({ answer: '', model: tr('流式生成中', 'Streaming', locale) })
-    let acc = ''
-    try {
-      const r = await assistantApi.readStream(
-        pid,
-        { mode, file: activePath, text: sel.text },
-        {
-          signal: ac.signal,
-          onDelta: (chunk) => {
-            if (readAbortRef.current !== ac) return
-            acc += chunk
-            setReading({ answer: acc, model: tr('流式生成中', 'Streaming', locale) })
+  const runReading = useCallback(
+    async (useSection = false) => {
+      const sel = getSelection()
+      let readText = sel?.text ?? ''
+      if (useSection) {
+        if (!sel || !sel.doc.trim()) {
+          showNotice(
+            tr('请先在编辑器中打开文档或选中要精读的文字', 'Open a file or select text to analyze first', locale),
+            'warn',
+            { toast: true },
+          )
+          return
+        }
+        const range = sectionRangeOf(sel.doc, sel.from)
+        if (range) {
+          readText = sel.doc.slice(range.from, range.to)
+        } else if (!sel.text.trim()) {
+          showNotice(
+            tr('光标不在任何章节内，请将光标移至章节正文或直接拖选文字', 'Cursor is not inside a section; move cursor into a section or select text first', locale),
+            'warn',
+            { toast: true },
+          )
+          return
+        }
+      } else if (!sel || !readText.trim()) {
+        showNotice(
+          hideSectionOption
+            ? tr('请先在编辑器中选中要精读的文字', 'Select text in the editor to analyze first', locale)
+            : tr('请先在编辑器中选中要精读的文字（或勾选底部「作用于当前章节」）', 'Select text in the editor to analyze first (or enable "Current Section" below)', locale),
+          'warn',
+          { toast: true },
+        )
+        return
+      }
+      if (!activePath) return
+      if (readText.length > 20000) {
+        setReadingError(tr('选区过长（>2 万字符），请缩小范围', 'Selection too long (>20,000 chars); please select a smaller range', locale))
+        return
+      }
+      genAbortRef.current?.abort()
+      readAbortRef.current?.abort()
+      const ac = new AbortController()
+      readAbortRef.current = ac
+      setReadingBusy(true)
+      setReadingError('')
+      setActiveTask('read')
+      setReading({ answer: '', model: tr('流式生成中', 'Streaming', locale) })
+      let acc = ''
+      try {
+        const r = await assistantApi.readStream(
+          pid,
+          { mode, file: activePath, text: readText },
+          {
+            signal: ac.signal,
+            onDelta: (chunk) => {
+              if (readAbortRef.current !== ac) return
+              acc += chunk
+              setReading({ answer: acc, model: tr('流式生成中', 'Streaming', locale) })
+            },
           },
-        },
-      )
-      if (readAbortRef.current !== ac) return
-      setReading({ answer: r.answer, model: r.model })
-    } catch (e) {
-      if (readAbortRef.current !== ac) return
-      if (isAbortError(e)) {
-        if (!acc) setReading(null)
-        else setReading((prev) => (prev ? { ...prev, model: tr('已停止', 'Stopped', locale) } : null))
-      } else {
-        setReadingError(errText(e))
+        )
+        if (readAbortRef.current !== ac) return
+        setReading({ answer: r.answer, model: r.model })
+      } catch (e) {
+        if (readAbortRef.current !== ac) return
+        if (isAbortError(e)) {
+          if (!acc) setReading(null)
+          else setReading((prev) => (prev ? { ...prev, model: tr('已停止', 'Stopped', locale) } : null))
+        } else {
+          setReadingError(errText(e))
+        }
+      } finally {
+        if (readAbortRef.current === ac) {
+          readAbortRef.current = null
+          setReadingBusy(false)
+          setActiveTask((cur) => (cur === 'read' ? null : cur))
+        }
       }
-    } finally {
-      if (readAbortRef.current === ac) {
-        readAbortRef.current = null
-        setReadingBusy(false)
-        setActiveTask((cur) => (cur === 'read' ? null : cur))
-      }
-    }
-  }, [getSelection, pid, activePath, mode, locale])
+    },
+    [getSelection, pid, activePath, mode, locale, hideSectionOption, showNotice],
+  )
 
   const runVerify = useCallback(
     async (proposalId: string) => {
       if (!verifyFix) return
       setVerifyingId(proposalId)
-      setNotice(tr('已采纳，正在重编译验证修复…', 'Applied; recompiling to verify fix…', locale))
+      showNotice(tr('已采纳，正在重编译验证修复…', 'Applied; recompiling to verify fix…', locale), 'info')
       setError('')
       try {
         const ver = await verifyFix(proposalId)
-        setNotice(
+        showNotice(
           ver.resolved
             ? tr(
                 `修复已验证：重编译通过，目标编译错误已消失${ver.issue_resolved ? '；关联 Issue 已标记解决' : ''}`,
@@ -278,6 +345,7 @@ export function useProposalActions({
                 locale,
               )
             : tr('重编译仍报错——请到 Issues 页签查看当前编译错误，可继续修改后「再次验证」', 'Build still reports errors — check Issues tab, edit, and Re-verify', locale),
+          'info',
         )
         await refresh()
       } catch (e) {
@@ -286,7 +354,7 @@ export function useProposalActions({
         setVerifyingId(null)
       }
     },
-    [verifyFix, refresh, locale],
+    [verifyFix, refresh, locale, showNotice],
   )
 
   const doApply = useCallback(
@@ -294,7 +362,7 @@ export function useProposalActions({
       const suggested = suggestedOverride ?? p.suggested_text
       const flags = p.protection_flags ?? []
       if (flags.length && !suggestedOverride && !protectedAck.has(p.proposal_id)) {
-        setNotice(tr('该提案包含数值/引用等敏感改动——请先勾选确认', 'This proposal modifies protected elements (numbers/citations) — please check to confirm first', locale))
+        showNotice(tr('该提案包含数值/引用等敏感改动——请先勾选确认', 'This proposal modifies protected elements (numbers/citations) — please check to confirm first', locale), 'info')
         return
       }
       const outcome = await applyProposal(
@@ -314,7 +382,7 @@ export function useProposalActions({
                   : outcome.reason === 'readonly'
                     ? tr('当前为只读模式，不能采纳', 'Read-only mode; cannot apply', locale)
                     : tr('无法在当前文档定位提案原文', 'Could not locate original text in current document', locale)
-        setNotice(msg)
+        showNotice(msg, 'info')
         if (outcome.reason === 'not_found' || outcome.reason === 'ambiguous') {
           try {
             await paperProposalApi.setStatus(pid, p.proposal_id, 'stale')
@@ -327,7 +395,7 @@ export function useProposalActions({
       }
       try {
         await paperProposalApi.setStatus(pid, p.proposal_id, 'applied', suggested)
-        setNotice(tr('已采纳到草稿（自动保存进行中；保存成功前不会写入服务器）', 'Applied to draft (autosaving; will sync to server once saved)', locale))
+        showNotice(tr('已采纳到草稿（自动保存进行中；保存成功前不会写入服务器）', 'Applied to draft (autosaving; will sync to server once saved)', locale), 'info')
         setProtectedAck((prev) => {
           const next = new Set(prev)
           next.delete(p.proposal_id)
@@ -342,7 +410,7 @@ export function useProposalActions({
         await runVerify(p.proposal_id)
       }
     },
-    [applyProposal, pid, protectedAck, refresh, mode, verifyFix, runVerify, locale],
+    [applyProposal, pid, protectedAck, refresh, mode, verifyFix, runVerify, locale, showNotice],
   )
 
   const doUndo = useCallback(
@@ -350,18 +418,18 @@ export function useProposalActions({
       const applied = p.applied_text ?? p.suggested_text
       const outcome = await revertProposal({ original_text: p.anchor.original_text, context_before: '', context_after: '' }, applied)
       if (!outcome.ok) {
-        setNotice(tr('无法自动撤销（正文已变化）——请在编辑器中 Ctrl+Z 撤销', 'Cannot auto-undo (text changed) — use Ctrl+Z in the editor', locale))
+        showNotice(tr('无法自动撤销（正文已变化）——请在编辑器中 Ctrl+Z 撤销', 'Cannot auto-undo (text changed) — use Ctrl+Z in the editor', locale), 'info')
         return
       }
       try {
         await paperProposalApi.setStatus(pid, p.proposal_id, 'undone')
-        setNotice(tr('已撤销（回到采纳前的文本，仍可在编辑器中 Ctrl+Z 恢复）', 'Undone (restored original text; Ctrl+Z remains available)', locale))
+        showNotice(tr('已撤销（回到采纳前的文本，仍可在编辑器中 Ctrl+Z 恢复）', 'Undone (restored original text; Ctrl+Z remains available)', locale), 'info')
         await refresh()
       } catch (e) {
         setError(errText(e))
       }
     },
-    [revertProposal, pid, refresh, locale],
+    [revertProposal, pid, refresh, locale, showNotice],
   )
 
   const doReject = useCallback(
@@ -409,16 +477,17 @@ export function useProposalActions({
         }
       }
       setBatchSel(new Set())
-      setNotice(
+      showNotice(
         tr(
           `批量采纳完成：${applied} 条写入草稿${skipped.length ? `；跳过 ${skipped.length} 条（${skipped.join('；')}）` : ''}`,
           `Batch apply done: ${applied} applied${skipped.length ? `; skipped ${skipped.length} (${skipped.join('; ')})` : ''}`,
           locale,
         ),
+        'info',
       )
       await refresh()
     },
-    [batchSel, protectedAck, applyProposal, pid, refresh, locale],
+    [batchSel, protectedAck, applyProposal, pid, refresh, locale, showNotice],
   )
 
   return {
@@ -426,6 +495,9 @@ export function useProposalActions({
     error,
     setError,
     notice,
+    noticeTone,
+    noticeNonce,
+    showNotice,
     busy,
     expanded,
     setExpanded,

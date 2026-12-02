@@ -30,6 +30,7 @@ export function LatexRightSidebar({
   onInsertCitations,
   onLibraryChanged,
   getSelection,
+  selectionChars,
   applyProposal,
   revertProposal,
   locateProposal,
@@ -52,6 +53,7 @@ export function LatexRightSidebar({
   onInsertCitations: (entries: { citation_key: string }[], command: string) => void
   onLibraryChanged: () => void
   getSelection: () => { text: string; doc: string; from: number; to: number } | null
+  selectionChars?: number
   applyProposal: (anchor: AnchorLike, suggested: string) => ApplyOutcome
   revertProposal: (anchor: AnchorLike, appliedText: string) => ApplyOutcome
   locateProposal: (anchor: AnchorLike & { file: string }) => void
@@ -170,6 +172,7 @@ export function LatexRightSidebar({
           dirty={dirty}
           saving={saving}
           getSelection={getSelection}
+          selectionChars={selectionChars}
           applyProposal={applyProposal}
           revertProposal={revertProposal}
           locateProposal={locateProposal}

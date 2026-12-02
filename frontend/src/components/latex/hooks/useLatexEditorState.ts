@@ -79,6 +79,7 @@ export function useLatexEditorState({
   const [cursorLine, setCursorLine] = useState<number | null>(null)
   const [mathPreview, setMathPreview] = useState<MathPreview | null>(null)
   const [docRev, setDocRev] = useState<{ key: string; rev: number }>({ key: '', rev: 0 })
+  const [selState, setSelState] = useState<{ key: string; chars: number }>({ key: '', chars: 0 })
 
   const stateKey = `${active ?? ''}:${reloadTick}:${canEdit ? '1' : '0'}`
 
@@ -148,6 +149,8 @@ export function useLatexEditorState({
               const sel = u.state.selection.main
               setCursorLine(u.state.doc.lineAt(sel.head).number)
               setMathPreview(extractMathAtCursor(u.state.doc.toString(), sel.from, sel.to))
+              const chars = sel.from === sel.to ? 0 : u.state.doc.sliceString(sel.from, sel.to).trim().length
+              setSelState((cur) => (cur.key === stateKey && cur.chars === chars ? cur : { key: stateKey, chars }))
             }
           }),
         ],
@@ -321,6 +324,8 @@ export function useLatexEditorState({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [st, active, main, activeRev, files, indexStamp])
 
+  const selectionChars = selState.key === stateKey ? selState.chars : 0
+
   return {
     viewRef,
     cursorLine,
@@ -331,6 +336,7 @@ export function useLatexEditorState({
     insertAtCursor,
     insertCitations,
     getSelection,
+    selectionChars,
     doApplyProposal,
     doRevertProposal,
     locateProposal,

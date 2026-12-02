@@ -1,9 +1,10 @@
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, type ReactElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { ProposalPanel } from '@/components/paper/ProposalPanel'
 import type { PaperProposal } from '@/lib/api/paperProposals'
 import type { ApplyOutcome, AnchorLike } from '@/components/paper/proposalApply'
+import { useStudio } from '@/store'
 
 // @vitest-environment jsdom
 
@@ -21,10 +22,15 @@ function render(el: ReactElement) {
   act(() => root!.render(el))
 }
 
+beforeEach(() => {
+  useStudio.setState({ toasts: [] })
+})
+
 afterEach(() => {
   act(() => root?.unmount())
   host?.remove()
   root = null
+  useStudio.setState({ toasts: [] })
   vi.restoreAllMocks()
 })
 
@@ -359,5 +365,106 @@ describe('ProposalPanel', () => {
     expect(failedChip.className).toContain('text-danger')
     expect(qs('[data-testid="proposal-empty-reason-pp_cccccccccccc"]')).toBeNull()
     expect(qs('[data-testid="proposal-list"]')?.textContent).not.toContain('暂无提案') // 历史里已有记录
+  })
+
+  it('未选文字时点击能力卡：在卡片下方以 warn 提示条+toast 明确反馈，且换点其他卡片递增 data-nonce', async () => {
+    mockListOnce([])
+    render(<ProposalPanel {...baseProps({ selectionChars: 0 })} />)
+    await act(async () => { await Promise.resolve() })
+    await act(async () => {
+      ;(qs('[data-testid="assistant-card-polish"]') as HTMLButtonElement).click()
+    })
+    const notice1 = qs('[data-testid="proposal-notice"]')!
+    expect(notice1.getAttribute('data-tone')).toBe('warn')
+    expect(notice1.textContent).toContain('请先在编辑器中选中要修改的文字')
+    const n1 = Number(notice1.getAttribute('data-nonce'))
+    expect(n1).toBeGreaterThanOrEqual(1)
+    expect(useStudio.getState().toasts.some((t) => t.kind === 'warning' && t.text.includes('选中'))).toBe(true)
+
+    await act(async () => {
+      ;(qs('[data-testid="assistant-card-deai"]') as HTMLButtonElement).click()
+    })
+    const notice2 = qs('[data-testid="proposal-notice"]')!
+    expect(notice2.getAttribute('data-tone')).toBe('warn')
+    expect(Number(notice2.getAttribute('data-nonce'))).toBeGreaterThan(n1)
+    const fetchCalls = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls
+    expect(fetchCalls.some((c) => (c[1] as RequestInit | undefined)?.method === 'POST')).toBe(false)
+  })
+
+  it('选区状态徽标：反映未选/已选字数与勾选「作用于当前章节」后的目标提示', async () => {
+    mockListOnce([])
+    render(<ProposalPanel {...baseProps({ selectionChars: 0 })} />)
+    await act(async () => { await Promise.resolve() })
+    expect(qs('[data-testid="assistant-selection-badge"]')?.textContent).toContain('未选文字')
+
+    await act(async () => {
+      ;(qs('[data-testid="proposal-gen-section"]') as HTMLInputElement).click()
+    })
+    expect(qs('[data-testid="assistant-selection-badge"]')?.textContent).toContain('将作用于光标所在章节')
+
+    act(() => root!.render(<ProposalPanel {...baseProps({ selectionChars: 42 })} />))
+    expect(qs('[data-testid="assistant-selection-badge"]')?.textContent).toContain('已选 42 字')
+  })
+
+  it('点击「论文写作」卡片：激活卡片与底部写入模式、聚焦输入框、渲染脉冲环并显示引导提示', async () => {
+    mockListOnce([])
+    render(<ProposalPanel {...baseProps()} />)
+    await act(async () => { await Promise.resolve() })
+    await act(async () => {
+      ;(qs('[data-testid="assistant-card-writing"]') as HTMLButtonElement).click()
+    })
+    expect(qs('[data-testid="assistant-card-writing"]')?.getAttribute('data-active')).toBe('true')
+    expect(qs('[data-testid="assistant-mode-writing"]')?.getAttribute('aria-pressed')).toBe('true')
+    expect(document.activeElement).toBe(qs('[data-testid="proposal-custom-input"]'))
+    expect(qs('[data-testid="assistant-input-pulse"]')).not.toBeNull()
+    const notice = qs('[data-testid="proposal-notice"]')
+    expect(notice?.getAttribute('data-tone')).toBe('info')
+    expect(notice?.textContent).toContain('论文写作')
+  })
+
+  it('勾选「作用于当前章节」时无需拖选：光标在章节内可直接整节发起润色，不在章节内则给出 warn 提示', async () => {
+    const doc = '\\title{T}\n\\section{引言}\n第一句正文。\n第二句正文。\n\\section{方法}\n方法句。'
+    let cursorPos = doc.indexOf('\\title') + 2 // 尚在任何章节之前
+    const getSelection = () => ({ text: '', doc, from: cursorPos, to: cursorPos })
+    mockListOnce([BASE])
+    render(<ProposalPanel {...baseProps({ getSelection })} />)
+    await act(async () => { await Promise.resolve() })
+
+    await act(async () => {
+      ;(qs('[data-testid="proposal-gen-section"]') as HTMLInputElement).click()
+    })
+
+    // 1. 光标不在章节内 → warn 提示且不发 POST
+    await act(async () => {
+      ;(qs('[data-testid="assistant-card-polish"]') as HTMLButtonElement).click()
+    })
+    const warnNotice = qs('[data-testid="proposal-notice"]')
+    expect(warnNotice?.getAttribute('data-tone')).toBe('warn')
+    expect(warnNotice?.textContent).toContain('不在任何章节内')
+    expect((globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls.some((c) => (c[1] as RequestInit | undefined)?.method === 'POST')).toBe(false)
+
+    // 2. 光标移入 \section{引言} → 免拖选直接 POST 整节内容
+    cursorPos = doc.indexOf('第一句正文') + 1
+    await act(async () => {
+      ;(qs('[data-testid="assistant-card-polish"]') as HTMLButtonElement).click()
+    })
+    globalThis.IS_REACT_ACT_ENVIRONMENT = false
+    try {
+      await vi.waitFor(() => {
+        const post = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls.find(
+          (c) => (c[1] as RequestInit | undefined)?.method === 'POST',
+        )
+        expect(post).toBeDefined()
+      })
+    } finally {
+      globalThis.IS_REACT_ACT_ENVIRONMENT = true
+    }
+    const post = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls.find(
+      (c) => (c[1] as RequestInit | undefined)?.method === 'POST',
+    )!
+    const payload = JSON.parse(String((post[1] as RequestInit).body))
+    expect(payload.original_text).toContain('\\section{引言}')
+    expect(payload.original_text).toContain('第二句正文。')
+    expect(payload.original_text).not.toContain('方法句。')
   })
 })

@@ -27,12 +27,40 @@ export const CHANGE_CATEGORY_META: Record<ChangeCategory, { label: string; label
   fix: { label: '问题修复', labelEn: 'Fix', tone: 'ok' },
 }
 
-export const LATEST_RELEASE_VERSION = 'v1.4.6'
+export const LATEST_RELEASE_VERSION = 'v1.4.7'
 
 /**
  * 面向科研用户的版本演进记录（按发布时间倒序）。
  */
 export const CHANGELOG_RELEASES: ReleaseEntry[] = [
+  {
+    id: 'v1.4.7',
+    version: 'v1.4.7',
+    date: '2026-12-02',
+    title: '论文助手实时选区感知、点击即时反馈与章节级直达优化',
+    titleEn: 'Paper Assistant Live Selection Badge, Crisp Click Feedback & Section-Mode Actions',
+    summary: '为论文助手新增实时选区字数状态徽标、能力卡下方醒目提示条与重复点击微抖/Toast 反馈，点击「论文写作」自动聚焦底部输入框并触发脉冲光环，且勾选「作用于当前章节」后无需拖选即可直接针对当前章节发起改写与精读。',
+    summaryEn: 'Added a live editor selection badge, prominent alerts with repeat-click nudge and toast feedback directly under action cards, scroll-and-pulse input highlighting for Write Draft, and cursor-based Current Section execution without manual text highlighting.',
+    badge: '最新',
+    badgeEn: 'Latest',
+    changes: [
+      {
+        category: 'improvement',
+        text: '论文助手实时显示当前选区字数徽标（未选文字 / 已选 N 字 / 作用于当前章节），能力卡与快捷按钮补充按压反馈；未选文字点击时在卡片正下方展示带图标的警示提示条、重复点击微抖动效与全局 Toast。',
+        textEn: 'Added a live selection-length badge (no selection, N chars selected, or targeting current section) and tactile press feedback; clicking actions without a selection now displays a prominent icon warning beneath the cards with repeat-click nudge motion and toast alerts.',
+      },
+      {
+        category: 'improvement',
+        text: '点击「论文写作」卡片时高亮卡片状态、自动将底部输入框滚入视野并触发聚焦脉冲光环与模式提示，解决点击无感知问题。',
+        textEn: 'Clicking Write Draft now highlights the active card, scrolls the bottom instruction bar into view, focuses the input with a pulse ring, and shows a clear guidance banner.',
+      },
+      {
+        category: 'improvement',
+        text: '优化「作用于当前章节」交互：勾选后无需提前拖选文字，光标落在章节内即可直接发起润色、改写、互译或论文精读；补充 4 组自动化单测覆盖上述交互路径。',
+        textEn: 'Enhanced Current Section mode so rewrite, translate, and Deep Read actions target the enclosing section from cursor position without dragging a selection, backed by 4 new regression tests.',
+      },
+    ],
+  },
   {
     id: 'v1.4.6',
     version: 'v1.4.6',
@@ -41,8 +69,6 @@ export const CHANGELOG_RELEASES: ReleaseEntry[] = [
     titleEn: 'Clearable Team AI Provider, Neutral Empty-Output Guidance & Unified AI Usage Accounting',
     summary: '管理后台「AI 接入」新增二次确认清除机构密钥（保留成员个人 BYOK），补齐论文助手空正文的中性引导终态与 SSE 错误边界，并修复管理端「今日用量」漏记与通道/时区口径偏差。',
     summaryEn: 'Added two-step clearing for the team AI provider (keeping member BYOK intact), introduced a neutral empty proposal state that surfaces model guidance instead of error banners, and fixed AI usage logging, channel isolation, and timezone consistency.',
-    badge: '最新',
-    badgeEn: 'Latest',
     changes: [
       {
         category: 'feature',

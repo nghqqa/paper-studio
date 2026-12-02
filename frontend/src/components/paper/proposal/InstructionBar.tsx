@@ -24,7 +24,10 @@ export function InstructionBar({
   const inputRef = useRef<HTMLInputElement | null>(null)
   const [text, setText] = useState('')
   useEffect(() => {
-    if (focusSignal > 0) inputRef.current?.focus()
+    if (focusSignal > 0) {
+      inputRef.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })
+      inputRef.current?.focus()
+    }
   }, [focusSignal])
 
   const send = () => {
@@ -65,7 +68,15 @@ export function InstructionBar({
         </div>
         {section}
       </div>
-      <div className="flex items-center gap-1.5 rounded-lg border border-line bg-app py-1 pl-2 pr-1 transition-colors focus-within:border-border-strong">
+      <div className="relative flex items-center gap-1.5 rounded-lg border border-line bg-app py-1 pl-2 pr-1 transition-colors focus-within:border-border-strong">
+        {focusSignal > 0 && (
+          <span
+            key={focusSignal}
+            aria-hidden
+            className="pointer-events-none absolute inset-0 rounded-lg animate-input-pulse"
+            data-testid="assistant-input-pulse"
+          />
+        )}
         <input
           ref={inputRef}
           className="h-6 min-w-0 flex-1 border-0 bg-transparent text-xs outline-none"

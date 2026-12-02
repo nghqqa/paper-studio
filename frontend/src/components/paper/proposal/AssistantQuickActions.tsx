@@ -1,6 +1,7 @@
 import { BookOpen, Loader2, PenLine, Sparkles, Wand2, X } from 'lucide-react'
 import { proposalActionLabel, type ProposalAction } from '@/lib/api/paperProposals'
 import { useI18n } from '@/lib/i18n'
+import { cn } from '@/lib/utils'
 
 function QuickTaskCard({
   testid,
@@ -10,6 +11,7 @@ function QuickTaskCard({
   desc,
   loading,
   disabled,
+  active = false,
   onClick,
 }: {
   testid: string
@@ -19,12 +21,18 @@ function QuickTaskCard({
   desc: string
   loading: boolean
   disabled: boolean
+  active?: boolean
   onClick(): void
 }) {
   return (
     <button
       type="button"
-      className="group rounded-lg border border-line bg-panel p-2.5 text-left shadow-sm transition-colors hover:border-border-strong hover:bg-hover disabled:opacity-50"
+      className={cn(
+        'group cursor-pointer rounded-lg border border-line bg-panel p-2.5 text-left shadow-sm transition-[color,background-color,border-color,transform] duration-100 hover:border-border-strong hover:bg-hover active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50',
+        active && 'border-primary/50 bg-primary-soft/40',
+      )}
+      aria-pressed={active ? true : undefined}
+      data-active={active ? 'true' : undefined}
       disabled={disabled}
       onClick={onClick}
       data-testid={testid}
@@ -94,6 +102,9 @@ export function AssistantQuickActions({
   hideSectionOption,
   reading,
   readingError,
+  writingActive = false,
+  selectionChars,
+  useSection = false,
   onRunReading,
   onStopReading,
   onStartWriting,
@@ -108,6 +119,9 @@ export function AssistantQuickActions({
   hideSectionOption: boolean
   reading: { answer: string; model: string } | null
   readingError: string
+  writingActive?: boolean
+  selectionChars?: number
+  useSection?: boolean
   onRunReading: () => void
   onStopReading: () => void
   onStartWriting: () => void
@@ -121,6 +135,27 @@ export function AssistantQuickActions({
         <div className="mb-2 flex items-center justify-center gap-1.5 text-sm font-medium text-fg-strong" data-testid="assistant-hero-title">
           <Sparkles aria-hidden className="size-4 text-primary" />
           {tr('从一个快捷任务开始', 'Start with a Quick Action')}
+        </div>
+      )}
+      {selectionChars !== undefined && (
+        <div
+          className={cn(
+            'mb-2 flex items-center gap-1.5 rounded-md px-2 py-1 text-2xs',
+            selectionChars > 0
+              ? 'bg-primary-soft font-medium text-primary'
+              : useSection
+                ? 'bg-info-bg font-medium text-info-fg'
+                : 'bg-sunken text-fg-muted',
+          )}
+          data-testid="assistant-selection-badge"
+        >
+          <span className="truncate">
+            {selectionChars > 0
+              ? tr(`已选 ${selectionChars} 字，可直接点击下方任务`, `${selectionChars} chars selected — ready to run`)
+              : useSection
+                ? tr('未选文字 · 将作用于光标所在章节', 'No selection · targeting current section')
+                : tr('未选文字 · 先在左侧拖选文本，或点击「论文写作」', 'No selection · highlight text on the left, or choose Write Draft')}
+          </span>
         </div>
       )}
       <div className="grid grid-cols-2 gap-2" data-testid="assistant-hero">
@@ -141,6 +176,7 @@ export function AssistantQuickActions({
           title={tr('论文写作', 'Write Draft')}
           desc={tr('起草段落或规划论证结构', 'Draft paragraphs or outline arguments')}
           loading={false}
+          active={writingActive}
           disabled={busy || readingBusy || !canEdit}
           onClick={onStartWriting}
         />
@@ -173,7 +209,7 @@ export function AssistantQuickActions({
               <button
                 key={a}
                 type="button"
-                className="rounded px-1.5 py-0.5 text-2xs text-fg-muted transition-colors hover:bg-hover hover:text-fg-strong disabled:opacity-50"
+                className="cursor-pointer rounded px-1.5 py-0.5 text-2xs text-fg-muted transition-[color,background-color,transform] duration-100 hover:bg-hover hover:text-fg-strong active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
                 disabled={busy || readingBusy}
                 onClick={() => onGenerate(a)}
                 data-testid={`proposal-gen-${a}`}
@@ -188,7 +224,7 @@ export function AssistantQuickActions({
               <button
                 key={a}
                 type="button"
-                className="rounded px-1.5 py-0.5 text-2xs text-fg-muted transition-colors hover:bg-hover hover:text-fg-strong disabled:opacity-50"
+                className="cursor-pointer rounded px-1.5 py-0.5 text-2xs text-fg-muted transition-[color,background-color,transform] duration-100 hover:bg-hover hover:text-fg-strong active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
                 disabled={busy || readingBusy}
                 onClick={() => onGenerate(a)}
                 data-testid={`proposal-gen-${a}`}

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { BookMarked, CheckCheck, RotateCcw, ShieldCheck, Sparkles } from 'lucide-react'
+import { BookMarked, CheckCheck, Info, RotateCcw, ShieldCheck, Sparkles, TriangleAlert } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { libraryApi, type LibraryEntry } from '@/lib/api/library'
 import type { FixVerification } from '@/lib/api/paperProposals'
@@ -23,6 +23,7 @@ interface Props {
   dirty: boolean
   saving: boolean
   getSelection: () => SelectionSnapshot | null
+  selectionChars?: number
   applyProposal: (anchor: AnchorLike, suggested: string) => ApplyOutcome | Promise<ApplyOutcome>
   revertProposal: (anchor: AnchorLike, appliedText: string) => ApplyOutcome | Promise<ApplyOutcome>
   locateProposal: (anchor: AnchorLike & { file: string }) => void
@@ -40,6 +41,7 @@ export function ProposalPanel({
   dirty,
   saving,
   getSelection,
+  selectionChars,
   applyProposal,
   revertProposal,
   locateProposal,
@@ -84,6 +86,7 @@ export function ProposalPanel({
     activePath,
     reloadSignal,
     mode,
+    hideSectionOption,
     getSelection,
     applyProposal,
     revertProposal,
@@ -128,11 +131,15 @@ export function ProposalPanel({
         hideSectionOption={hideSectionOption}
         reading={act.reading}
         readingError={act.readingError}
-        onRunReading={() => void act.runReading()}
+        writingActive={bottomMode === 'writing'}
+        selectionChars={selectionChars}
+        useSection={useSection}
+        onRunReading={() => void act.runReading(useSection)}
         onStopReading={act.cancelReading}
         onStartWriting={() => {
           setBottomMode('writing')
           setWritingFocus((v) => v + 1)
+          act.showNotice(tr('已切至「论文写作」模式，请在下方输入框输入写作要求并回车', 'Switched to Write Draft — enter your prompt in the input box below'), 'info')
         }}
         onGenerate={(a) => void act.generate(a, undefined, useSection, { useGlossary, citeKeys })}
         onClearReading={() => {
@@ -140,6 +147,32 @@ export function ProposalPanel({
           act.setReading(null)
         }}
       />
+
+      {act.error && (
+        <div role="alert" className="shrink-0 border-b border-danger-dot/30 bg-danger-bg px-2.5 py-1.5 text-xs text-danger-fg" data-testid="proposal-error">
+          {act.error}
+        </div>
+      )}
+      {act.notice && (
+        <div
+          key={act.noticeTone === 'warn' ? act.noticeNonce : 'info'}
+          role="status"
+          data-tone={act.noticeTone}
+          data-nonce={act.noticeNonce}
+          className={cn(
+            'flex shrink-0 items-start gap-1.5 border-b px-2.5 py-1.5 text-xs',
+            act.noticeTone === 'warn'
+              ? 'animate-notice-nudge border-warn-dot/30 bg-warn-bg text-warn-fg'
+              : 'border-line bg-info-bg/70 text-info-fg',
+          )}
+          data-testid="proposal-notice"
+        >
+          {act.noticeTone === 'warn'
+            ? <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+            : <Info aria-hidden className="mt-0.5 size-3.5 shrink-0" />}
+          <span className="min-w-0 flex-1">{act.notice}</span>
+        </div>
+      )}
 
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line bg-panel px-2.5 py-1 text-2xs text-fg-muted">
         <label className="flex cursor-pointer items-center gap-1" title={tr('勾选后注入项目术语与符号表约定', 'Include project glossary & notation rules')}>
@@ -211,16 +244,6 @@ export function ProposalPanel({
         </div>
       )}
 
-      {act.error && (
-        <div role="alert" className="shrink-0 border-b border-line px-2.5 py-1.5 text-xs text-danger" data-testid="proposal-error">
-          {act.error}
-        </div>
-      )}
-      {act.notice && (
-        <div role="status" className="shrink-0 border-b border-line px-2.5 py-1.5 text-xs text-fg-muted" data-testid="proposal-notice">
-          {act.notice}
-        </div>
-      )}
 
       <div className="flex shrink-0 items-center border-b border-line px-2.5 py-1.5">
         <div className="inline-flex rounded-md bg-sunken p-0.5" role="group" aria-label={tr('提案范围', 'Proposal scope')}>

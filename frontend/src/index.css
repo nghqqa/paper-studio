@@ -628,6 +628,20 @@
   --spacing-block-editor: var(--w-block-editor);
 
   --animate-pulse-dot: pulse-dot 1.2s ease-in-out infinite;
+  --animate-notice-nudge: notice-nudge 260ms ease-out;
+  --animate-input-pulse: input-pulse 750ms ease-out forwards;
+
+  @keyframes notice-nudge {
+    0% { transform: translateX(0); }
+    25% { transform: translateX(-3px); }
+    60% { transform: translateX(3px); }
+    100% { transform: translateX(0); }
+  }
+
+  @keyframes input-pulse {
+    0% { opacity: 0.9; box-shadow: 0 0 0 2px var(--ring); }
+    100% { opacity: 0; box-shadow: 0 0 0 5px transparent; }
+  }
 
   @keyframes pulse-dot {
     0%, 100% { opacity: 1; }
