@@ -16,6 +16,7 @@ from __future__ import annotations
 import re
 import time
 import xml.etree.ElementTree as ET
+from itertools import zip_longest
 from typing import Any
 
 import httpx
@@ -364,45 +365,69 @@ async def lookup_arxiv(ident: str) -> dict[str, Any]:
     hit = _cache_get(cache_key)
     if hit is not None:
         return hit
-    r = await _get("export.arxiv.org", f"http://export.arxiv.org/api/query?id_list={_q(ident)}&max_results=1")
     try:
-        root = ET.fromstring(r.text)
-    except ET.ParseError as e:
-        raise SourceError(502, "arXiv 返回了无法解析的内容", kind="source_format") from e
-    entries = root.findall(f"{_ATOM}entry")
-    if not entries:
-        raise SourceError(404, "arXiv 未返回该标识符的条目", kind="source_not_found")
-    entry = entries[0]
-    title = (entry.findtext(f"{_ATOM}title") or "").strip().replace("\n", " ")
-    if not title or title.lower() == "error":
-        raise SourceError(404, "arXiv 未找到该标识符（或标识符错误）", kind="source_not_found")
-    authors = [
-        (a.findtext(f"{_ATOM}name") or "").strip()
-        for a in entry.findall(f"{_ATOM}author")
-        if (a.findtext(f"{_ATOM}name") or "").strip()
-    ]
-    published = entry.findtext(f"{_ATOM}published") or ""
-    year = published[:4] or None
-    doi = entry.findtext(f"{_ARXIV_NS}doi") or None
-    pages_m = re.search(r"(\d+)\s*pages", entry.findtext(f"{_ARXIV_NS}comment") or "")
-    out = {
-        "source": "arxiv",
-        "matched": True,
-        "query": f"arxiv:{ident}",
-        "fields": {
-            "entry_type": "article",
-            "title": title,
-            "authors": authors,
-            "year": year,
-            "venue": "arXiv preprint",
-            "arxiv_id": canonical,
-            "doi": doi,
-            "url": f"https://arxiv.org/abs/{ident}",
-            "pages": pages_m.group(1) if pages_m else None,
-        },
-        # arXiv API 不提供撤稿状态：恒 unknown（不推断）
-        "retraction": {"status": "unknown", "source": "arxiv", "checked_at": time.time()},
-    }
+        r = await _get("export.arxiv.org", f"https://export.arxiv.org/api/query?id_list={_q(ident)}&max_results=1")
+        try:
+            root = ET.fromstring(r.text)
+        except ET.ParseError as e:
+            raise SourceError(502, "arXiv 返回了无法解析的内容", kind="source_format") from e
+        entries = root.findall(f"{_ATOM}entry")
+        if not entries:
+            raise SourceError(404, "arXiv 未返回该标识符的条目", kind="source_not_found")
+        entry = entries[0]
+        title = (entry.findtext(f"{_ATOM}title") or "").strip().replace("\n", " ")
+        if not title or title.lower() == "error":
+            raise SourceError(404, "arXiv 未找到该标识符（或标识符错误）", kind="source_not_found")
+        authors = [
+            (a.findtext(f"{_ATOM}name") or "").strip()
+            for a in entry.findall(f"{_ATOM}author")
+            if (a.findtext(f"{_ATOM}name") or "").strip()
+        ]
+        published = entry.findtext(f"{_ATOM}published") or ""
+        year = published[:4] or None
+        doi = entry.findtext(f"{_ARXIV_NS}doi") or None
+        pages_m = re.search(r"(\d+)\s*pages", entry.findtext(f"{_ARXIV_NS}comment") or "")
+        out: dict[str, Any] = {
+            "source": "arxiv",
+            "matched": True,
+            "query": f"arxiv:{ident}",
+            "fields": {
+                "entry_type": "article",
+                "title": title,
+                "authors": authors,
+                "year": year,
+                "venue": "arXiv preprint",
+                "arxiv_id": canonical,
+                "doi": doi,
+                "url": f"https://arxiv.org/abs/{ident}",
+                "pages": pages_m.group(1) if pages_m else None,
+            },
+            # arXiv API 不提供撤稿状态：恒 unknown（不推断）
+            "retraction": {"status": "unknown", "source": "arxiv", "checked_at": time.time()},
+        }
+    except SourceError as arxiv_err:
+        if arxiv_err.status in (404, 422):
+            raise
+        # arXiv 上游封禁(403→502)/限流/超时时自动回退 OpenAlex DataCite DOI 通道
+        try:
+            oa = await lookup_doi_openalex(f"10.48550/arXiv.{canonical}")
+        except SourceError:
+            raise arxiv_err from None
+        if not oa.get("matched") or not (oa.get("fields") or {}).get("title"):
+            raise arxiv_err
+        fields = dict(oa["fields"])
+        fields["arxiv_id"] = canonical
+        fields.setdefault("url", f"https://arxiv.org/abs/{ident}")
+        fields.setdefault("venue", "arXiv preprint")
+        fields.setdefault("entry_type", "article")
+        out = {
+            "source": "openalex",
+            "matched": True,
+            "query": f"arxiv:{ident}",
+            "fields": fields,
+            "retraction": oa.get("retraction")
+            or {"status": "unknown", "source": "openalex", "checked_at": time.time()},
+        }
     _cache_put(cache_key, out)
     return out
 
@@ -411,11 +436,12 @@ async def lookup_arxiv(ident: str) -> dict[str, Any]:
 
 
 async def search(query: str, limit: int = 5) -> list[dict[str, Any]]:
-    """标题/关键词搜索：Crossref bibliographic + OpenAlex，合并去重（按 DOI/标题）。"""
+    """标题/关键词搜索：Crossref bibliographic + OpenAlex 交叉混排去重（按 DOI/标题）。"""
     q = (query or "").strip()
     if len(q) < 2:
         return []
-    results: list[dict[str, Any]] = []
+    crossref_rows: list[dict[str, Any]] = []
+    openalex_rows: list[dict[str, Any]] = []
     errors: list[str] = []
     cache_key = f"search:{q.lower()}:{limit}"
     hit = _cache_get(cache_key)
@@ -431,7 +457,7 @@ async def search(query: str, limit: int = 5) -> list[dict[str, Any]]:
         for item in items:
             fields = _crossref_work_to_fields(item)
             if fields.get("title"):
-                results.append({
+                crossref_rows.append({
                     "source": "crossref", "matched": True, "query": q, "fields": fields,
                     "retraction": _retraction_from_crossref(item)
                     or {"status": "unknown", "source": "crossref", "checked_at": time.time()},
@@ -439,9 +465,15 @@ async def search(query: str, limit: int = 5) -> list[dict[str, Any]]:
     except SourceError as e:
         errors.append(f"Crossref：{e.message}")
     try:
-        results.extend(await search_openalex(q, limit))
+        openalex_rows.extend(await search_openalex(q, limit))
     except SourceError as e:
         errors.append(f"OpenAlex：{e.message}")
+    results: list[dict[str, Any]] = []
+    for cr, oa in zip_longest(crossref_rows, openalex_rows):
+        if cr is not None:
+            results.append(cr)
+        if oa is not None:
+            results.append(oa)
     # 去重：DOI 优先，其次规范化标题
     seen: set[str] = set()
     deduped = []

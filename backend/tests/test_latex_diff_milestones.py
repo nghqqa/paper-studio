@@ -158,3 +158,69 @@ def test_latexdiff_missing_503_and_mocked_pdf_pipeline(client, monkeypatch):
     assert r_pdf.status_code == 200
     assert r_pdf.headers["content-type"].startswith("application/pdf")
     assert r_pdf.content.startswith(b"%PDF-1.4")
+
+
+def test_latexdiff_cfont_fallback_and_compile_error_hint(client, monkeypatch):
+    c, projects = client
+    pdir = _seed_latex_project(projects, pid="diff-fallback")
+    m1 = c.post("/api/projects/diff-fallback/latex/history/milestones", json={"name": "R0"}).json()
+    (pdir / "main.tex").write_text(
+        "\\documentclass{article}\n\\begin{document}\nUpdated text.\n\\end{document}\n",
+        encoding="utf-8",
+    )
+
+    from app.domain import latex_diff, task_runner
+
+    monkeypatch.setattr(latex_diff, "_latexdiff_bin", lambda: "latexdiff")
+    monkeypatch.setattr(latex_diff, "_has_ulem", lambda _env: False)
+
+    seen_cmds: list[list[str]] = []
+    real_run = subprocess.run
+
+    def fake_run(cmd, *args, cwd=None, stdout=None, stderr=None, **kwargs):
+        if cmd and cmd[0] == "latexdiff":
+            seen_cmds.append(list(cmd))
+            stdout.write(b"\\documentclass{article}\\begin{document}CFONT_DIFF\\end{document}\n")
+            return subprocess.CompletedProcess(cmd, 0)
+        return real_run(cmd, *args, cwd=cwd, stdout=stdout, stderr=stderr, **kwargs)
+
+    def fake_fail_task(cmd, cwd, timeout_s, log_file=None, env=None, on_proc=None):
+        if log_file:
+            with open(log_file, "w", encoding="utf-8") as lf:
+                lf.write("This is XeTeX\n! LaTeX Error: File `ulem.sty' not found.\nl.12 \\usepackage\n")
+        return 12
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(task_runner, "run_task", fake_fail_task)
+
+    r_gen = c.post("/api/projects/diff-fallback/latex/diffs", json={"base_sha": m1["sha"]})
+    assert r_gen.status_code == 200, r_gen.text
+    manifest = r_gen.json()
+    assert seen_cmds and "--type=CFONT" in seen_cmds[0]
+    assert seen_cmds[0][-2].startswith("old/") and seen_cmds[0][-1].startswith("new/")
+    assert manifest["status"] == "error"
+    assert "ulem.sty" in (manifest["error"] or "")
+
+
+def test_has_ulem_detection(monkeypatch):
+    import shutil
+
+    from app.domain import latex_diff
+
+    monkeypatch.setattr(shutil, "which", lambda *_a, **_kw: None)
+    assert latex_diff._has_ulem({"PATH": ""}) is True
+
+    monkeypatch.setattr(shutil, "which", lambda *_a, **_kw: "/usr/bin/kpsewhich")
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *_a, **_kw: subprocess.CompletedProcess([], 1, stdout="", stderr=""),
+    )
+    assert latex_diff._has_ulem({"PATH": "/usr/bin"}) is False
+
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *_a, **_kw: subprocess.CompletedProcess([], 0, stdout="/usr/share/texmf/ulem.sty\n", stderr=""),
+    )
+    assert latex_diff._has_ulem({"PATH": "/usr/bin"}) is True

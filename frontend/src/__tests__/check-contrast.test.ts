@@ -63,6 +63,7 @@ const PAIRS: [string, string][] = [
   ['--accent-foreground', '--accent'],
   ['--primary-foreground', '--primary'],
   ['--primary-text', '--primary-soft'],
+  ['--primary-text', '--bg-sunken'],
   ['--destructive-foreground', '--destructive'],
   ['--destructive', '--destructive-soft'],
   ['--warning-foreground', '--warning-soft'],

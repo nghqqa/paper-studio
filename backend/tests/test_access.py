@@ -219,3 +219,25 @@ def test_concurrent_first_write_no_integrity_error(on):
         assert len(pending) == 1 and pending[0]["email"] == "a@b.co"
 
     asyncio.run(go())
+
+
+def test_access_online_reflects_presence(on):
+    from app.routes import presence
+
+    anon = TestClient(on.app)
+    _register(anon, "su@example.com", display_name="管理员")
+    su = _login(on, "su@example.com")
+    presence._store.pop("method", None)
+    try:
+        assert su.get("/api/projects/method").status_code == 200
+        assert _viewed(su)["viewed"][0]["online"] is False
+
+        r_hb = su.post("/api/projects/method/presence", json={"client_id": "tab-1", "mode": "latex"})
+        assert r_hb.status_code == 200
+        assert _viewed(su)["viewed"][0]["online"] is True
+
+        r_bye = su.delete("/api/projects/method/presence?client_id=tab-1")
+        assert r_bye.status_code == 204
+        assert _viewed(su)["viewed"][0]["online"] is False
+    finally:
+        presence._store.pop("method", None)

@@ -343,6 +343,7 @@ def test_lookup_arxiv_mock(monkeypatch):
 </feed>"""
 
     def handler(request):
+        assert request.url.scheme == "https"
         assert request.url.host == "export.arxiv.org"
         assert "id_list=1706.03762" in str(request.url)
         return httpx.Response(200, text=atom)
@@ -353,6 +354,102 @@ def test_lookup_arxiv_mock(monkeypatch):
     assert cand["fields"]["year"] == "2017"
     assert cand["fields"]["arxiv_id"] == "1706.03762"
     assert cand["retraction"]["status"] == "unknown"  # arXiv 无撤稿信息：恒未知
+
+
+def test_lookup_arxiv_403_falls_back_to_openalex(monkeypatch):
+    from app.domain import library_sources as LS
+
+    calls: list[str] = []
+
+    def handler(request):
+        calls.append(str(request.url))
+        if request.url.host == "export.arxiv.org":
+            assert request.url.scheme == "https"
+            return httpx.Response(403, text="Forbidden")
+        if request.url.host == "api.openalex.org":
+            assert "10.48550%2FarXiv.1706.03762" in str(request.url)
+            return httpx.Response(
+                200,
+                json={
+                    "title": "Attention Is All You Need",
+                    "publication_year": 2017,
+                    "doi": "https://doi.org/10.48550/arxiv.1706.03762",
+                    "type": "article",
+                    "authorships": [{"author": {"display_name": "Ashish Vaswani"}}],
+                    "primary_location": {"landing_page_url": "https://arxiv.org/abs/1706.03762"},
+                    "biblio": {},
+                    "is_retracted": False,
+                },
+            )
+        raise AssertionError(f"unexpected host {request.url}")
+
+    _patch_client(monkeypatch, handler)
+    cand = asyncio.run(LS.lookup_arxiv("1706.03762v7"))
+    assert cand["matched"] is True
+    assert cand["source"] == "openalex"
+    assert cand["fields"]["title"] == "Attention Is All You Need"
+    assert cand["fields"]["arxiv_id"] == "1706.03762"
+    assert len(calls) == 2
+
+    # 命中缓存，不重复出站
+    cand2 = asyncio.run(LS.lookup_arxiv("1706.03762v7"))
+    assert cand2 == cand
+    assert len(calls) == 2
+
+    # 若 OpenAlex 也 404，保留原始 arXiv 502 上游错误
+    def both_fail(request):
+        if request.url.host == "export.arxiv.org":
+            return httpx.Response(403, text="Forbidden")
+        return httpx.Response(404, json={})
+
+    _patch_client(monkeypatch, both_fail)
+    with pytest.raises(LS.SourceError) as ei:
+        asyncio.run(LS.lookup_arxiv("2401.99999"))
+    assert ei.value.status == 502 and ei.value.kind == "source_upstream"
+
+
+def test_search_interleaves_crossref_and_openalex(monkeypatch):
+    from app.domain import library_sources as LS
+
+    def handler(request):
+        if request.url.host == "api.crossref.org":
+            return httpx.Response(
+                200,
+                json={
+                    "status": "ok",
+                    "message": {
+                        "items": [
+                            {"type": "journal-article", "title": [f"Crossref Paper {i}"], "DOI": f"10.1000/cr-{i}"}
+                            for i in range(5)
+                        ]
+                    },
+                },
+            )
+        if request.url.host == "api.openalex.org":
+            return httpx.Response(
+                200,
+                json={
+                    "results": [
+                        {
+                            "title": f"OpenAlex Paper {i}",
+                            "publication_year": 2024,
+                            "doi": f"https://doi.org/10.2000/oa-{i}",
+                            "type": "article",
+                            "authorships": [],
+                            "primary_location": {},
+                            "biblio": {},
+                        }
+                        for i in range(5)
+                    ]
+                },
+            )
+        raise AssertionError(f"unexpected host {request.url}")
+
+    _patch_client(monkeypatch, handler)
+    rows = asyncio.run(LS.search("transformer", limit=5))
+    assert len(rows) == 5
+    sources = [r["source"] for r in rows]
+    assert sources == ["crossref", "openalex", "crossref", "openalex", "crossref"]
 
 
 # ---------------------------------------------------------------- 导出 / 渲染 ----

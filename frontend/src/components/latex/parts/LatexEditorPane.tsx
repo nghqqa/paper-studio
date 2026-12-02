@@ -404,7 +404,11 @@ export function LatexEditorPane({
         onDrop={onEditorDrop}
         data-testid="latex-cm-host"
       >
-        <CodeMirrorHost state={st} viewRef={viewRef} />
+        <CodeMirrorHost
+          state={st}
+          viewRef={viewRef}
+          ariaLabel={active ? tr(`LaTeX 源码编辑器：${active}`, `LaTeX source editor: ${active}`) : tr('LaTeX 源码编辑器', 'LaTeX source editor')}
+        />
       </div>
       {mathPreview && (
         <div className="shrink-0 overflow-auto border-t border-line bg-panel px-2 py-1.5" data-testid="latex-math-preview">

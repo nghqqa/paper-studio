@@ -11,6 +11,7 @@ import zipfile
 import pytest
 from fastapi.testclient import TestClient
 
+import app.main as main_mod
 from app import config
 from app.domain import (
     latex_build,
@@ -21,6 +22,7 @@ from app.domain import (
     library_sources,
     rebuttal,
 )
+from app.domain.projects import ProjectStore
 from app.main import app
 
 
@@ -87,9 +89,13 @@ def test_strip_tex_comments_preserves_escapes_and_verbatim():
 
 @pytest.fixture()
 def sandbox(tmp_path, monkeypatch):
+    proj_dir = str(tmp_path / "projects")
+    os.makedirs(proj_dir, exist_ok=True)
     monkeypatch.setattr(config, "AUTH_ON", False)
-    monkeypatch.setattr(config, "PROJECTS_DIR", str(tmp_path / "projects"))
-    os.makedirs(config.PROJECTS_DIR, exist_ok=True)
+    monkeypatch.setattr(config, "PROJECTS_DIR", proj_dir)
+    isolated_store = ProjectStore(proj_dir)
+    monkeypatch.setattr(main_mod, "store", isolated_store)
+    monkeypatch.setattr(app.state, "store", isolated_store)
     with TestClient(app) as client:
         yield client, tmp_path
 

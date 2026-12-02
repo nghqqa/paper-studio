@@ -6,9 +6,11 @@ import { EditorView } from '@codemirror/view'
 export function CodeMirrorHost({
   state,
   viewRef,
+  ariaLabel,
 }: {
   state: EditorState
   viewRef: RefObject<EditorView | null>
+  ariaLabel?: string
 }) {
   const host = useRef<HTMLDivElement | null>(null)
   useEffect(() => {
@@ -20,5 +22,10 @@ export function CodeMirrorHost({
       viewRef.current = null
     }
   }, [state, viewRef])
+  useEffect(() => {
+    if (ariaLabel && viewRef.current) {
+      viewRef.current.contentDOM.setAttribute('aria-label', ariaLabel)
+    }
+  }, [ariaLabel, state, viewRef])
   return <div ref={host} className="h-full" />
 }

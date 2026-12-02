@@ -255,12 +255,17 @@ describe('LatexPdfViewer', () => {
     expect(onInverseSync).toHaveBeenCalledTimes(2)
     expect(onInverseSync).toHaveBeenLastCalledWith({ page: 1, xPt: 300, yPt: 600 })
 
-    // 存在文字选区时双击禁止跳转
+    // 存在文字选区时：双击仍触发反向跳转（适配双击自动选词），Ctrl+Click 则拦截避免误触
     vi.spyOn(window, 'getSelection').mockReturnValue({ toString: () => 'selected words' } as Selection)
     await act(async () => {
       page1.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: 120, clientY: 120 }))
     })
-    expect(onInverseSync).toHaveBeenCalledTimes(2)
+    expect(onInverseSync).toHaveBeenCalledTimes(3)
+    expect(onInverseSync).toHaveBeenLastCalledWith({ page: 1, xPt: 120, yPt: 120 })
+    await act(async () => {
+      page1.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true, clientX: 180, clientY: 200 }))
+    })
+    expect(onInverseSync).toHaveBeenCalledTimes(3)
   })
 
   it('支持缩放切换、页码跳转与 PDF 全文查找高亮', async () => {

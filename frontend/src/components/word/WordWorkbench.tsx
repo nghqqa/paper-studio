@@ -168,6 +168,15 @@ function WordSession({ pid }: { pid: string }) {
   useEffect(() => {
     let alive = true
     const mount = host.current
+    const labelIframe = () => {
+      mount?.querySelectorAll('iframe').forEach((frame) => {
+        if (!frame.getAttribute('title')) {
+          frame.setAttribute('title', trLive('Word 文档编辑器', 'Word Document Editor'))
+        }
+      })
+    }
+    const observer = typeof MutationObserver === 'function' && mount ? new MutationObserver(labelIframe) : null
+    observer?.observe(mount!, { childList: true, subtree: true })
     let readyTimer: number | undefined
     let instance: OnlyOfficeEditor | null = null
     setPhase('loading'); setEditorMounted(false); setError(''); setActionError(''); setState(null)
@@ -201,7 +210,7 @@ function WordSession({ pid }: { pid: string }) {
         instance = new api.DocEditor(placeholder.id, {
           ...reply.config,
           events: {
-            onDocumentReady: () => { if (alive) { window.clearTimeout(readyTimer); setPhase('ready') } },
+            onDocumentReady: () => { if (alive) { window.clearTimeout(readyTimer); labelIframe(); setPhase('ready') } },
             onDocumentStateChange: (event: { data?: boolean }) => {
               if (!alive) return
               editorPending.current = Boolean(event.data)
@@ -225,11 +234,13 @@ function WordSession({ pid }: { pid: string }) {
           },
         })
         editor.current = instance
+        labelIframe()
         if (alive) setEditorMounted(true)
       } catch (e) { fail(e) }
     })()
     return () => {
       alive = false
+      observer?.disconnect()
       window.clearTimeout(readyTimer)
       operation.current?.abort()
       operation.current = null

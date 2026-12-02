@@ -467,4 +467,35 @@ describe('ProposalPanel', () => {
     expect(payload.original_text).toContain('第二句正文。')
     expect(payload.original_text).not.toContain('方法句。')
   })
+
+  it('论文精读：流式尚未产生正文即失败时清除「流式生成中」占位状态并展示错误提示', async () => {
+    const sel = { text: '需要精读的实验结论句。', doc: '需要精读的实验结论句。', from: 0, to: 11 }
+    const fetchMock = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      const u = String(url)
+      if (init?.method === 'POST' && u.includes('/paper-assistant/read/stream')) {
+        return new Response(
+          'event: error\ndata: {"message":"上游模型响应超时"}\n\n',
+          { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+        )
+      }
+      return new Response(JSON.stringify({ proposals: [] }), { status: 200 })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    render(<ProposalPanel {...baseProps({ getSelection: () => sel })} />)
+    await act(async () => { await Promise.resolve() })
+    await act(async () => {
+      ;(qs('[data-testid="assistant-card-read"]') as HTMLButtonElement).click()
+    })
+    globalThis.IS_REACT_ACT_ENVIRONMENT = false
+    try {
+      await vi.waitFor(() => {
+        expect(qs('[data-testid="assistant-reading"] [role="alert"]')?.textContent).toContain('上游模型响应超时')
+      })
+    } finally {
+      globalThis.IS_REACT_ACT_ENVIRONMENT = true
+    }
+    const readingText = qs('[data-testid="assistant-reading"]')?.textContent ?? ''
+    expect(readingText).not.toContain('流式生成中')
+    expect(readingText).not.toContain('思考中')
+  })
 })

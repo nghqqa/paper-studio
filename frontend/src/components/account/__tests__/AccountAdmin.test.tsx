@@ -150,6 +150,15 @@ describe('ProfileForm / PasswordForm', () => {
     await submit('[data-testid="password-form"]')
     expect(q('[data-testid="password-error"]')?.textContent).toBe('服务不可用')
   })
+  it('公开体验账号禁用改密输入与提交，并显示清晰提示', async () => {
+    const onSave = vi.fn(async () => null)
+    await mount(<PasswordForm saving={false} unavailable={false} demoAccount onSave={onSave} />)
+    expect(q<HTMLInputElement>('[data-testid="password-current"]')?.disabled).toBe(true)
+    expect(q<HTMLInputElement>('[data-testid="password-new"]')?.disabled).toBe(true)
+    expect(q<HTMLInputElement>('[data-testid="password-confirm"]')?.disabled).toBe(true)
+    expect(q<HTMLButtonElement>('[data-testid="password-save"]')?.disabled).toBe(true)
+    expect(q('[data-testid="password-demo-disabled"]')?.textContent).toContain('公开体验账号')
+  })
 })
 
 describe('MemberTable', () => {

@@ -37,6 +37,7 @@ export const isNotImplemented = (e: unknown): e is ApiError => e instanceof ApiE
 export const isAiDisabledByOrg = (e: unknown): boolean => errorKind(e) === 'ai_disabled_by_org'
 export const isBudgetExceeded = (e: unknown): boolean => e instanceof ApiError && e.status === 429 && errorKind(e) === 'budget'
 export const isShareExpired = (e: unknown): boolean => errorKind(e) === 'share.expired' || errorKind(e) === 'share.revoked'
+export const isShareRevoked = (e: unknown): boolean => errorKind(e) === 'share.revoked'
 export const isShareNotFound = (e: unknown): boolean => e instanceof ApiError && e.status === 404
 
 type QueryValue = string | number | boolean | null | undefined

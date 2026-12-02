@@ -114,7 +114,7 @@ export function ChangelogPage() {
                   )}
                 >
                   <span>{opt.label}</span>
-                  <span className="tabular-nums opacity-80">{categoryCounts[opt.value]}</span>
+                  <span className="tabular-nums">{categoryCounts[opt.value]}</span>
                 </button>
               )
             })}
@@ -176,7 +176,7 @@ export function ChangelogPage() {
         <footer className="mt-10 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4 text-xs text-fg-muted">
           <span>
             {tr('想了解各模块详细操作步骤？查看', 'Looking for step-by-step guides? Read the')}{' '}
-            <a href="#/manual" className="text-link hover:underline">
+            <a href="#/manual" className="text-link underline underline-offset-2">
               {tr('在线用户手册', 'Online User Manual')}
             </a>
             {tr('。', '.')}

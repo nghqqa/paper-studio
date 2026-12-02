@@ -92,6 +92,7 @@ export function ClientReviewPage({ token }: { token: string }) {
   const comments = useStudio((s) => s.publicComments)
   const loading = useStudio((s) => s.publicLoading)
   const expired = useStudio((s) => s.publicExpired)
+  const revoked = useStudio((s) => s.publicRevoked)
   const invalid = useStudio((s) => s.publicInvalid)
   const unavailable = useStudio((s) => s.publicUnavailable)
   const error = useStudio((s) => s.publicError)
@@ -370,11 +371,26 @@ export function ClientReviewPage({ token }: { token: string }) {
             </div>
           ) : expired ? (
             <EmptyState
-              icon={Clock}
-              title={t(`链接已过期，请联系${owner}`, `Link expired — contact ${owner}`)}
-              reason={t(`审阅链接已过期或已被撤销；如需继续查看，请让${owner}重新发送链接。`, `This review link has expired or been revoked. Ask ${owner} to send a new link.`)}
+              icon={revoked ? Link2Off : Clock}
+              title={
+                revoked
+                  ? t(`审阅链接已被撤销，请联系${owner}`, `Review link revoked — contact ${owner}`)
+                  : t(`链接已过期，请联系${owner}`, `Link expired — contact ${owner}`)
+              }
+              reason={
+                revoked
+                  ? t(
+                      `此审阅链接已被${owner}撤销；如需继续查看，请让${owner}重新发送新链接。`,
+                      `This review link was revoked by ${owner}. Ask ${owner} to send a new link.`,
+                    )
+                  : t(
+                      `审阅链接已过期；如需继续查看，请让${owner}重新发送链接。`,
+                      `This review link has expired. Ask ${owner} to send a new link.`,
+                    )
+              }
               className="pt-10"
               data-testid="client-expired"
+              data-revoked={revoked || undefined}
             />
           ) : invalid ? (
             <EmptyState

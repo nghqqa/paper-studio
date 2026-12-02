@@ -125,11 +125,13 @@ describe('publicShare · 匿名审阅页', () => {
     vi.spyOn(api, 'publicMeta').mockRejectedValueOnce(kindError(410, 'share.expired', '审阅链接已过期'))
     await useStudio.getState().openPublic('tok-x')
     expect(useStudio.getState().publicExpired).toBe(true)
+    expect(useStudio.getState().publicRevoked).toBe(false)
     expect(useStudio.getState().publicUnavailable).toBe(false)
 
     vi.spyOn(api, 'publicMeta').mockRejectedValueOnce(kindError(410, 'share.revoked', '审阅链接已撤销'))
     await useStudio.getState().openPublic('tok-x')
     expect(useStudio.getState().publicExpired).toBe(true)
+    expect(useStudio.getState().publicRevoked).toBe(true)
 
     vi.spyOn(api, 'publicMeta').mockRejectedValueOnce(new ApiError(501, '尚未实现'))
     await useStudio.getState().openPublic('tok-x')

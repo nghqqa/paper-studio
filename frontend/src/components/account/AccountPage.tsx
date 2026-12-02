@@ -112,7 +112,7 @@ export function AccountPage() {
                 <AppearanceSection mobile={!desktop} />
               </>
             )}
-            {tab === 'security' && <PasswordForm saving={saving} unavailable={unavailable} onSave={saveMe} />}
+            {tab === 'security' && <PasswordForm saving={saving} unavailable={unavailable} demoAccount={user.email.toLowerCase() === 'demo@demo.paperstudio.org'} onSave={saveMe} />}
             {tab === 'ai' && <UserAiPanel />}
             {tab === 'tokens' && <AccountTokensPanel />}
             {!desktop && user.is_superuser && (

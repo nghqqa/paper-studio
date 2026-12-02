@@ -27,12 +27,40 @@ export const CHANGE_CATEGORY_META: Record<ChangeCategory, { label: string; label
   fix: { label: '问题修复', labelEn: 'Fix', tone: 'ok' },
 }
 
-export const LATEST_RELEASE_VERSION = 'v1.4.7'
+export const LATEST_RELEASE_VERSION = 'v1.4.8'
 
 /**
  * 面向科研用户的版本演进记录（按发布时间倒序）。
  */
 export const CHANGELOG_RELEASES: ReleaseEntry[] = [
+  {
+    id: 'v1.4.8',
+    version: 'v1.4.8',
+    date: '2026-12-02',
+    title: 'LaTeX Diff 编译环境补齐、arXiv 兜底检索与全站细节无障碍加固',
+    titleEn: 'LaTeX Diff Toolchain Fix, arXiv Fallback Retrieval & Accessibility Hardening',
+    summary: '补齐返修高亮 PDF（latexdiff）所需的 ulem.sty 与 CFONT 回退链、打通 arXiv 查询限流时的 OpenAlex 兜底检索与多源混排，并修复文献建库刷新文件树、PDF 双击反向定位、公开审阅页撤销提示及多项 WCAG AA 无障碍体验细节。',
+    summaryEn: 'Added ulem.sty and CFONT fallback support for revision-diff PDFs, added HTTPS + OpenAlex fallback for arXiv lookup alongside interleaved multi-source search, and refined file-tree refresh, PDF double-click reverse SyncTeX, share revocation notices, and WCAG AA accessibility details.',
+    badge: '最新',
+    badgeEn: 'Latest',
+    changes: [
+      {
+        category: 'fix',
+        text: '镜像补齐 texlive-plain-generic（ulem.sty）并增加 CFONT 回退与 latexmk 首条报错摘要提取，彻底修复生产环境 LaTeX 返修高亮 Diff PDF 编译失败问题。',
+        textEn: 'Bundled texlive-plain-generic (ulem.sty) in container images with automatic CFONT fallback and compiler error summaries to resolve revision-diff PDF build failures.',
+      },
+      {
+        category: 'fix',
+        text: 'arXiv 查询切至 HTTPS 并在上游受限时自动回退 OpenAlex（DataCite DOI），文献综合检索改为 Crossref 与 OpenAlex 交叉混排；消除 LaTeX 构建失败后无效 404 PDF 请求与论文精读报错卡在「流式生成中」的问题。',
+        textEn: 'Upgraded arXiv lookups to HTTPS with automatic OpenAlex fallback on upstream blocks, interleaved Crossref and OpenAlex search results, eliminated redundant 404 PDF fetches on failed LaTeX builds, and cleared stuck streaming state on Deep Read errors.',
+      },
+      {
+        category: 'improvement',
+        text: '完善协同访问记录在线状态联动，修复 Word 编辑器插件多语言请求 404、PDF 双击反向 SyncTeX 误拦截、公开审阅页「已被撤销」专属提示，以及体验账号密码表单禁用提示与多项对比度/ARIA 无障碍细节。',
+        textEn: 'Wired real-time presence into access logs, removed Word plugin translation 404s, enabled unblocked double-click reverse SyncTeX on PDFs, separated revoked share messaging, disabled password changes on the shared demo account, and raised key UI contrast and ARIA compliance.',
+      },
+    ],
+  },
   {
     id: 'v1.4.7',
     version: 'v1.4.7',
@@ -41,8 +69,6 @@ export const CHANGELOG_RELEASES: ReleaseEntry[] = [
     titleEn: 'Paper Assistant Live Selection Badge, Crisp Click Feedback & Section-Mode Actions',
     summary: '为论文助手新增实时选区字数状态徽标、能力卡下方醒目提示条与重复点击微抖/Toast 反馈，点击「论文写作」自动聚焦底部输入框并触发脉冲光环，且勾选「作用于当前章节」后无需拖选即可直接针对当前章节发起改写与精读。',
     summaryEn: 'Added a live editor selection badge, prominent alerts with repeat-click nudge and toast feedback directly under action cards, scroll-and-pulse input highlighting for Write Draft, and cursor-based Current Section execution without manual text highlighting.',
-    badge: '最新',
-    badgeEn: 'Latest',
     changes: [
       {
         category: 'improvement',

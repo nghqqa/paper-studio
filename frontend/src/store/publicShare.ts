@@ -1,4 +1,4 @@
-import { api, isNotImplemented, isShareExpired, isShareNotFound } from '@/lib/api'
+import { api, isNotImplemented, isShareExpired, isShareNotFound, isShareRevoked } from '@/lib/api'
 import type { PublicComment, PublicCommentIn, PublicShareLink, PublicShareLinkIn, PublicShareMeta } from '@/types/public-share'
 import type { Slice } from './types'
 
@@ -15,8 +15,9 @@ export interface PublicShareSlice {
   publicMeta: PublicShareMeta | null
   publicComments: PublicComment[]
   publicLoading: boolean
-  /** 410 share.expired / share.revoked ⇒ 页面显示「链接已过期」 */
+  /** 410 share.expired / share.revoked ⇒ 页面显示「链接已过期 / 已被撤销」 */
   publicExpired: boolean
+  publicRevoked: boolean
   /** 404 not_found（token 不存在 / 已删除）⇒ 页面显示「链接失效」 */
   publicInvalid: boolean
   publicUnavailable: boolean
@@ -70,7 +71,7 @@ export const publicShareSlice: Slice<PublicShareSlice> = (set, get) => {
   const fail = (e: unknown, key: 'publicLinksUnavailable' | 'publicUnavailable') => {
     const msg = e instanceof Error ? e.message : String(e)
     if (isNotImplemented(e)) set({ [key]: true, publicError: msg })
-    else if (isShareExpired(e)) set({ publicExpired: true, publicError: msg })
+    else if (isShareExpired(e)) set({ publicExpired: true, publicRevoked: isShareRevoked(e), publicError: msg })
     else if (key === 'publicUnavailable' && isShareNotFound(e)) set({ publicInvalid: true, publicError: msg })
     else get().toast(msg, 'error')
     return false
@@ -87,6 +88,7 @@ export const publicShareSlice: Slice<PublicShareSlice> = (set, get) => {
     publicComments: [],
     publicLoading: false,
     publicExpired: false,
+    publicRevoked: false,
     publicInvalid: false,
     publicUnavailable: false,
     publicError: null,
@@ -127,7 +129,7 @@ export const publicShareSlice: Slice<PublicShareSlice> = (set, get) => {
     },
 
     openPublic: async (token) => {
-      set({ publicToken: token, publicLoading: true, publicExpired: false, publicInvalid: false, publicUnavailable: false, publicError: null })
+      set({ publicToken: token, publicLoading: true, publicExpired: false, publicRevoked: false, publicInvalid: false, publicUnavailable: false, publicError: null })
       try {
         const { meta, comments } = await loadPublic(token)
         if (get().publicToken !== token) return
@@ -135,7 +137,7 @@ export const publicShareSlice: Slice<PublicShareSlice> = (set, get) => {
       } catch (e) {
         if (get().publicToken !== token) return
         const msg = e instanceof Error ? e.message : String(e)
-        set({ publicError: msg, publicUnavailable: isNotImplemented(e), publicExpired: isShareExpired(e), publicInvalid: isShareNotFound(e) })
+        set({ publicError: msg, publicUnavailable: isNotImplemented(e), publicExpired: isShareExpired(e), publicRevoked: isShareRevoked(e), publicInvalid: isShareNotFound(e) })
       } finally {
         if (get().publicToken === token) set({ publicLoading: false })
       }
@@ -181,6 +183,7 @@ export const publicShareSlice: Slice<PublicShareSlice> = (set, get) => {
         publicComments: [],
         publicLoading: false,
         publicExpired: false,
+        publicRevoked: false,
         publicInvalid: false,
         publicUnavailable: false,
         publicError: null,

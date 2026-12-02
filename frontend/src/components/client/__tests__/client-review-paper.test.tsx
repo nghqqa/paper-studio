@@ -3,7 +3,7 @@ import { act, type ReactElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '@/components/ui/tooltip'
-import { api } from '@/lib/api'
+import { ApiError, api } from '@/lib/api'
 import { useStudio } from '@/store'
 import type { PublicComment, PublicShareMeta } from '@/types/public-share'
 import { ClientReviewPage } from '../ClientReviewPage'
@@ -172,5 +172,29 @@ describe('ClientReviewPage 论文工程适配（P1-4）', () => {
     expect(q('[data-testid="patent-page-unavailable"]', el)).toBeNull()
     expect(q('[data-testid="client-token"]', el)!.textContent).toBe('tok-app')
     window.location.hash = ''
+  })
+
+  it('share.revoked 展示「审阅链接已被撤销」专属标题与说明，区分 share.expired', async () => {
+    vi.spyOn(api, 'publicMeta').mockRejectedValueOnce(
+      new ApiError(410, '审阅链接已撤销', { kind: 'share.revoked', message: '审阅链接已撤销', line: null, detail: null }),
+    )
+    const elRevoked = await mount(<ClientReviewPage token="tok-revoked" />)
+    const cardRevoked = q('[data-testid="client-expired"]', elRevoked)!
+    expect(cardRevoked.getAttribute('data-revoked')).toBe('true')
+    expect(cardRevoked.textContent).toContain('审阅链接已被撤销')
+    expect(cardRevoked.textContent).not.toContain('链接已过期')
+    await act(async () => root?.unmount())
+    root = null
+    host?.remove()
+    host = null
+
+    vi.spyOn(api, 'publicMeta').mockRejectedValueOnce(
+      new ApiError(410, '审阅链接已过期', { kind: 'share.expired', message: '审阅链接已过期', line: null, detail: null }),
+    )
+    const elExpired = await mount(<ClientReviewPage token="tok-expired" />)
+    const cardExpired = q('[data-testid="client-expired"]', elExpired)!
+    expect(cardExpired.hasAttribute('data-revoked')).toBe(false)
+    expect(cardExpired.textContent).toContain('链接已过期')
+    expect(cardExpired.textContent).not.toContain('已被撤销')
   })
 })

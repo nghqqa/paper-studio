@@ -316,6 +316,8 @@ export function useProposalActions({
           if (!acc) setReading(null)
           else setReading((prev) => (prev ? { ...prev, model: tr('已停止', 'Stopped', locale) } : null))
         } else {
+          if (!acc) setReading(null)
+          else setReading((prev) => (prev ? { ...prev, model: tr('已中断', 'Interrupted', locale) } : null))
           setReadingError(errText(e))
         }
       } finally {

@@ -104,10 +104,18 @@ export function useLatexSession({
 
   const citeDataRef = useRef<{ cites: CiteCandidate[] }>({ cites: [] })
   const glossaryRef = useRef<GlossaryEntry[]>([])
+  const reloadFiles = useCallback(async () => {
+    try {
+      setFiles((await latexApi.files(pid)).files)
+    } catch {
+      /* 刷新失败保旧列表 */
+    }
+  }, [pid])
   const onLibraryChanged = useCallback(() => {
     refreshIndex()
     setLibraryStamp((t) => t + 1)
-  }, [refreshIndex])
+    void reloadFiles()
+  }, [refreshIndex, reloadFiles])
   const onGlossaryChanged = useCallback(() => {
     setGlossaryStamp((t) => t + 1)
   }, [])
@@ -178,14 +186,18 @@ export function useLatexSession({
           return () => window.clearTimeout(t)
         },
         onBuildResult: (res) => {
-          setPreviewBuildId(res.buildId)
-          setPreviewIsOld(false)
-          void refreshBuilds().then((reply) => {
-            if (res.status !== 'ok') {
-              setPreviewBuildId(reply?.latest_ok_build_id ?? null)
-              setPreviewIsOld(!!reply?.latest_ok_build_id)
-            }
-          })
+          if (res.status === 'ok') {
+            setPreviewBuildId(res.buildId)
+            setPreviewIsOld(false)
+            void refreshBuilds()
+          } else {
+            void refreshBuilds().then((reply) => {
+              if (reply) {
+                setPreviewBuildId(reply.latest_ok_build_id ?? null)
+                setPreviewIsOld(!!reply.latest_ok_build_id)
+              }
+            })
+          }
         },
       },
       {
@@ -340,14 +352,6 @@ export function useLatexSession({
     },
     [active, ctrl, openFile, pid],
   )
-
-  const reloadFiles = useCallback(async () => {
-    try {
-      setFiles((await latexApi.files(pid)).files)
-    } catch {
-      /* 刷新失败保旧列表 */
-    }
-  }, [pid])
 
   const handleHistoryRestore = useCallback(
     async (sha: string): Promise<string | null> => {

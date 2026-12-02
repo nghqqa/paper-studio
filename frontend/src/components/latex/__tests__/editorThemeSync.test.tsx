@@ -91,6 +91,7 @@ describe('LaTeX 源码编辑器全局主题实时联动', () => {
     const cmHost = el.querySelector('[data-testid="latex-cm-host"]')!
     expect(cmHost.className).toContain('latex-editor-light')
     expect(cmHost.className).not.toContain('latex-editor-dark')
+    expect(el.querySelector('.cm-content')?.getAttribute('aria-label')).toBe('LaTeX 源码编辑器：main.tex')
   })
 
   it('全局 theme 在 light / dark 之间切换时源码画布实时跟随', async () => {

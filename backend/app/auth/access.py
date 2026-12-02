@@ -83,7 +83,9 @@ async def list_access(pid: str) -> dict:
 
     await init_db()
     members = {m["user_id"]: m for m in await acl.list_members(pid)}
-    online: set[str] = set()
+    from app.routes import presence
+
+    online = presence.online_user_ids(pid)
     async with SessionLocal() as s:
         rows = await s.execute(
             select(ProjectAccess, User)

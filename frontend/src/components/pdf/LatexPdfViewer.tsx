@@ -389,8 +389,10 @@ export default function LatexPdfViewer({
   const triggerInverseSync = useCallback(
     (e: MouseEvent<HTMLDivElement>, l: PageLayout) => {
       if (!onInverseSync) return
-      const sel = typeof window !== 'undefined' ? window.getSelection()?.toString().trim() : ''
-      if (sel) return
+      if (e.type !== 'dblclick') {
+        const sel = typeof window !== 'undefined' ? window.getSelection()?.toString().trim() : ''
+        if (sel) return
+      }
       const rect = e.currentTarget.getBoundingClientRect()
       if (rect.width <= 0 || rect.height <= 0) return
       const rx = clamp01((e.clientX - rect.left) / rect.width)

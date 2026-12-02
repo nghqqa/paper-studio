@@ -32,6 +32,33 @@ def available() -> bool:
     return _latexdiff_bin() is not None
 
 
+def _has_ulem(env: dict[str, str]) -> bool:
+    """检测运行环境中是否可用 ulem.sty；未安装 kpsewhich 时默认视为可用以兼容测试桩。"""
+    kpse = shutil.which("kpsewhich", path=env.get("PATH", ""))
+    if not kpse:
+        return True
+    try:
+        proc = subprocess.run([kpse, "ulem.sty"], capture_output=True, text=True, env=env, timeout=5)
+        return proc.returncode == 0 and bool(proc.stdout.strip())
+    except (OSError, subprocess.TimeoutExpired):
+        return True
+
+
+def _extract_compile_error_hint(compile_log: str) -> str:
+    """从 latexmk 日志提取首条 TeX 致命错误（'! ...'）摘要。"""
+    if not os.path.isfile(compile_log):
+        return ""
+    try:
+        with open(compile_log, encoding="utf-8", errors="replace") as f:
+            for raw in f:
+                line = raw.strip()
+                if line.startswith("! "):
+                    return line[:160]
+    except OSError:
+        return ""
+    return ""
+
+
 def diffs_dir(project) -> str:
     return os.path.join(project.dir, DIFFS_DIR)
 
@@ -164,18 +191,20 @@ def generate_diff_pdf(
             new_rel_arg = f"new/{main}"
 
             env = latex_build._build_env(work_dir)
+            diff_cmd = [
+                ld_bin,
+                "--flatten",
+                "--encoding=utf8",
+                "--allow-spaces",
+                "--math-markup=coarse",
+            ]
+            if not _has_ulem(env):
+                diff_cmd.append("--type=CFONT")
+            diff_cmd.extend([old_rel_arg, new_rel_arg])
             try:
                 with open(work_main, "wb") as tex_out, open(log_path, "w", encoding="utf-8", errors="replace") as log_f:
                     proc = subprocess.run(
-                        [
-                            ld_bin,
-                            "--flatten",
-                            "--encoding=utf8",
-                            "--allow-spaces",
-                            "--math-markup=coarse",
-                            old_rel_arg,
-                            new_rel_arg,
-                        ],
+                        diff_cmd,
                         cwd=tmp,
                         stdout=tex_out,
                         stderr=log_f,
@@ -230,7 +259,12 @@ def generate_diff_pdf(
                     status = "ok"
                     err = None
                 elif err is None:
-                    err = f"返修高亮 PDF 编译失败（latexmk 退出码 {rc}）"
+                    hint = _extract_compile_error_hint(compile_log)
+                    err = (
+                        f"返修高亮 PDF 编译失败（latexmk 退出码 {rc}：{hint}）"
+                        if hint
+                        else f"返修高亮 PDF 编译失败（latexmk 退出码 {rc}）"
+                    )
 
         elapsed_ms = round((time.perf_counter() - t0) * 1000)
         manifest = {

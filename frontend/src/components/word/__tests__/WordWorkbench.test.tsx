@@ -255,12 +255,17 @@ describe('Word 工作台', () => {
     expect(fullOverlay.className).toContain('inset-0')
 
     class LateEditor {
-      constructor(_id: string, config: Record<string, unknown>) { events = config.events as typeof events }
+      constructor(_id: string, config: Record<string, unknown>) {
+        events = config.events as typeof events
+        const frame = document.createElement('iframe')
+        document.getElementById(_id)?.appendChild(frame)
+      }
       destroyEditor() { destroy() }
     }
     await act(async () => {
       resolveLoad({ DocEditor: LateEditor })
     })
+    expect(host.querySelector('iframe')?.getAttribute('title')).toBe('Word 文档编辑器')
     const pill = host.querySelector<HTMLElement>('[data-testid="word-loading"]')!
     expect(pill).not.toBeNull()
     expect(pill.className).toContain('pointer-events-none')

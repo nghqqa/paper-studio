@@ -193,5 +193,15 @@ it('导出 CSV 包含学科领域与等级分区列，且非 docx/latex 项目�
 
   await act(async () => q<HTMLButtonElement>('[aria-label="下载 未设阶段的旧稿"]').click())
   expect(buildsSpy).not.toHaveBeenCalled()
-  expect(host.textContent).toContain('该格式请打开项目工作台进行导出或下载')
+  expect(host.textContent).toContain('该旧版格式暂不支持直接下载')
+})
+
+it('无 Markdown 旧稿时格式筛选项不露出废弃的 Markdown 选项，且侧栏筛选按钮均带可访问名称', async () => {
+  vi.spyOn(api, 'projects').mockResolvedValue(rows.filter((r) => r.source_format !== 'markdown'))
+  await mount()
+  const opts = [...q<HTMLSelectElement>('select[aria-label="文档类型"]').options].map((o) => o.value)
+  expect(opts).toEqual(['all', 'docx', 'latex'])
+  for (const btn of host.querySelectorAll<HTMLButtonElement>('.paper-facet button')) {
+    expect(btn.getAttribute('aria-label')?.trim().length).toBeGreaterThan(0)
+  }
 })

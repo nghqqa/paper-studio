@@ -404,6 +404,11 @@ def test_browser_plugins_use_public_origin_and_ds_keeps_internal_origin(matrix, 
             r = TestClient(matrix["app"]).get(path + page, headers=headers)
             assert r.status_code == 200, r.text
             assert "X-Frame-Options" not in r.headers, path + page
+        r_langs = TestClient(matrix["app"]).get(path + "translations/langs.json", headers=headers)
+        assert r_langs.status_code == 200 and r_langs.json() == []
+        for locale_file in ("translations/zh-CN.json", "translations/en-US.json"):
+            r_loc = TestClient(matrix["app"]).get(path + locale_file, headers=headers)
+            assert r_loc.status_code == 200 and r_loc.json() == {}
 
     assert cfg["document"]["url"].startswith("http://app:8000/api/office/document/")
     assert cfg["editorConfig"]["callbackUrl"].startswith("http://app:8000/api/office/callback/")

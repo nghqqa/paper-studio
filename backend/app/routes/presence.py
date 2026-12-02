@@ -46,6 +46,11 @@ def _snapshot(pid: str, now: float) -> list[dict]:
     return peers
 
 
+def online_user_ids(pid: str) -> set[str]:
+    """返回指定项目当前心跳有效（TTL 内）的 user_id 集合，供访问记录 online 标记复用。"""
+    return {str(r["user_id"]) for r in _snapshot(pid, time.time()) if r.get("user_id")}
+
+
 @router.post("/presence")
 async def heartbeat_presence(pid: str, body: PresenceIn, request: Request, user: auth.CurrentUser):
     request.app.state.store.get(pid)
