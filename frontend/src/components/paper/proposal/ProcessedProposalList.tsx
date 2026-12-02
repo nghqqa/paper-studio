@@ -7,6 +7,7 @@ import { truncate } from './anchorUtils'
 
 function StatusChip({ p }: { p: PaperProposal }) {
   const { locale } = useI18n()
+  // rejected / undone / empty（模型未给正文，只给了说明）走中性的 sunken 配色；只有 failed 才是红色
   const cls =
     p.status === 'applied'
       ? 'bg-ok/10 text-ok'
@@ -17,7 +18,7 @@ function StatusChip({ p }: { p: PaperProposal }) {
           : p.status === 'failed'
             ? 'bg-danger/10 text-danger'
             : 'bg-sunken text-fg-muted'
-  return <span className={cn('rounded px-1 text-2xs', cls)}>{proposalStatusLabel(p.status, locale)}</span>
+  return <span className={cn('rounded px-1 text-2xs', cls)} data-testid={`proposal-status-${p.proposal_id}`}>{proposalStatusLabel(p.status, locale)}</span>
 }
 
 export function ProcessedProposalList({
@@ -58,6 +59,12 @@ export function ProcessedProposalList({
               )}
             </div>
             {p.status === 'failed' && p.error && <div className="mt-0.5 text-danger">{p.error}</div>}
+            {p.status === 'empty' && p.rationale && (
+              <div className="mt-0.5 text-fg-muted" data-testid={`proposal-empty-reason-${p.proposal_id}`}>
+                {tr('模型未生成正文：', 'No output from the model: ')}
+                {p.rationale}
+              </div>
+            )}
             <div className="mt-0.5 text-2xs text-fg-muted">
               {new Date(p.created_at * 1000).toLocaleString(dateLocale)} · {proposalActionLabel(p.action, locale)} · {p.model || '—'}
               {p.applied_at && tr(` · 采纳于 ${new Date(p.applied_at * 1000).toLocaleTimeString(dateLocale)}`, ` · Applied at ${new Date(p.applied_at * 1000).toLocaleTimeString(dateLocale)}`)}

@@ -139,10 +139,46 @@ def registration_public_info(projects_dir: str | None = None) -> dict:
     }
 
 
+def _clean_provider(provider_in, saved: AiProvider | None) -> dict:
+    """管理员提交的接入 → 落盘 dict（校验口径同 user_ai.save_user_provider）。
+
+    base_url 须以 http:// 或 https:// 开头、model_interactive 非空（去空白后判，纯空格按未填处理）；
+    api_key 留空或传 __SAVED__ 表示沿用已存密钥——没有已存密钥（首次配置 / 刚清除）时 422，
+    绝不写入 api_key="" 的半残配置。任一条不满足都不落盘（调用方在校验通过后才 save）。
+    """
+    data = provider_in.model_dump()
+    base_url = (data.get("base_url") or "").strip()
+    if not base_url.lower().startswith(("http://", "https://")):
+        raise kind_error("validation", "接口地址必须以 http:// 或 https:// 开头")
+    model_interactive = (data.get("model_interactive") or "").strip()
+    if not model_interactive:
+        raise kind_error("validation", "日常任务模型不能为空")
+    api_key = (data.get("api_key") or "").strip()
+    if api_key in ("", "__SAVED__"):
+        api_key = (saved.api_key if saved is not None else "") or ""
+        if not api_key:
+            raise kind_error("validation", "API Key 不能为空（首次配置必填；已配置时留空表示保留原值）")
+    return {
+        "base_url": base_url.rstrip("/"),
+        "api_key": api_key,
+        "model_interactive": model_interactive,
+        "model_heavy": (data.get("model_heavy") or "").strip(),
+        "model_fallback": (data.get("model_fallback") or "").strip(),
+    }
+
+
 def apply_settings(patch: OrgSettingsPatch, projects_dir: str | None = None) -> OrgSettings:
-    """只改给出的字段；patch.smtp 忽略（配置在环境变量里，接口只读）。"""
+    """只改给出的字段；patch.smtp 忽略（配置在环境变量里，接口只读）。
+
+    ai_provider 显式传 null 时清空机构接入（保留 ai_enabled 总开关，成员仍可使用 BYOK）；
+    更新 ai_provider 时 api_key 留空或传 __SAVED__ 保留已存密钥，校验见 _clean_provider。
+    """
     org = load_org(projects_dir)
-    changes = patch.model_dump(exclude_none=True, exclude={"smtp", "registration"})
+    changes = patch.model_dump(exclude_none=True, exclude={"smtp", "registration", "ai_provider"})
+    if "ai_provider" in patch.model_fields_set:
+        changes["ai_provider"] = (
+            None if patch.ai_provider is None else _clean_provider(patch.ai_provider, org.ai_provider)
+        )
     if patch.registration is not None:
         reg_data = org.registration.model_dump()
         if patch.registration.mode is not None:

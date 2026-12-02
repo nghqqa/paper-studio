@@ -318,6 +318,7 @@ async def ai_suggest(pid: str, rid: str, request: Request, user: auth.CurrentUse
         )
         if v
     }
+    who = getattr(user, "email", None) or (str(getattr(user, "id", "")) if user else None)
     try:
         result = await client.chat(
             [
@@ -325,8 +326,10 @@ async def ai_suggest(pid: str, rid: str, request: Request, user: auth.CurrentUse
                 {"role": "user", "content": json.dumps(known, ensure_ascii=False)},
             ],
             "interactive",
+            project_dir=project.dir,
             max_tokens=500,
             temperature=0.1,
+            user=who,
         )
     except AiError as e:
         raise HTTPException(e.status or 502, error_detail("ai", str(e)))

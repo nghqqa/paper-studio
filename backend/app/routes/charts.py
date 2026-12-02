@@ -446,8 +446,12 @@ async def chart_from_image(
             ],
         },
     ]
+    # 无项目上下文：用量记入机构级台账 <projects>/.studio/ai-usage.jsonl（行里 pid=None）
+    who = getattr(user, "email", None) or (str(getattr(user, "id", "")) if user else None)
     try:
-        res = await client.chat(messages, "interactive", max_tokens=2048, temperature=0.1)
+        res = await client.chat(
+            messages, "interactive", project_dir=config.PROJECTS_DIR, max_tokens=2048, temperature=0.1, user=who,
+        )
     except ai_client.AiError as exc:
         raise HTTPException(exc.status or 502, error_detail(exc.kind, str(exc))) from exc
 

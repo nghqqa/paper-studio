@@ -19,6 +19,7 @@ fastapi-users / SQLAlchemy 只在成员 / 审计路由内惰性 import（off 下
 import asyncio
 import time
 import uuid
+from datetime import datetime
 
 import httpx
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -217,44 +218,57 @@ async def put_settings(body: OrgSettingsPatch, user: CurrentUser) -> OrgSettings
 # --------------------------------------------- per-user AI 配额 & 机构用量 ----
 
 
+def _is_org_channel(row: dict) -> bool:
+    """机构通道的用量行：个人 BYOK（source=user）不计入机构预算与今日用量；
+    没有 source 字段的历史行（与未标注的调用）按机构口径统计，与 ai_quota.by_user（只记机构 Key）对齐。"""
+    return row.get("source") != "user"
+
+
 def _today_usage_rows(project_dir: str) -> list[dict]:
+    """某用量目录下「今日 + 机构通道」的行。今日按业务时区 config.TZ 判定（UTC 容器里不能用服务器本地 tz）。"""
     from app.ai.client import read_usage
 
-    now_day = time.localtime()
-    today_key = (now_day.tm_year, now_day.tm_yday)
+    today = datetime.now(config.TZ).date()
     out = []
     for r in read_usage(project_dir):
         ts = r.get("ts")
-        if r.get("ok", True) and isinstance(ts, (int, float)):
-            d = time.localtime(float(ts))
-            if (d.tm_year, d.tm_yday) == today_key:
-                out.append(r)
+        if not (r.get("ok", True) and isinstance(ts, (int, float)) and _is_org_channel(r)):
+            continue
+        if datetime.fromtimestamp(float(ts), config.TZ).date() == today:
+            out.append(r)
     return out
 
 
 @router.get("/ai-usage", response_model=AiUsageSummary)
 async def org_ai_usage(request: Request, user: CurrentUser):
-    """机构今日 AI 用量汇总（superuser / auth=off 可读）。"""
+    """机构今日 AI 用量汇总（superuser / auth=off 可读）。
+
+    口径：今日（config.TZ）× 机构通道（排除个人 BYOK），today_tokens / by_model / by_user 三者一致。
+    by_project 只列项目内调用；无项目上下文的调用（/api/ai/polish、/api/charts/from-image）记在机构级
+    台账 <projects>/.studio/ai-usage.jsonl，计入 today_tokens 与 by_model。
+    """
     if config.AUTH_ON:
         _require_superuser(user)
-    from app.ai.client import read_usage
     from app.domain import ai_quota
 
     store = request.app.state.store
     by_project, by_model = [], {}
+    rows = list(_today_usage_rows(config.PROJECTS_DIR))  # 机构级台账（pid=None）
     for pid in store.list_ids():
         p = store.get(pid)
-        rows = _today_usage_rows(p.dir)
-        by_project.append(
-            {"pid": pid, "title": p.title, "today_tokens": sum(int(r.get("total_tokens") or 0) for r in rows)}
-        )
-        for r in read_usage(p.dir):
-            m = by_model.setdefault(r.get("model") or "?", {"model": r.get("model") or "?", "tokens": 0, "calls": 0})
-            m["tokens"] += int(r.get("total_tokens") or 0)
-            m["calls"] += 1
+        project_rows = _today_usage_rows(p.dir)
+        rows.extend(project_rows)
+        today_tok = sum(int(r.get("total_tokens") or 0) for r in project_rows)
+        if today_tok > 0:
+            by_project.append({"pid": pid, "title": p.title, "today_tokens": today_tok})
+    for r in rows:
+        m = by_model.setdefault(r.get("model") or "?", {"model": r.get("model") or "?", "tokens": 0, "calls": 0})
+        m["tokens"] += int(r.get("total_tokens") or 0)
+        m["calls"] += 1
+    by_project.sort(key=lambda x: -x["today_tokens"])
     return {
-        "today_tokens": sum(x["today_tokens"] for x in by_project),
-        "budget": config.AI_DAILY_TOKENS,
+        "today_tokens": sum(int(r.get("total_tokens") or 0) for r in rows),
+        "budget": org.load_org().ai_daily_tokens,
         "by_project": by_project,
         "by_model": sorted(by_model.values(), key=lambda x: -x["tokens"]),
         "user_quota": ai_quota.limit(),

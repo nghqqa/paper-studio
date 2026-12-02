@@ -95,10 +95,8 @@ def _ai_client(user=None):
 
 
 def _parse_model_json(text: str) -> dict:
-    """模型输出 → {text, rationale}。容错：剥代码围栏；JSON 形态但 text 空白 ⇒ 空结果（按失败处理）；
+    """模型输出 → {text, rationale}。容错：剥代码围栏；JSON 形态但 text 空白 ⇒ 空结果（保留 rationale 说明）；
     完全不是 JSON 时整段视为建议文本。"""
-    import json
-
     raw = (text or "").strip()
     fenced = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.MULTILINE).strip()
     try:
@@ -107,10 +105,35 @@ def _parse_model_json(text: str) -> dict:
         obj = None
     if isinstance(obj, dict):
         t = obj.get("text")
+        rationale = str(obj.get("rationale") or "").strip()[:600]
         if isinstance(t, str) and t.strip():
-            return {"text": t.strip(), "rationale": str(obj.get("rationale") or "").strip()[:600]}
-        return {"text": "", "rationale": ""}
+            return {"text": t.strip(), "rationale": rationale}
+        return {"text": "", "rationale": rationale}
     return {"text": raw, "rationale": ""}
+
+
+def _empty_proposal_message(parsed: dict) -> tuple[str, bool]:
+    """text 为空时优先透出模型的 rationale 说明，避免吞掉引导提示。"""
+    rationale = (parsed.get("rationale") or "").strip()
+    if rationale:
+        return f"未生成提案：{rationale}", True
+    return "模型返回了空内容，未生成提案", False
+
+
+def _finalize_empty(placeholder: pp.Proposal, parsed: dict, model: str) -> tuple[pp.Proposal, str, bool]:
+    """text 为空时的终态行，返回 (终态提案, 对外文案, 是否 empty)。
+
+    模型给了 rationale（引导补充指令，而非上游异常）⇒ 中性终态 status=empty：台账照记但不算失败；
+    连说明都没有的空返回才是 failed（error 留原文案）。
+    """
+    msg, has_rationale = _empty_proposal_message(parsed)
+    if has_rationale:
+        return placeholder.model_copy(update={
+            "status": "empty", "rationale": parsed["rationale"], "model": model, "updated_at": time.time(),
+        }), msg, True
+    return placeholder.model_copy(update={
+        "status": "failed", "model": model, "error": msg, "updated_at": time.time(),
+    }), msg, False
 
 
 def _prepare_generate(pid: str, body: GenerateIn, request: Request, user) -> tuple:
@@ -223,17 +246,18 @@ def _sse_event(event: str, payload: dict) -> str:
 async def generate(pid: str, body: GenerateIn, request: Request, user: auth.CurrentUser = None):
     project, client, who, placeholder, messages = _prepare_generate(pid, body, request, user)
     try:
-        result = await client.chat(messages, "interactive", max_tokens=4096, temperature=0.4)
+        result = await client.chat(
+            messages, "interactive", project_dir=project.dir, max_tokens=4096, temperature=0.4, user=who,
+        )
     except AiError as e:
         failed = placeholder.model_copy(update={"status": "failed", "error": str(e), "updated_at": time.time()})
         pp.append(project.dir, pid, failed, by=who)
         raise HTTPException(e.status or 502, error_detail("ai", str(e)))
     parsed = _parse_model_json(result.text)
     if not parsed["text"].strip():
-        failed = placeholder.model_copy(update={
-            "status": "failed", "error": "模型返回了空内容，未生成提案", "updated_at": time.time()})
-        pp.append(project.dir, pid, failed, by=who)
-        raise HTTPException(502, error_detail("ai", "模型返回了空内容，未生成提案"))
+        final, msg, is_empty = _finalize_empty(placeholder, parsed, result.model)
+        pp.append(project.dir, pid, final, by=who)
+        raise HTTPException(422 if is_empty else 502, error_detail("empty" if is_empty else "ai", msg))
     flags = pp.analyze_changes(body.original_text, parsed["text"])
     prop = placeholder.model_copy(update={
         "suggested_text": parsed["text"],
@@ -252,9 +276,14 @@ async def generate_stream(pid: str, body: GenerateIn, request: Request, user: au
     project, client, who, placeholder, messages = _prepare_generate(pid, body, request, user)
     try:
         try:
-            res = await client.chat(messages, "interactive", stream=True, max_tokens=4096, temperature=0.4)
+            res = await client.chat(
+                messages, "interactive", stream=True, project_dir=project.dir,
+                max_tokens=4096, temperature=0.4, user=who,
+            )
         except TypeError:
-            res = await client.chat(messages, "interactive", max_tokens=4096, temperature=0.4)
+            res = await client.chat(
+                messages, "interactive", project_dir=project.dir, max_tokens=4096, temperature=0.4, user=who,
+            )
     except AiError as e:
         failed = placeholder.model_copy(update={"status": "failed", "error": str(e), "updated_at": time.time()})
         pp.append(project.dir, pid, failed, by=who)
@@ -286,11 +315,14 @@ async def generate_stream(pid: str, body: GenerateIn, request: Request, user: au
                     yield _sse_event("delta", {"text": full_text})
             parsed = _parse_model_json(full_text)
             if not parsed["text"].strip():
-                failed = placeholder.model_copy(update={
-                    "status": "failed", "error": "模型返回了空内容，未生成提案", "updated_at": time.time()})
-                pp.append(project.dir, pid, failed, by=who)
+                final, msg, is_empty = _finalize_empty(placeholder, parsed, model_name)
+                pp.append(project.dir, pid, final, by=who)
                 finalized = True
-                yield _sse_event("error", {"message": "模型返回了空内容，未生成提案"})
+                err_payload: dict = {"message": msg}
+                if is_empty:
+                    err_payload["kind"] = "empty"
+                    err_payload["rationale"] = parsed["rationale"]
+                yield _sse_event("error", err_payload)
                 return
             flags = pp.analyze_changes(body.original_text, parsed["text"])
             prop = placeholder.model_copy(update={
@@ -315,7 +347,11 @@ async def generate_stream(pid: str, body: GenerateIn, request: Request, user: au
             failed = placeholder.model_copy(update={"status": "failed", "error": err_msg, "updated_at": time.time()})
             pp.append(project.dir, pid, failed, by=who)
             finalized = True
-            yield _sse_event("error", {"message": err_msg})
+            # 带上错误码（如 budget）：前端据此走与HTTP 响应相同的语义分支
+            err_payload = {"message": err_msg}
+            if detail.get("kind"):
+                err_payload["kind"] = str(detail["kind"])
+            yield _sse_event("error", err_payload)
         except asyncio.CancelledError:
             if not finalized:
                 failed = placeholder.model_copy(update={"status": "failed", "error": "已取消生成", "updated_at": time.time()})
@@ -488,7 +524,8 @@ async def assistant_read(pid: str, body: ReadIn, request: Request, user: auth.Cu
     """论文精读：只读分析，不产生提案、不修改文档。范围仅限选中文字（≤2 万字）。"""
     if config.AUTH_ON and user is None:
         raise auth.login_required()
-    request.app.state.store.get(pid)
+    project = request.app.state.store.get(pid)
+    who = getattr(user, "email", None) or (str(getattr(user, "id", "")) if user else None)
     client, _provider = _ai_client(user)
     user_content = f"【待精读片段】\n{body.text}\n"
     if body.question:
@@ -499,7 +536,7 @@ async def assistant_read(pid: str, body: ReadIn, request: Request, user: auth.Cu
                 {"role": "system", "content": READ_SYSTEM},
                 {"role": "user", "content": user_content},
             ],
-            "interactive", max_tokens=4096, temperature=0.3,
+            "interactive", project_dir=project.dir, max_tokens=4096, temperature=0.3, user=who,
         )
     except AiError as e:
         raise HTTPException(e.status or 502, error_detail("ai", str(e)))
@@ -514,7 +551,8 @@ async def assistant_read_stream(pid: str, body: ReadIn, request: Request, user: 
     """论文精读 SSE 流式输出：只读分析，不产生提案、不修改文档。"""
     if config.AUTH_ON and user is None:
         raise auth.login_required()
-    request.app.state.store.get(pid)
+    project = request.app.state.store.get(pid)
+    who = getattr(user, "email", None) or (str(getattr(user, "id", "")) if user else None)
     client, _provider = _ai_client(user)
     user_content = f"【待精读片段】\n{body.text}\n"
     if body.question:
@@ -525,9 +563,14 @@ async def assistant_read_stream(pid: str, body: ReadIn, request: Request, user: 
     ]
     try:
         try:
-            res = await client.chat(messages, "interactive", stream=True, max_tokens=4096, temperature=0.3)
+            res = await client.chat(
+                messages, "interactive", stream=True, project_dir=project.dir,
+                max_tokens=4096, temperature=0.3, user=who,
+            )
         except TypeError:
-            res = await client.chat(messages, "interactive", max_tokens=4096, temperature=0.3)
+            res = await client.chat(
+                messages, "interactive", project_dir=project.dir, max_tokens=4096, temperature=0.3, user=who,
+            )
     except AiError as e:
         raise HTTPException(e.status or 502, error_detail("ai", str(e)))
 

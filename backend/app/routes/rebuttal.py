@@ -170,8 +170,9 @@ async def rebuttal_draft(
         ai_cli = request.app.state.ai
     else:
         ai_cli, _ = user_ai.resolve_ai_client(user)
+    who = getattr(user, "email", None) or (str(getattr(user, "id", "")) if user else None)
     try:
-        item, warnings = await rb.generate_draft(store, pid, ai_cli, item_id, body.context)
+        item, warnings = await rb.generate_draft(store, pid, ai_cli, item_id, body.context, user=who)
     except rb.RebuttalError as e:
         raise HTTPException(e.status, error_detail(e.kind, str(e), detail=UNIT))
     return {"item": item, "warnings": warnings}
@@ -197,12 +198,13 @@ async def rebuttal_draft_stream(
         project_dir, messages, expected_round = rb.prepare_draft_context_with_round(store, pid, item_id, body.context)
     except rb.RebuttalError as e:
         raise HTTPException(e.status, error_detail(e.kind, str(e), detail=UNIT))
+    who = getattr(user, "email", None) or (str(getattr(user, "id", "")) if user else None)
 
     try:
         try:
-            res = await ai_cli.chat(messages, "interactive", stream=True, project_dir=project_dir)
+            res = await ai_cli.chat(messages, "interactive", stream=True, project_dir=project_dir, user=who)
         except TypeError:
-            res = await ai_cli.chat(messages, "interactive", project_dir=project_dir)
+            res = await ai_cli.chat(messages, "interactive", project_dir=project_dir, user=who)
     except ai_client.AiError as e:
         raise HTTPException(e.status or 502, error_detail(f"ai_{e.kind}", str(e), detail=UNIT))
 

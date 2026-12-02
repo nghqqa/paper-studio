@@ -275,12 +275,15 @@ async def ai_review_issues(pid: str, request: Request, body: AiReviewIn, user: a
         '形如 [{"line": 行号int, "message": "问题描述与建议"}]，最多 12 条，按重要性排序；无问题输出 []。'
     )
     user_content = f"【LaTeX 源文件：{body.file}】\n{body.content}\n\n请只输出 JSON 数组。"
+    who = getattr(user, "email", None) or (str(getattr(user, "id", "")) if user else None)
     try:
         result = await client.chat(
             [{"role": "system", "content": system}, {"role": "user", "content": user_content}],
             "interactive",
+            project_dir=project.dir,
             max_tokens=8192,
             temperature=0.3,
+            user=who,
         )
     except Exception as e:  # noqa: BLE001 — AiError 等统一转 502
         raise HTTPException(502, {"kind": "ai", "message": f"AI 调用失败：{e}"})

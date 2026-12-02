@@ -691,16 +691,19 @@ def save_draft_result(
     return it
 
 
-async def generate_draft(store, pid: str, ai, item_id: str, context: str | None = None) -> tuple[dict, list[str]]:
+async def generate_draft(
+    store, pid: str, ai, item_id: str, context: str | None = None, *, user: str | None = None
+) -> tuple[dict, list[str]]:
     """AI 起草单条回复建议 → (条目, warnings)。
 
     锁内读条目快照 → 锁外 await ai.chat（等待上游不持项目写锁）→ 重新加锁复核条目与轮次一致
     （并发 replace 可能已删条或切轮 ⇒ 409）→ 写 ai_draft。
     只写 ai_draft——用户手写的 response / edits_summary 一律不动，稿件文件零接触。
+    user=调用者标识，随用量行落盘（.studio/ai-usage.jsonl）。
     AiError → RebuttalError(kind="ai_<kind>", status=e.status)，路由层统一翻译。"""
     d, messages, expected_round = prepare_draft_context_with_round(store, pid, item_id, context)
     try:
-        r = await ai.chat(messages, "interactive", project_dir=d)
+        r = await ai.chat(messages, "interactive", project_dir=d, user=user)
         resp, summ, warnings = _parse_draft_response(r.text)
     except ai_client.AiError as e:
         raise RebuttalError(str(e), status=e.status, kind=f"ai_{e.kind}") from e

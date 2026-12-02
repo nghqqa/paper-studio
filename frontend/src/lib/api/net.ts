@@ -223,6 +223,12 @@ export async function postSse<T>(url: string, body: unknown, opts: SseOptions = 
   let buf = ''
   let donePayload: T | undefined
   let errMsg = ''
+  let errKind: string | undefined
+  const throwSseError = (): never => {
+    const status = errKind === 'empty' ? 422 : 502
+    const detail: ErrorDetail | null = errKind ? { kind: errKind, message: errMsg, line: null, detail: null } : null
+    throw new ApiError(status, errMsg, detail)
+  }
   const processFrame = (frame: string) => {
     const lines = frame.split(/\r?\n/)
     let evName = 'message'
@@ -249,7 +255,9 @@ export async function postSse<T>(url: string, body: unknown, opts: SseOptions = 
         donePayload = parsed as T
       }
     } else if (evName === 'error') {
-      errMsg = typeof parsed?.message === 'string' ? parsed.message : raw || tr('生成失败', 'Generation failed')
+      // message 为空白串时不能当作「有文案」：退回原始 data 行或默认提示，保证 errMsg 非空 → 必抛错
+      errMsg = typeof parsed?.message === 'string' && parsed.message.trim() ? parsed.message : raw || tr('生成失败', 'Generation failed')
+      errKind = typeof parsed?.kind === 'string' ? parsed.kind : undefined
     }
   }
   try {
@@ -261,13 +269,13 @@ export async function postSse<T>(url: string, body: unknown, opts: SseOptions = 
       buf = frames.pop() ?? ''
       for (const f of frames) {
         if (f.trim()) processFrame(f)
-        if (errMsg) throw new ApiError(502, errMsg)
+        if (errMsg) throwSseError()
       }
     }
     buf += decoder.decode()
     if (buf.trim()) {
       processFrame(buf)
-      if (errMsg) throw new ApiError(502, errMsg)
+      if (errMsg) throwSseError()
     }
     if (donePayload === undefined) {
       throw new ApiError(502, tr('流式响应未完整结束', 'Stream ended unexpectedly'))

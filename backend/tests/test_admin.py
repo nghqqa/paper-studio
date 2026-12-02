@@ -256,3 +256,103 @@ def test_require_org_ai_raises_403_when_disabled(client):
     assert ei.value.detail["kind"] == "ai_disabled_by_org" and ei.value.detail["detail"] == "org"
     assert c.put("/api/admin/settings", json={"ai_enabled": True}).status_code == 200
     asyncio.run(org.require_org_ai())
+
+
+def test_ai_provider_save_validation(client):
+    """机构接入保存校验（口径同 user_ai.save_user_provider）：纯空格 / 非 http(s) 地址 / 纯空格模型名 /
+    首配缺 Key 一律 422 validation，且绝不落盘半残配置。"""
+    c, tmp = client
+    good_key_model = {"api_key": "sk-1", "model_interactive": "m1"}
+
+    d = _err(c.put("/api/admin/settings", json={
+        "ai_provider": {"base_url": "   ", **good_key_model}}), 422, "validation")
+    assert "http://" in d["message"]
+    _err(c.put("/api/admin/settings", json={
+        "ai_provider": {"base_url": "ftp://api.example.com/v1", **good_key_model}}), 422, "validation")
+    _err(c.put("/api/admin/settings", json={
+        "ai_provider": {"base_url": "api.example.com/v1", **good_key_model}}), 422, "validation")
+    # 空串由 pydantic min_length 拦下（422，detail 为字段错误列表）
+    assert c.put("/api/admin/settings", json={
+        "ai_provider": {"base_url": "", **good_key_model}}).status_code == 422
+
+    d = _err(c.put("/api/admin/settings", json={
+        "ai_provider": {"base_url": "https://api.example.com/v1", "api_key": "sk-1", "model_interactive": "   "}}),
+        422, "validation")
+    assert "模型" in d["message"]
+
+    # 首配缺 Key：留空 / 纯空格 / __SAVED__（无已存密钥可沿用）
+    for key in ("", "   ", "__SAVED__"):
+        d = _err(c.put("/api/admin/settings", json={
+            "ai_provider": {"base_url": "https://api.example.com/v1", "api_key": key, "model_interactive": "m1"}}),
+            422, "validation")
+        assert d["message"] == "API Key 不能为空（首次配置必填；已配置时留空表示保留原值）"
+    assert org.load_org().ai_provider is None
+    assert c.get("/api/admin/settings").json()["ai_provider"] is None
+
+
+def test_ai_provider_save_keep_key_and_clear(client):
+    c, tmp = client
+    # 1. 保存机构模型接入
+    r = c.put("/api/admin/settings", json={
+        "ai_provider": {
+            "base_url": "https://api.example.com/v1/",
+            "api_key": "sk-secret-5209",
+            "model_interactive": "deepseek-flash",
+        },
+    })
+    assert r.status_code == 200, r.text
+    prov = r.json()["ai_provider"]
+    assert prov["base_url"] == "https://api.example.com/v1"
+    assert prov["has_api_key"] is True and prov["api_key_hint"] == "•••5209"
+    assert "sk-secret-5209" not in r.text
+
+    # 2. 更新模型名时留空 / 传 __SAVED__：保留已存密钥
+    for key in ("", "__SAVED__"):
+        r = c.put("/api/admin/settings", json={
+            "ai_provider": {"base_url": "https://api.example.com/v1", "api_key": key, "model_interactive": "deepseek-chat"},
+        })
+        assert r.status_code == 200, r.text
+        assert r.json()["ai_provider"]["api_key_hint"] == "•••5209"
+        assert org.load_org().ai_provider.api_key == "sk-secret-5209"
+
+    # 3. 修改无关字段（省略 ai_provider）：不清空现有接入
+    r = c.put("/api/admin/settings", json={"ai_daily_tokens": 123456})
+    assert r.status_code == 200 and r.json()["ai_provider"]["model_interactive"] == "deepseek-chat"
+
+    # 4. 显式传 ai_provider: null：清除机构接入，同时保留 ai_enabled=True
+    r = c.put("/api/admin/settings", json={"ai_provider": None})
+    assert r.status_code == 200, r.text
+    assert r.json()["ai_provider"] is None
+    assert r.json()["ai_enabled"] is True
+    assert org.load_org().ai_provider is None
+    with open(os.path.join(tmp, "projects", ".studio", "org.json"), encoding="utf-8") as f:
+        assert json.load(f)["ai_provider"] is None
+
+    # 5. 清除后重配：没有已存密钥可沿用，留空 / __SAVED__ ⇒ 422，仍是未配置状态
+    for key in ("", "__SAVED__"):
+        d = _err(c.put("/api/admin/settings", json={
+            "ai_provider": {"base_url": "https://api.example.com/v1", "api_key": key, "model_interactive": "m1"}}),
+            422, "validation")
+        assert "API Key 不能为空" in d["message"]
+    assert c.get("/api/admin/settings").json()["ai_provider"] is None
+    # 带新 Key 重配成功
+    r = c.put("/api/admin/settings", json={
+        "ai_provider": {"base_url": "https://api.example.com/v1", "api_key": "sk-1234", "model_interactive": "m1"},
+    })
+    assert r.status_code == 200 and r.json()["ai_provider"]["api_key_hint"] == "•••1234"
+
+
+def test_clear_ai_provider_requires_superuser(on):
+    su_c, staff_c, _, _ = _seed(on)
+    r = su_c.put("/api/admin/settings", json={
+        "ai_provider": {"base_url": "https://api.example.com/v1", "api_key": "sk-org-9999", "model_interactive": "m1"},
+    })
+    assert r.status_code == 200 and r.json()["ai_provider"]["has_api_key"] is True
+    body = {"ai_provider": None}
+    _err(staff_c.put("/api/admin/settings", json=body), 403, "forbidden")
+    assert staff_c.get("/api/admin/settings").json()["ai_provider"]["has_api_key"] is True
+    r = su_c.put("/api/admin/settings", json=body)
+    assert r.status_code == 200 and r.json()["ai_provider"] is None
+    assert r.json()["ai_enabled"] is True
+    assert staff_c.get("/api/admin/settings").json()["ai_provider"] is None
+

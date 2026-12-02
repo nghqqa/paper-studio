@@ -447,3 +447,287 @@ def test_ai_usage_disclosure_report_and_permissions(env, monkeypatch):
     r_inv = c.post(f"/api/projects/{pid}/invites", json={"email": "disc-view@pp.example.com", "role": "viewer"})
     assert r_inv.status_code in (200, 201), r_inv.text
     assert viewer.get(f"/api/projects/{pid}/paper-proposals/disclosure").status_code == 200
+
+
+def _sse_events(text: str) -> list[tuple[str, dict]]:
+    """解析 text/event-stream：返回 [(event, data_json), ...]。"""
+    import json as _json
+
+    out = []
+    for block in text.split("\n\n"):
+        if not block.strip():
+            continue
+        ev, data = "", ""
+        for line in block.splitlines():
+            if line.startswith("event:"):
+                ev = line.split(":", 1)[1].strip()
+            elif line.startswith("data:"):
+                data += line.split(":", 1)[1].strip()
+        out.append((ev, _json.loads(data) if data else {}))
+    return out
+
+
+def test_generate_empty_text_with_rationale_is_neutral_not_failed(env, monkeypatch):
+    """用户输入“你好”等非写作指令时，模型返回 {"text": "", "rationale": "..."}：
+    不吞掉 rationale；台账记中性终态 empty（不算失败、不进失败历史）。
+    非流式返回 422 kind=empty，流式通过 SSE error 透出 kind=empty 与 rationale。"""
+    import json as _json
+
+    c, pid = _setup(env, "empty-rat@pp.example.com")
+    main = _read_main(c, pid)
+    reason = "用户输入仅为问候语“你好”，未提供具体的论文写作要求，请补充后再试。"
+    _mock_chat(monkeypatch, _json.dumps({"text": "", "rationale": reason}, ensure_ascii=False))
+    body = {
+        "mode": "latex", "file": "main.tex", "base_sha": main["sha"],
+        "original_text": "", "action": "writing", "instruction": "你好",
+    }
+
+    # 1. 非流式
+    r = c.post(f"/api/projects/{pid}/paper-proposals/generate", json=body)
+    assert r.status_code == 422, r.text
+    detail = r.json()["detail"]
+    assert detail["kind"] == "empty"
+    assert reason in detail["message"]
+    assert "模型返回了空内容" not in detail["message"]
+
+    # 2. 流式 SSE：error 事件带 kind=empty + rationale，且没有 done
+    rs = c.post(f"/api/projects/{pid}/paper-proposals/generate/stream", json=body)
+    assert rs.status_code == 200, rs.text
+    evs = _sse_events(rs.text)
+    assert [e[0] for e in evs if e[0] != "delta"] == ["error"]
+    assert evs[-1][1] == {"message": f"未生成提案：{reason}", "kind": "empty", "rationale": reason}
+
+    # 3. 落盘：两条都是 empty（rationale/model 保留、error 为空），没有 failed
+    props = c.get(f"/api/projects/{pid}/paper-proposals").json()["proposals"]
+    empties = [p for p in props if p["status"] == "empty"]
+    assert len(empties) == 2
+    assert all(p["rationale"] == reason and p["model"] == "m1" and p["error"] is None for p in empties)
+    assert not any(p["status"] == "failed" for p in props)
+    # empty 是终态：不能再采纳
+    r = c.post(f"/api/projects/{pid}/paper-proposals/{empties[0]['proposal_id']}/status", json={"status": "applied"})
+    assert r.status_code == 409
+    # 历史列表仍可按状态筛出（前端据此中性展示）
+    assert c.get(f"/api/projects/{pid}/paper-proposals?status=empty").json()["proposals"][0]["status"] == "empty"
+
+
+def test_generate_stream_error_payload_carries_kind(env, monkeypatch):
+    """流中途抛 HTTPException（如 per-user 配额 429 budget）：SSE error payload 带 kind，
+    前端 postSse 据此走与 HTTP 响应相同的语义分支（isBudgetExceeded 等）；提案记 failed。"""
+    from fastapi import HTTPException
+
+    import app.domain.user_ai as UA
+    from app.errors import error_detail
+
+    class RaisingStream:
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            raise HTTPException(429, error_detail("budget", "你的今日 AI 用量已达上限"))
+
+        async def aclose(self):
+            pass
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def chat(self, messages, purpose, **kw):
+            return RaisingStream()
+
+    monkeypatch.setattr(UA, "AiClient", FakeClient)
+    monkeypatch.setattr(UA, "OpenAICompatProvider", lambda key, base_url=None: type(
+        "P", (), {"key": key, "base_url": base_url or ""})())
+
+    c, pid = _setup(env, "sse-kind@pp.example.com")
+    main = _read_main(c, pid)
+    rs = c.post(f"/api/projects/{pid}/paper-proposals/generate/stream", json={
+        "mode": "latex", "file": "main.tex", "base_sha": main["sha"],
+        "original_text": "在此开始撰写。", "action": "polish"})
+    assert rs.status_code == 200, rs.text
+    evs = _sse_events(rs.text)
+    assert evs == [("error", {"message": "你的今日 AI 用量已达上限", "kind": "budget"})]
+    props = c.get(f"/api/projects/{pid}/paper-proposals").json()["proposals"]
+    assert len(props) == 1 and props[0]["status"] == "failed"
+
+
+def test_ai_usage_org_channel_only_and_global_ledger(env, monkeypatch):
+    """/api/admin/ai-usage 口径 = 今日 × 机构通道，today_tokens / by_model / by_user 三者一致：
+    - 个人 BYOK（usage 行 source=user）不计入；
+    - 无项目上下文的调用（/api/ai/polish、/api/charts/from-image）记入机构级台账
+      <projects>/.studio/ai-usage.jsonl（pid=None），进 today_tokens / by_model，不进 by_project；
+    - by_user（ai_quota 只记机构 Key）与之一致。"""
+    import app.domain.user_ai as UA
+    from app import config
+    from app.ai.client import Usage, read_usage
+
+    chart_json = '{"type": "bar", "title": "t", "categories": ["A"], "series": [{"name": "s", "values": [1.0]}]}'
+
+    class FakeProvider:
+        name = "fake"
+
+        def __init__(self, key, base_url=None):
+            self.key = key
+
+        async def complete(self, model, messages, **kw):
+            system = messages[0]["content"] if messages and messages[0]["role"] == "system" else ""
+            if "科研数据提取助手" in system:
+                return chart_json, Usage(prompt_tokens=70, completion_tokens=30, total_tokens=100)
+            return '{"text": "润色后的句子。", "rationale": "更通顺"}', Usage(prompt_tokens=100, completion_tokens=50, total_tokens=150)
+
+        async def stream(self, model, messages, **kw):
+            yield '{"text": "流式写作正文。", "rationale": "按要求撰写"}'
+            yield Usage(prompt_tokens=200, completion_tokens=120, total_tokens=320)
+
+    monkeypatch.setattr(UA, "OpenAICompatProvider", FakeProvider)
+
+    c, pid = _setup(env, "channel@pp.example.com")  # 机构 provider 已配置
+    me_id = c.get("/api/users/me").json()["id"]
+    project = env["app"].state.store.get(pid)
+    main = _read_main(c, pid)
+    # 模块级 env 共享 PROJECTS_DIR（前面的用例已落过用量行）：全部断言相对基线的增量
+    base = env["admin"].get("/api/admin/ai-usage").json()
+    base_global_rows = len(read_usage(config.PROJECTS_DIR))
+
+    def by_model_delta(summary: dict) -> dict:
+        def tok(s):
+            return {m["model"]: (m["tokens"], m["calls"]) for m in s["by_model"]}
+
+        b, a = tok(base), tok(summary)
+        return {k: (a[k][0] - b.get(k, (0, 0))[0], a[k][1] - b.get(k, (0, 0))[1]) for k in a}
+
+    def project_delta(summary: dict) -> int:
+        return sum(p["today_tokens"] for p in summary["by_project"] if p["pid"] == pid)
+
+    # 1) 项目内调用（机构 Key）：320 tokens
+    r = c.post(f"/api/projects/{pid}/paper-proposals/generate/stream", json={
+        "mode": "latex", "file": "main.tex", "base_sha": main["sha"],
+        "original_text": "", "action": "writing", "instruction": "写一句研究背景"})
+    assert r.status_code == 200 and "event: done" in r.text, r.text
+
+    # 2) 无项目上下文的调用（机构 Key）：润色 150 + 图表识别 100 → 机构级台账
+    r = c.post("/api/ai/polish", json={"text": "原始句子。", "mode": "academic"})
+    assert r.status_code == 200, r.text
+    r = c.post("/api/charts/from-image", files={"file": ("fig.png", b"\x89PNG\r\n\x1a\n" + b"0" * 16, "image/png")})
+    assert r.status_code == 200, r.text
+
+    global_rows = read_usage(config.PROJECTS_DIR)[base_global_rows:]
+    assert len(global_rows) == 2
+    assert all(r["pid"] is None and r["source"] == "org" and r["user"] == "channel@pp.example.com" for r in global_rows)
+    assert sorted(r["kind"] for r in global_rows) == ["charts", "chat"]
+    proj_rows = read_usage(project.dir)
+    assert len(proj_rows) == 1 and proj_rows[0]["source"] == "org" and proj_rows[0]["pid"] == pid
+
+    summary = env["admin"].get("/api/admin/ai-usage").json()
+    assert summary["today_tokens"] - base["today_tokens"] == 570
+    assert project_delta(summary) == 320
+    assert by_model_delta(summary) == {"m1": (570, 3)}
+    assert next(x for x in summary["by_user"] if x["uid"] == me_id)["used"] == 570
+
+    # 3) 同一用户改用个人 Key（BYOK）：usage 行 source=user，不进任何机构口径
+    r = c.put("/api/ai/my-provider", json={
+        "base_url": "https://my.example/v1", "api_key": "sk-mine", "model_interactive": "m-mine"})
+    assert r.status_code == 200, r.text
+    r = c.post("/api/ai/polish", json={"text": "再来一句。", "mode": "polish"})
+    assert r.status_code == 200, r.text
+    rows = read_usage(config.PROJECTS_DIR)
+    assert len(rows) == base_global_rows + 3 and rows[-1]["source"] == "user" and rows[-1]["model"] == "m-mine"
+    summary = env["admin"].get("/api/admin/ai-usage").json()
+    assert summary["today_tokens"] - base["today_tokens"] == 570  # BYOK 的 150 不计入机构预算口径
+    assert by_model_delta(summary) == {"m1": (570, 3)}            # m-mine 不出现在机构口径里
+    assert next(x for x in summary["by_user"] if x["uid"] == me_id)["used"] == 570
+
+
+def test_today_usage_rows_uses_business_timezone(tmp_path, monkeypatch):
+    """「今日」按 config.TZ 判定而不是服务器本地 tz；只收机构通道 + ok 的行。"""
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    from app import config
+    from app.ai.client import append_usage
+    from app.auth import routes_admin
+
+    tz = ZoneInfo("Etc/GMT-14")  # 固定偏移的冷门时区：与常见服务器本地 tz 不同，能区分两种实现
+    monkeypatch.setattr(config, "TZ", tz)
+    now = datetime.now(tz=tz)
+    just_before_midnight = datetime.combine(now.date(), datetime.min.time(), tzinfo=tz) - timedelta(seconds=1)
+
+    def row(ts, **kw):
+        return {"ts": ts, "ok": True, "total_tokens": 10, "model": "m", **kw}
+
+    d = str(tmp_path / "u")
+    append_usage(d, row(now.timestamp(), source="org"))                       # 今日 · 机构 ✓
+    append_usage(d, row(just_before_midnight.timestamp(), source="org"))      # 在 tz 里已是昨天 ✗
+    append_usage(d, row(now.timestamp(), source="user"))                      # 个人 BYOK ✗
+    append_usage(d, row(now.timestamp(), source="org", ok=False))             # 失败尝试 ✗
+    append_usage(d, row(now.timestamp()))                                     # 历史行（无 source）按机构计 ✓
+    rows = routes_admin._today_usage_rows(d)
+    assert [r.get("source") for r in rows] == ["org", None]
+
+
+def test_paper_proposals_and_read_record_project_usage(env, monkeypatch):
+    """论文提案（流式/非流式）与精读均传入 project_dir，落盘 .studio/ai-usage.jsonl 并在 /api/admin/ai-usage 正确汇总。"""
+    import app.domain.user_ai as UA
+    from app.ai.client import Usage, read_usage
+
+    c, pid = _setup(env, "usage@pp.example.com")
+    main = _read_main(c, pid)
+    # 同时更新机构日预算，确认 /api/admin/ai-usage 返回的是 org.ai_daily_tokens
+    assert env["admin"].put("/api/admin/settings", json={"ai_daily_tokens": 180_000}).status_code == 200
+
+    class FakeProvider:
+        name = "fake"
+
+        def __init__(self, key, base_url=None):
+            self.key = key
+            self.base_url = base_url or ""
+
+        async def complete(self, model, messages, **kw):
+            return '{"text": "润色后的句子。", "rationale": "更通顺"}', Usage(prompt_tokens=100, completion_tokens=50, total_tokens=150)
+
+        async def stream(self, model, messages, **kw):
+            if "论文精读助手" in messages[0]["content"]:
+                yield "精读结论：核心方法有效。"
+                yield Usage(prompt_tokens=60, completion_tokens=40, total_tokens=100)
+                return
+            yield '{"text": "流式写作正文。", '
+            yield '"rationale": "按要求撰写"}'
+            yield Usage(prompt_tokens=200, completion_tokens=120, total_tokens=320)
+
+    monkeypatch.setattr(UA, "OpenAICompatProvider", FakeProvider)
+
+    # 非流式生成（150 tokens）
+    r1 = c.post(f"/api/projects/{pid}/paper-proposals/generate", json={
+        "mode": "latex", "file": "main.tex", "base_sha": main["sha"],
+        "original_text": "在此开始撰写。", "action": "polish",
+    })
+    assert r1.status_code == 200, r1.text
+
+    # 流式生成（320 tokens）
+    r2 = c.post(f"/api/projects/{pid}/paper-proposals/generate/stream", json={
+        "mode": "latex", "file": "main.tex", "base_sha": main["sha"],
+        "original_text": "", "action": "writing", "instruction": "写一句研究背景",
+    })
+    assert r2.status_code == 200 and "event: done" in r2.text
+
+    # 流式精读（100 tokens）
+    r3 = c.post(f"/api/projects/{pid}/paper-assistant/read/stream", json={
+        "mode": "latex", "file": "main.tex", "text": "本文提出一种新方法。",
+    })
+    assert r3.status_code == 200 and "event: done" in r3.text
+
+    project = env["app"].state.store.get(pid)
+    rows = read_usage(project.dir)
+    assert len(rows) == 3
+    assert sum(r["total_tokens"] for r in rows) == 570
+    assert all(r["user"] == "usage@pp.example.com" for r in rows)
+
+    # 管理后台 /api/admin/ai-usage 实时汇总该项目今日用量，且不包含 0 token 的项目
+    summary = env["admin"].get("/api/admin/ai-usage").json()
+    assert summary["budget"] == 180_000
+    assert summary["today_tokens"] >= 570
+    assert all(p["today_tokens"] > 0 for p in summary["by_project"])
+    hit = next((p for p in summary["by_project"] if p["pid"] == pid), None)
+    assert hit is not None and hit["today_tokens"] == 570
+    assert any(m["model"] == "m1" and m["tokens"] >= 570 and m["calls"] >= 3 for m in summary["by_model"])
+

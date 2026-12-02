@@ -27,12 +27,40 @@ export const CHANGE_CATEGORY_META: Record<ChangeCategory, { label: string; label
   fix: { label: '问题修复', labelEn: 'Fix', tone: 'ok' },
 }
 
-export const LATEST_RELEASE_VERSION = 'v1.4.5'
+export const LATEST_RELEASE_VERSION = 'v1.4.6'
 
 /**
  * 面向科研用户的版本演进记录（按发布时间倒序）。
  */
 export const CHANGELOG_RELEASES: ReleaseEntry[] = [
+  {
+    id: 'v1.4.6',
+    version: 'v1.4.6',
+    date: '2026-12-02',
+    title: '管理后台支持清除机构 AI 接入、空正文引导优化与 AI 用量统计口径统一',
+    titleEn: 'Clearable Team AI Provider, Neutral Empty-Output Guidance & Unified AI Usage Accounting',
+    summary: '管理后台「AI 接入」新增二次确认清除机构密钥（保留成员个人 BYOK），补齐论文助手空正文的中性引导终态与 SSE 错误边界，并修复管理端「今日用量」漏记与通道/时区口径偏差。',
+    summaryEn: 'Added two-step clearing for the team AI provider (keeping member BYOK intact), introduced a neutral empty proposal state that surfaces model guidance instead of error banners, and fixed AI usage logging, channel isolation, and timezone consistency.',
+    badge: '最新',
+    badgeEn: 'Latest',
+    changes: [
+      {
+        category: 'feature',
+        text: '管理后台「AI 接入」新增「清除机构接入」二次确认清除能力（保留团队级 AI 总开关与成员个人自带 Key / BYOK），同步补齐首配 API Key 必填、http(s):// 地址与去空白校验及键盘焦点无障碍管理。',
+        textEn: 'Added two-step clearing for the team AI provider in Admin AI Settings (preserving the team AI switch and member BYOK), along with required initial API key, http(s):// URL validation, whitespace trimming, and accessible focus management.',
+      },
+      {
+        category: 'improvement',
+        text: '论文助手空正文体验优化：当模型未生成正文但返回说明（rationale）时，转为中性终态 empty（「未生成」/ No output），顶部以温和提示条透出模型引导说明并在历史记录中性展示，不再误标红字「生成失败」；同步加固 SSE 错误解析与 kind 透传。',
+        textEn: 'Refined Paper Assistant empty-output handling: when the model returns no body text with a rationale, proposals end in a neutral empty state with mild guidance banners and muted history badges instead of red failure alerts, alongside hardened SSE error parsing and kind forwarding.',
+      },
+      {
+        category: 'improvement',
+        text: '修复管理后台「今日用量」统计漏记与口径偏差：为论文提案、精读、审稿、文献补全、回复信、通用润色与图表识图补齐用量落盘，按 source 区分机构 Key 与个人 BYOK 并统一采用业务时区（config.TZ）统计；保存日预算/每人限额后即时刷新用量视图。',
+        textEn: 'Fixed Admin AI usage tracking gaps and reporting consistency across proposals, reading, review, bibliography suggestions, rebuttal drafts, polishing, and chart extraction—separating org vs. BYOK channels via source, unifying day boundaries with config.TZ, and refreshing usage immediately after saving budgets or quotas.',
+      },
+    ],
+  },
   {
     id: 'v1.4.5',
     version: 'v1.4.5',
@@ -41,8 +69,6 @@ export const CHANGELOG_RELEASES: ReleaseEntry[] = [
     titleEn: 'LaTeX Workbench & Editor Real-Time Global Light/Dark Theme Sync',
     summary: '移除 LaTeX 工作区强行锁死浅色与编辑器历史深色缓存导致的割裂，默认严格跟随全局亮/暗主题实时联动切换，并调柔深色编辑器底色与工具面板对比度。',
     summaryEn: 'Removed the forced light workspace override and stale dark editor cache lock so the LaTeX workbench and CodeMirror editor follow the global light/dark theme in real time with a softer dark palette.',
-    badge: '最新',
-    badgeEn: 'Latest',
     changes: [
       {
         category: 'improvement',

@@ -280,4 +280,84 @@ describe('ProposalPanel', () => {
     const payload = JSON.parse(String((genCall![1] as RequestInit).body))
     expect(payload.mode).toBe('word')
   })
+
+  const qs = (sel: string) => document.querySelector(sel)
+  const EMPTY: PaperProposal = {
+    ...BASE,
+    proposal_id: 'pp_bbbbbbbbbbbb',
+    action: 'writing',
+    anchor: { ...BASE.anchor, original_text: '', context_before: '', context_after: '' },
+    suggested_text: '',
+    rationale: '请输入更具体的写作要求。',
+    status: 'empty',
+  }
+
+  it('SSE 返回 kind=empty（模型返回空正文但给出 rationale）：温和提示条 + 刷新列表，empty 记录以中性样式进历史而非红字报错', async () => {
+    const sel = { text: '待改写。', doc: '待改写。', from: 0, to: 4 }
+    const sseBody =
+      'event: error\n' +
+      'data: {"message":"未生成提案：请输入更具体的写作要求。","kind":"empty","rationale":"请输入更具体的写作要求。"}\n\n'
+    let posted = false
+    const fetchMock = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        posted = true
+        const stream = new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode(sseBody))
+            controller.close()
+          },
+        })
+        return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+      }
+      // 刷新后的列表带回服务端记下的 empty 记录
+      return new Response(JSON.stringify({ proposals: posted ? [EMPTY] : [] }), { status: 200 })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    render(<ProposalPanel {...baseProps({ getSelection: () => sel })} />)
+    await act(async () => { await Promise.resolve() })
+    await act(async () => {
+      ;(qs('[data-testid="assistant-card-polish"]') as HTMLButtonElement).click()
+    })
+    // 后续链路跨越多个宏任务（sha256Hex 的 WebCrypto 摘要在线程池完成 → fetch → ReadableStream →
+    // refresh()），需要的微任务数不确定，不能数 await Promise.resolve()；而 act 作用域内 React 会把更新
+    // 压到作用域结束才渲染，所以必须退出 act 再按条件等待（等待期间关掉 act 环境标记，避免噪声告警）
+    globalThis.IS_REACT_ACT_ENVIRONMENT = false
+    try {
+      await vi.waitFor(() => {
+        expect(qs('[data-testid="proposal-notice"]')?.textContent).toContain('请输入更具体的写作要求')
+        expect(qs('[data-testid="proposal-status-pp_bbbbbbbbbbbb"]')).not.toBeNull()
+      })
+    } finally {
+      globalThis.IS_REACT_ACT_ENVIRONMENT = true
+    }
+    expect(qs('[data-testid="proposal-error"]')).toBeNull()
+    // 失败后刷新列表：GET /paper-proposals 紧随 POST 之后（与挂载时的列表请求同一个）
+    const calls = fetchMock.mock.calls.map((c) => [(c[1] as RequestInit | undefined)?.method ?? 'GET', String(c[0])])
+    expect(calls.map(([method]) => method)).toEqual(['GET', 'POST', 'GET'])
+    expect(calls[1][1]).toContain('/paper-proposals/generate/stream')
+    expect(calls[2][1]).toBe(calls[0][1])
+    const chip = qs('[data-testid="proposal-status-pp_bbbbbbbbbbbb"]')!
+    expect(chip.textContent).toBe('未生成')
+    expect(chip.className).toContain('text-fg-muted')
+    expect(chip.className).not.toContain('text-danger')
+    expect(qs('[data-testid="proposal-empty-reason-pp_bbbbbbbbbbbb"]')?.textContent).toContain('请输入更具体的写作要求。')
+    expect(qs('[data-testid="proposal-processed"]')?.textContent).not.toContain('生成失败')
+  })
+
+  it('已处理记录：empty（模型未给正文，只给说明）显示中性「未生成」+ 说明文案；failed 才是红色「生成失败」', async () => {
+    const FAILED: PaperProposal = { ...BASE, proposal_id: 'pp_cccccccccccc', suggested_text: '', status: 'failed', error: '上游超时' }
+    mockListOnce([EMPTY, FAILED])
+    render(<ProposalPanel {...baseProps()} />)
+    await act(async () => { await Promise.resolve() })
+    const emptyChip = qs('[data-testid="proposal-status-pp_bbbbbbbbbbbb"]')!
+    expect(emptyChip.textContent).toBe('未生成')
+    expect(emptyChip.className).toContain('text-fg-muted')
+    expect(emptyChip.className).not.toContain('text-danger')
+    expect(qs('[data-testid="proposal-empty-reason-pp_bbbbbbbbbbbb"]')?.textContent).toContain('请输入更具体的写作要求。')
+    const failedChip = qs('[data-testid="proposal-status-pp_cccccccccccc"]')!
+    expect(failedChip.textContent).toBe('生成失败')
+    expect(failedChip.className).toContain('text-danger')
+    expect(qs('[data-testid="proposal-empty-reason-pp_cccccccccccc"]')).toBeNull()
+    expect(qs('[data-testid="proposal-list"]')?.textContent).not.toContain('暂无提案') // 历史里已有记录
+  })
 })

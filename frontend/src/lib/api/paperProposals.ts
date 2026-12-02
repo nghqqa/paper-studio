@@ -3,7 +3,8 @@ import { postSse, req, type SseOptions } from './net'
 
 /** 论文 AI 修改提案 API（v0.4）。生成/列表/状态流转；落地在编辑器（前端事务 / Word 插件桥）。 */
 
-export type ProposalStatus = 'generating' | 'pending' | 'applied' | 'rejected' | 'stale' | 'failed' | 'undone'
+/** empty：模型没给正文但给了说明（如提示补充写作指令）——中性终态，不算失败、不可再流转 */
+export type ProposalStatus = 'generating' | 'pending' | 'applied' | 'rejected' | 'stale' | 'failed' | 'undone' | 'empty'
 export type ProposalAction =
   | 'polish'
   | 'academic'
@@ -102,6 +103,7 @@ export const PROPOSAL_STATUS_LABELS: Record<ProposalStatus, string> = {
   stale: '原文已变化',
   failed: '生成失败',
   undone: '已撤销',
+  empty: '未生成',
 }
 
 export const PROPOSAL_STATUS_LABELS_EN: Record<ProposalStatus, string> = {
@@ -112,6 +114,7 @@ export const PROPOSAL_STATUS_LABELS_EN: Record<ProposalStatus, string> = {
   stale: 'Stale',
   failed: 'Failed',
   undone: 'Undone',
+  empty: 'No output',
 }
 
 export function proposalStatusLabel(status: ProposalStatus, locale: Locale = getLocale()): string {

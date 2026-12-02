@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { errorKind } from '@/lib/api/net'
 import {
   assistantApi,
   paperProposalApi,
@@ -113,7 +114,12 @@ export function useProposalActions({
       } catch (e) {
         if (genAbortRef.current !== ac) return
         if (isAbortError(e)) setNotice(tr('已停止生成提案', 'Stopped generating proposal', locale))
-        else setError(errText(e))
+        else if (errorKind(e) === 'empty') {
+          setNotice(errText(e))
+          await refresh()
+        } else {
+          setError(errText(e))
+        }
       } finally {
         if (genAbortRef.current === ac) {
           genAbortRef.current = null

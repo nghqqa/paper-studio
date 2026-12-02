@@ -96,7 +96,8 @@ export function ProposalPanel({
   }, [act.proposals, scopeAll, activePath])
 
   const pending = visible.filter((p) => p.status === 'pending')
-  const processed = visible.filter((p) => ['applied', 'rejected', 'undone', 'stale', 'failed'].includes(p.status))
+  // empty（模型未给正文、只给了说明）与 failed 同属已结束的记录：进历史列表，但按中性样式展示
+  const processed = visible.filter((p) => ['applied', 'rejected', 'undone', 'stale', 'failed', 'empty'].includes(p.status))
 
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="proposal-panel">

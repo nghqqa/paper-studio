@@ -299,8 +299,13 @@ def usage_record(
     error: str | None = None,
     job_id: str | None = None,
     user: str | None = None,
+    source: str | None = None,
 ) -> dict:
-    """§2.4 一行的字段全集；append_usage 负责落盘。"""
+    """§2.4 一行的字段全集；append_usage 负责落盘。
+
+    source=调用通道（AiClient.usage_source）：org=机构 Key（计入机构预算与今日用量）/
+    user=个人 BYOK（不计入）；历史行与未标注的调用没有该字段，按机构口径统计。
+    """
     return {
         "ts": time.time(),
         "pid": pid,
@@ -316,7 +321,18 @@ def usage_record(
         "error": error,
         "job_id": job_id,
         "user": user,
+        "source": source,
     }
+
+
+def _usage_pid(project_dir: str | None) -> str | None:
+    """用量行的 pid：项目目录取 basename；project_dir 传项目根目录（机构级台账，无项目上下文的调用）
+    与不落盘都是 None。"""
+    if not project_dir:
+        return None
+    if os.path.abspath(project_dir) == os.path.abspath(config.PROJECTS_DIR):
+        return None
+    return os.path.basename(project_dir)
 
 
 def append_usage(project_dir: str, record: dict) -> None:
@@ -377,6 +393,9 @@ class AiClient:
         # 每次上游请求落 usage 行后的回调（kw = usage_record 字段全集）；
         # per-user 配额记账（user_ai.resolve_ai_client）挂这里，测试打桩点（AiClient 类）不受影响
         self.on_record = None
+        # 调用通道标记，随每行用量落盘：org=机构 Key / user=个人 BYOK（resolve_ai_client 注入；
+        # None=未标注，统计口径按机构计）
+        self.usage_source: str | None = None
 
     @property
     def key_present(self) -> bool:
@@ -415,7 +434,9 @@ class AiClient:
         user: str | None = None,
     ):
         """async with _SEM → 主模型 → 重试 1 次（仅 retryable）→ swe-2-high → AiError。
-        stream=False 返回 ChatResult；stream=True 返回 ChatStream（AsyncIterator[str]，全程持有 _SEM）。"""
+        stream=False 返回 ChatResult；stream=True 返回 ChatStream（AsyncIterator[str]，全程持有 _SEM）。
+        project_dir=用量落盘目录：项目目录（行里 pid=目录名）；无项目上下文的调用传项目根目录
+        config.PROJECTS_DIR ⇒ 记入机构级台账 <projects>/.studio/ai-usage.jsonl（pid=None）；None 不落盘。"""
         if not self.key_present:
             raise AiError("no_key", "未配置 PATENT_STUDIO_AI_KEY，无法调用 AI 中转站", 503)
         if stream:
@@ -426,13 +447,14 @@ class AiClient:
 
     def _meta(self, messages, purpose, project_dir, stream, job_id, user):
         return {
-            "pid": os.path.basename(project_dir) if project_dir else None,
+            "pid": _usage_pid(project_dir),
             "purpose": purpose,
             "kind": kind_of(messages) or "chat",
             "requested_model": self.model_map[purpose],
             "stream": stream,
             "job_id": job_id,
             "user": user,
+            "source": self.usage_source,
         }
 
     async def _complete(self, messages, purpose, project_dir, max_tokens, temperature, job_id, user) -> ChatResult:
@@ -611,9 +633,13 @@ class AiClient:
 
 
 def from_env() -> AiClient:
-    """main.py 启动时按 AI_PROVIDER 构造：mock ⇒ MockProvider；否则 OpenAICompatProvider(key)。"""
+    """main.py 启动时按 AI_PROVIDER 构造：mock ⇒ MockProvider；否则 OpenAICompatProvider(key)。
+    部署级环境变量 Key 属机构通道（用量行 source=org）。"""
     if config.AI_PROVIDER == "mock":
         from app.ai.mock import MockProvider
 
-        return AiClient(MockProvider())
-    return AiClient(OpenAICompatProvider(config.AI_KEY))
+        client = AiClient(MockProvider())
+    else:
+        client = AiClient(OpenAICompatProvider(config.AI_KEY))
+    client.usage_source = "org"
+    return client

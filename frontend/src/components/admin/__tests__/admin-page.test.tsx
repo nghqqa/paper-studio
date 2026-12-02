@@ -57,6 +57,15 @@ const usage: AiUsageSummary = {
   user_quota: 50000,
   by_user: [{ uid: 'u9', day: todayStr(), used: 43210, updated_at: 1_757_000_100 }],
 }
+/** 已配置且已存 Key 的机构模型接入（脱敏回显形态） */
+const SAVED_PROVIDER: NonNullable<OrgSettings['ai_provider']> = {
+  base_url: 'https://api.deepseek.com',
+  model_interactive: 'deepseek-flash',
+  model_heavy: 'deepseek-flash',
+  model_fallback: 'deepseek-flash',
+  has_api_key: true,
+  api_key_hint: '•••5209',
+}
 const events: OrgAuditEvent[] = [
   { id: 'e1', ts: 1_757_000_000, kind: 'ai.sent', actor: { id: 'u1', display_name: '王代理' }, pid: 'method', data: { model: 'swe-2-max' } },
   { id: 'e2', ts: 1_757_000_100.5, kind: 'share.confirmed', actor: null, pid: 'method', data: { version: 3 } },
@@ -134,6 +143,8 @@ const flush = () =>
     await Promise.resolve()
     await Promise.resolve()
   })
+/** 按条件等待异步链路（fetch → Response.json() → store → effect）结束；比数微任务可靠 */
+const waitFor = (assertion: () => void) => act(async () => { await vi.waitFor(assertion) })
 
 /** 一套 fetch 路由：记录 url + init，未知路径 501 */
 function router(overrides: Record<string, (init?: RequestInit) => Response> = {}) {
@@ -396,6 +407,37 @@ describe('R-ADM-02 审计', () => {
   })
 })
 
+/** 有态的 /api/admin/settings 桩：PUT 合并 patch 后回显；ai_provider 按是否带 Key 回脱敏形态（与真实后端一致） */
+function settingsRouter(initial: OrgSettings) {
+  let cur = initial
+  const calls = router({
+    '/api/admin/settings': (init) => {
+      if (init?.method === 'PUT') {
+        const patch = JSON.parse(String(init.body)) as OrgSettings & {
+          ai_provider?: (NonNullable<OrgSettings['ai_provider']> & { api_key?: string }) | null
+        }
+        const prov = patch.ai_provider
+        cur = {
+          ...cur,
+          ...patch,
+          ai_provider: prov
+            ? {
+                base_url: prov.base_url,
+                model_interactive: prov.model_interactive,
+                model_heavy: prov.model_heavy,
+                model_fallback: prov.model_fallback,
+                has_api_key: Boolean(prov.api_key?.trim() || cur.ai_provider?.has_api_key),
+                api_key_hint: SAVED_PROVIDER.api_key_hint,
+              }
+            : null,
+        }
+      }
+      return json(cur)
+    },
+  })
+  return calls
+}
+
 describe('R-AI-01 / R-AI-09 机构 AI', () => {
   it('开关 → PUT /api/admin/settings {ai_enabled:false}；关闭后提示全机构生效；路由只读三条；用量图 lazy 挂载', async () => {
     const calls = router()
@@ -487,6 +529,95 @@ describe('R-AI-01 / R-AI-09 机构 AI', () => {
     await flush()
     expect(q('[data-testid="org-ai-enabled"]')).not.toBeNull()
     expect(q('[data-testid="ai-usage-unavailable"]')).not.toBeNull()
+  })
+  it('清除机构接入：首次点击只进入确认态（不发请求）且焦点落到「取消」；取消复位并把焦点还给「清除」；确认后仅一次 PUT {ai_provider:null}（无二次 GET），表单清空、焦点回到 API 地址 + axe', async () => {
+    const calls = settingsRouter({ ...orgSettings, ai_provider: SAVED_PROVIDER })
+    window.location.hash = '#/admin?tab=ai'
+    await mount(<AdminPage />)
+    await flush()
+    expect(q<HTMLInputElement>('[data-testid="ai-provider-url"]')?.value).toBe('https://api.deepseek.com')
+    const puts = () => calls.filter((c) => c.method === 'PUT')
+    expect(puts()).toHaveLength(0)
+
+    // 首次点击只进入确认态：不发请求，焦点落在安全项「取消」上
+    await click(q('[data-testid="ai-provider-clear"]'))
+    expect(q('[data-testid="ai-provider-clear-confirm"]')).not.toBeNull()
+    expect(puts()).toHaveLength(0)
+    expect(document.activeElement).toBe(q('[data-testid="ai-provider-clear-cancel"]'))
+
+    // 取消：复位，焦点回到「清除」按钮
+    await click(q('[data-testid="ai-provider-clear-cancel"]'))
+    expect(q('[data-testid="ai-provider-clear"]')).not.toBeNull()
+    expect(q('[data-testid="ai-provider-clear-confirm"]')).toBeNull()
+    expect(document.activeElement).toBe(q('[data-testid="ai-provider-clear"]'))
+    expect(puts()).toHaveLength(0)
+
+    // 确认清除 → 仅一次 PUT { ai_provider: null }
+    await click(q('[data-testid="ai-provider-clear"]'))
+    await click(q('[data-testid="ai-provider-clear-confirm"]'))
+    await waitFor(() => expect(useStudio.getState().orgSettings?.ai_provider).toBeNull())
+    expect(puts()).toHaveLength(1)
+    expect(puts()[0].body).toEqual({ ai_provider: null })
+    // 清除后不再补一次 GET /api/admin/settings：该路径的最后一次调用就是这次 PUT
+    expect(calls.filter((c) => c.url === '/api/admin/settings').at(-1)?.method).toBe('PUT')
+    expect(useStudio.getState().orgSettings?.ai_enabled).toBe(true)
+    expect(q<HTMLInputElement>('[data-testid="ai-provider-url"]')?.value).toBe('')
+    expect(q<HTMLInputElement>('[data-testid="ai-model-interactive"]')?.value).toBe('')
+    expect(q('[data-testid="ai-provider-clear"]')).toBeNull()
+    expect(q('[data-testid="ai-provider-msg"]')?.getAttribute('role')).toBe('status')
+    expect(q('[data-testid="ai-provider-msg"]')?.textContent).toContain('已清除')
+    // 原本聚焦的「确认清除」按钮已随接入一起消失：焦点回到表单第一个输入框
+    expect(document.activeElement).toBe(q('[data-testid="ai-provider-url"]'))
+    expect(await serious(host)).toEqual([])
+  })
+  it('首配：没有已存 Key 时 API Key 为空（含纯空格）保存按钮禁用且不发 PUT；填 Key 后可保存并携带 Key', async () => {
+    const calls = settingsRouter(orgSettings) // ai_provider: null
+    window.location.hash = '#/admin?tab=ai'
+    await mount(<AdminPage />)
+    await flush()
+    expect(q('[data-testid="ai-provider-clear"]')).toBeNull() // 未配置：没有可清除的对象
+    const save = () => q<HTMLButtonElement>('[data-testid="ai-provider-save"]')!
+    const puts = () => calls.filter((c) => c.method === 'PUT')
+    expect(save().disabled).toBe(true)
+
+    await type(q<HTMLInputElement>('[data-testid="ai-provider-url"]')!, 'https://api.deepseek.com')
+    await type(q<HTMLInputElement>('[data-testid="ai-model-interactive"]')!, 'deepseek-flash')
+    expect(save().disabled).toBe(true) // 仍缺 Key
+    await type(q<HTMLInputElement>('[data-testid="ai-provider-key"]')!, '   ') // 纯空格不算
+    expect(save().disabled).toBe(true)
+    expect(puts()).toHaveLength(0)
+
+    await type(q<HTMLInputElement>('[data-testid="ai-provider-key"]')!, 'sk-new-1')
+    expect(save().disabled).toBe(false)
+    await submit('[data-testid="ai-provider-form"]')
+    await waitFor(() => expect(puts()).toHaveLength(1))
+    expect(puts()[0].body).toMatchObject({
+      ai_provider: { base_url: 'https://api.deepseek.com', api_key: 'sk-new-1', model_interactive: 'deepseek-flash' },
+    })
+    // 保存成功（已存 Key）：清除按钮出现，保存不再要求重填 Key
+    await waitFor(() => expect(q('[data-testid="ai-provider-clear"]')).not.toBeNull())
+    expect(save().disabled).toBe(false)
+  })
+  it('日预算 / 每人限额保存成功后重拉 /api/admin/ai-usage（进度条预算与「/ 上限」即时更新）', async () => {
+    const calls = router()
+    window.location.hash = '#/admin?tab=ai'
+    await mount(<AdminPage />)
+    await flush()
+    const usageGets = () => calls.filter((c) => c.url === '/api/admin/ai-usage').length
+    const lastPutIndex = () => calls.reduce((acc, c, i) => (c.method === 'PUT' ? i : acc), -1)
+    expect(usageGets()).toBe(1) // 挂载时一次
+
+    await type(q<HTMLInputElement>('[data-testid="ai-budget"]')!, '300000')
+    await submit('[data-testid="ai-budget-form"]')
+    await waitFor(() => expect(usageGets()).toBe(2))
+    expect(calls[lastPutIndex()].body).toEqual({ ai_daily_tokens: 300000 })
+    expect(calls[lastPutIndex() + 1]?.url).toBe('/api/admin/ai-usage') // PUT 成功后紧跟一次 GET
+
+    await type(q<HTMLInputElement>('[data-testid="ai-user-quota"]')!, '80000')
+    await submit('[data-testid="ai-user-quota-form"]')
+    await waitFor(() => expect(usageGets()).toBe(3))
+    expect(calls[lastPutIndex()].body).toEqual({ ai_user_daily_tokens: 80000 })
+    expect(calls[lastPutIndex() + 1]?.url).toBe('/api/admin/ai-usage')
   })
 })
 

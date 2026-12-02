@@ -140,6 +140,25 @@ def test_overview_and_reset(env):
     assert q.reset("nonexistent") is False
 
 
+def test_quota_day_uses_business_timezone(env, monkeypatch):
+    """计数日按业务时区 config.TZ（与 /api/admin/ai-usage 的「今日」同口径），不是服务器本地 tz。"""
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    projects, q, _org, _ua, config = env
+    tz = ZoneInfo("Etc/GMT-14")  # 固定偏移的冷门时区：与常见服务器本地 tz 不同，能区分两种实现
+    monkeypatch.setattr(config, "TZ", tz)
+    now = datetime.now(tz=tz)
+    just_before_midnight = datetime.combine(now.date(), datetime.min.time(), tzinfo=tz) - timedelta(seconds=1)
+
+    assert q.today(now.timestamp()) == now.strftime("%Y-%m-%d")
+    assert q.today(just_before_midnight.timestamp()) == (now.date() - timedelta(days=1)).strftime("%Y-%m-%d")
+    q.add("tz-user", 100, now=just_before_midnight.timestamp())  # 在 tz 里已是昨天 → 不算今日
+    assert q.used_today("tz-user") == 0
+    q.add("tz-user", 30, now=now.timestamp())
+    assert q.used_today("tz-user") == 30
+
+
 def test_admin_endpoints_superuser_gate(env):
     projects, q, _org, _ua, _config = env
     import importlib

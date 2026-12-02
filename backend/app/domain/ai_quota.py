@@ -6,7 +6,7 @@
 全组额度烧光。本模块在 resolve_ai_client 这个单一咽喉上加闸与记账：
 
 - 计数文件 `<PROJECTS_DIR>/.studio/ai-quota/<user_key>.json`：{"day","used","updated_at"}，
-  本地日历日不匹配即自动归零（跨天首调重置）；add 由 AiClient._record 钩子逐次调用
+  业务时区（config.TZ）日历日不匹配即自动归零（跨天首调重置）；add 由 AiClient._record 钩子逐次调用
   （含失败尝试 tokens=0 的行，不重复计），事件循环单线程内读改写，无 await ⇒ 无竞态。
 - 上限 `org.ai_user_daily_tokens`（0=不限，缺省关——管理员显式开启才生效）；BYOK
   （source=user）天然不占机构额度，闸与记账都只作用于机构接入。
@@ -18,6 +18,7 @@ auth=off 时 uid 落 "anon" 单桶（同 user_ai 口径）——只用于本地�
 import json
 import os
 import time
+from datetime import datetime
 
 from app import atomic, config
 from app.domain.org import load_org
@@ -28,7 +29,8 @@ QUOTA_DIR = os.path.join(".studio", "ai-quota")
 
 
 def _day_now(now: float | None = None) -> str:
-    return time.strftime("%Y-%m-%d", time.localtime(now if now is not None else time.time()))
+    # 计数日按业务时区 config.TZ——与 /api/admin/ai-usage 的「今日用量」同一口径（UTC 容器里不能用服务器本地 tz）
+    return datetime.fromtimestamp(now if now is not None else time.time(), config.TZ).strftime("%Y-%m-%d")
 
 
 def quota_path(uid: str | None) -> str:

@@ -11,6 +11,8 @@ Word=ONLYOFFICE 插件桥），服务端只做生成与状态台账，**从不�
 
 状态机：generating → pending → applied|rejected；applied → undone → applied；
 pending → stale（原文变化）。transitions 之外的迁移 409；同状态重放幂等（不重复写行）。
+generating → empty 是中性终态：模型没给正文但给了说明（如提示补充写作指令）——属于引导而非失败，
+台账照记（审计完整），但不算 failed、不进失败历史；同 failed 一样不可再迁移。
 
 数值/引用保护：生成后服务端 diff 分析产出 protection_flags（numbers/units/citations/math/refs），
 前端在差异中显著标识并要求显式确认；这不阻止采纳，但绝不允许静默当作普通润色。
@@ -34,7 +36,7 @@ from app.errors import kind_error
 DIR = os.path.join(".studio", "paper-proposals")
 PID_RE = re.compile(r"^pp_[0-9a-f]{12}$")
 
-ProposalStatus = Literal["generating", "pending", "applied", "rejected", "stale", "failed", "undone"]
+ProposalStatus = Literal["generating", "pending", "applied", "rejected", "stale", "failed", "undone", "empty"]
 Action = Literal[
     "polish",
     "academic",
@@ -49,13 +51,14 @@ Action = Literal[
 
 # 合法迁移表（from → 允许的 to 集合）
 TRANSITIONS: dict[str, set[str]] = {
-    "generating": {"pending", "failed"},
+    "generating": {"pending", "failed", "empty"},
     "pending": {"applied", "rejected", "stale"},
     "applied": {"undone"},
     "undone": {"applied", "rejected"},
     "rejected": set(),
     "stale": set(),
     "failed": set(),
+    "empty": set(),
 }
 
 ACTION_LABELS = {

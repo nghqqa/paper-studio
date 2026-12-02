@@ -134,12 +134,16 @@ async def polish(body: PolishIn, user: CurrentUser) -> dict:
     if body.mode not in POLISH_MODES:
         raise HTTPException(422, error_detail("validation", f"未知润色模式：{body.mode}"))
     client, _provider = user_ai.resolve_ai_client(user)
+    # 无项目上下文：用量记入机构级台账 <projects>/.studio/ai-usage.jsonl（行里 pid=None）
+    who = getattr(user, "email", None) or (str(getattr(user, "id", "")) if user else None)
     messages = [
         {"role": "system", "content": POLISH_MODES[body.mode]},
         {"role": "user", "content": body.text},
     ]
     try:
-        result = await client.chat(messages, "interactive", max_tokens=4096, temperature=0.4)
+        result = await client.chat(
+            messages, "interactive", project_dir=config.PROJECTS_DIR, max_tokens=4096, temperature=0.4, user=who,
+        )
     except AiError as e:
         raise HTTPException(e.status or 502, error_detail("ai", str(e)))
     return {"text": result.text, "model": result.model}

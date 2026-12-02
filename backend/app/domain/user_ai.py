@@ -141,6 +141,8 @@ def resolve_ai_client(user):
                 "heavy": provider.model_heavy,
                 "fallback": provider.model_fallback},
     )
+    # 用量行通道标记：org=机构 Key（进机构今日用量/预算口径）；user=个人 BYOK（管理端用量统计排除）
+    client.usage_source = source
     if source == "org":
         active_releases: list = []
 
