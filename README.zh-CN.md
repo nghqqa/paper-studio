@@ -67,23 +67,25 @@
 
 ### 方式一：轻量快速启动（纯 LaTeX + AI + 文献 + 图表 + Rebuttal）
 
-默认仅启动单个应用容器，无需配置 ONLYOFFICE，1 分钟即可体验：
+默认仅启动单个应用容器，**无需启动 ONLYOFFICE，也无需配置 `ONLYOFFICE_JWT_SECRET`**（省略或留空即可），1 分钟即可体验：
 
 ```bash
 git clone https://github.com/nghqqa/paper-studio.git
 cd paper-studio
 cp .env.example .env
-# 编辑 .env，设置至少 32 位随机密钥 PAPER_STUDIO_SECRET（可用 `openssl rand -hex 32` 生成）
+# 编辑 .env，仅设置至少 32 位随机密钥 PAPER_STUDIO_SECRET（可用 `openssl rand -hex 32` 生成）
+# 轻量模式下 ONLYOFFICE_JWT_SECRET 保持注释或留空即可
 docker compose up -d
 ```
 
-浏览器打开 `http://localhost:8000`，**首个注册账号自动成为平台管理员**。
+浏览器打开 `http://localhost:8000`，**首个注册账号自动成为平台管理员**。在轻量模式（未运行 Document Server）下，新建项目会自动默认进入 **LaTeX**，并明确提示 Word 编辑当前不可用。
 
 ### 方式二：完整双模启动（LaTeX + 原生 Word 编辑）
 
 ```bash
-# 在 .env 中补充随机 ONLYOFFICE_JWT_SECRET，并将 PAPER_STUDIO_PUBLIC_ORIGIN 与
-# PAPER_STUDIO_ONLYOFFICE_URL 改为浏览器可访问的地址（局域网 IP 或 HTTPS 域名）
+# 在 .env 中取消注释并显式设置随机 ONLYOFFICE_JWT_SECRET（至少 16 位，推荐 `openssl rand -hex 32`；
+# 启用 `--profile word` 时若留空或仍为占位字符串将在启动时直接拦截报错），
+# 并将 PAPER_STUDIO_PUBLIC_ORIGIN 与 PAPER_STUDIO_ONLYOFFICE_URL 改为浏览器可访问的地址（局域网 IP 或 HTTPS 域名）
 docker compose --profile word up -d
 ```
 

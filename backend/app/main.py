@@ -334,7 +334,7 @@ async def meta():
         "product": "paper",
         "docx_export": config.DOCX_EXPORT_ON,
         "word_editor": config.WORD_EDITOR_ON,
-        "word_editor_ready": word_documents.ready(),
+        "word_editor_ready": await word_documents.service_ready(),
         "demo_mode": config.DEMO_MODE,
         "oidc": {"enabled": config.OIDC_ENABLED, "label": config.OIDC_LABEL},
         "registration": org.registration_public_info(),

@@ -33,6 +33,8 @@ export function LatexRightSidebar({
   selectionChars,
   applyProposal,
   revertProposal,
+  applyFileProposal,
+  revertFileProposal,
   locateProposal,
   verifyProposalFix,
 }: {
@@ -47,15 +49,17 @@ export function LatexRightSidebar({
   reloadTick: number
   proposalTick: number
   onClose?: () => void
-  onOpenFile: (file: string) => Promise<void>
+  onOpenFile: (file: string) => Promise<unknown>
   onJump: (file: string, line: number | null) => void
   onJumpPage: (page: number) => void
   onInsertCitations: (entries: { citation_key: string }[], command: string) => void
   onLibraryChanged: () => void
   getSelection: () => { text: string; doc: string; from: number; to: number } | null
   selectionChars?: number
-  applyProposal: (anchor: AnchorLike, suggested: string) => ApplyOutcome
+  applyProposal: (anchor: AnchorLike, suggested: string, opts?: { forceCursor?: boolean }) => ApplyOutcome
   revertProposal: (anchor: AnchorLike, appliedText: string) => ApplyOutcome
+  applyFileProposal?: (anchor: AnchorLike, suggested: string) => Promise<ApplyOutcome>
+  revertFileProposal?: (anchor: AnchorLike, appliedText: string) => Promise<ApplyOutcome>
   locateProposal: (anchor: AnchorLike & { file: string }) => void
   verifyProposalFix?: (proposalId: string) => Promise<FixVerification>
 }) {
@@ -164,7 +168,7 @@ export function LatexRightSidebar({
           onLibraryChanged={onLibraryChanged}
         />
       )}
-      {sideTab === 'proposals' && (
+        {sideTab === 'proposals' && (
         <ProposalPanel
           pid={pid}
           canEdit={canEdit}
@@ -175,6 +179,9 @@ export function LatexRightSidebar({
           selectionChars={selectionChars}
           applyProposal={applyProposal}
           revertProposal={revertProposal}
+          applyFileProposal={applyFileProposal}
+          revertFileProposal={revertFileProposal}
+          onOpenFile={onOpenFile}
           locateProposal={locateProposal}
           reloadSignal={proposalTick}
           verifyFix={verifyProposalFix}

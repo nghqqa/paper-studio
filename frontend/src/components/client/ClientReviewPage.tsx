@@ -127,10 +127,18 @@ export function ClientReviewPage({ token }: { token: string }) {
     toast(t('此链接不允许复制内容', 'Copying is disabled for this review link'), 'info')
   }
 
-  const pdfUrl = api.publicPdfUrl(token)
+  const pdfUrl = api.publicPdfUrl(token, meta?.build_id)
   const canComment = meta != null && meta.scope !== 'read' && meta.allow_comment
   const canConfirm = meta?.scope === 'confirm'
-  const confirmedThis = meta?.confirmation != null && meta.confirmation.version === meta.version
+  const latestVersion = meta ? Math.max(meta.version, meta.latest_version ?? meta.version) : 0
+  const latestNeedsBuild = Boolean(meta?.latest_needs_build || (meta != null && !meta.pdf_ready))
+  const confirmedThis =
+    meta?.confirmation != null &&
+    !latestNeedsBuild &&
+    meta.confirmation.version === meta.version &&
+    (!meta.sha || !meta.confirmation.sha || meta.confirmation.sha === meta.sha) &&
+    (!meta.build_id || !meta.confirmation.build_id || meta.confirmation.build_id === meta.build_id)
+  const canConfirmNow = canConfirm && !confirmedThis && Boolean(meta?.pdf_ready) && !latestNeedsBuild
   const left = daysLeft(meta?.expires_at ?? null)
   const openCount = comments.filter((c) => !c.resolved).length
   const owner = t('项目所有者', 'the project owner')
@@ -216,7 +224,21 @@ export function ClientReviewPage({ token }: { token: string }) {
                 ) : (
                   <span>PDF</span>
                 )}
+                <span className="tabular-nums text-fg-subtle" data-testid="client-reviewing-badge">
+                  {t(`正在审阅 v${meta.version}`, `Reviewing v${meta.version}`)}
+                  {meta.build_id ? ` · ${meta.build_id.slice(-8)}` : ''}
+                </span>
                 <span className="flex-1" />
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  onClick={() => void st().openPublic(token)}
+                  data-testid="client-refresh-meta"
+                  title={t('刷新最新版本与构建状态', 'Refresh latest version and build status')}
+                >
+                  <RefreshCw className="size-3" aria-hidden />
+                  {t('刷新状态', 'Refresh')}
+                </Button>
                 {!desktop && meta.expires_at && (
                   <span className={cn('inline-flex items-center gap-inline-m tabular-nums', left != null && left <= 3 ? 'text-danger-fg' : 'text-fg-muted')} data-testid="client-deadline">
                     <Clock className="size-3.5" aria-hidden />
@@ -230,6 +252,32 @@ export function ClientReviewPage({ token }: { token: string }) {
                   </span>
                 )}
               </div>
+
+              {latestNeedsBuild && (
+                <div
+                  role="status"
+                  className="flex shrink-0 items-center gap-2 border-b border-warning/40 bg-warning/10 px-3 py-1.5 text-xs text-fg-strong"
+                  data-testid="client-version-status"
+                >
+                  <AlertTriangle className="size-3.5 shrink-0 text-warning" aria-hidden />
+                  <span className="min-w-0 flex-1">
+                    {meta.pdf_ready
+                      ? latestVersion > meta.version
+                        ? t(
+                            `当前正在审阅 v${meta.version} 的已编译 PDF；作者已推进源码至 v${latestVersion}，v${latestVersion} 仍需编译，待编译完成后请刷新查看并重新确认。`,
+                            `Currently reviewing compiled PDF for v${meta.version}; source has advanced to v${latestVersion} (not yet compiled). Refresh and re-approve once v${latestVersion} is built.`,
+                          )
+                        : t(
+                            `当前正在审阅 v${meta.version} 的已编译 PDF；源码在 v${meta.version} 后已有未编译修改，仍需编译，待编译完成后请刷新确认。`,
+                            `Currently reviewing compiled PDF for v${meta.version}; newer uncompiled edits exist. Refresh and confirm after the author rebuilds.`,
+                          )
+                      : t(
+                          `当前最新源码为 v${latestVersion}，尚未编译生成 PDF，暂不能确认定稿；请等待作者编译完成后刷新。`,
+                          `Latest source v${latestVersion} has not been compiled to PDF yet and cannot be approved until built.`,
+                        )}
+                  </span>
+                </div>
+              )}
 
               <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-paper-canvas" data-testid="client-main" data-view="pdf">
                 <div className="mx-auto h-full w-full max-w-page">
@@ -298,9 +346,21 @@ export function ClientReviewPage({ token }: { token: string }) {
                 <p className="flex-1 text-sm text-fg-muted" data-testid="client-readonly-hint">
                   {t(`此链接仅供阅读；如有意见请直接联系${owner}。`, `This link is view-only. Please contact ${owner} with any feedback.`)}
                 </p>
+              ) : latestNeedsBuild ? (
+                <p className="hidden min-w-0 flex-1 truncate text-xs text-warning md:block" data-testid="client-needs-build-hint">
+                  {latestVersion > meta.version
+                    ? t(
+                        `正在审阅 v${meta.version} · v${latestVersion} 仍需编译后重新确认`,
+                        `Reviewing v${meta.version} · v${latestVersion} requires build before approval`,
+                      )
+                    : t(
+                        `当前版本 v${latestVersion} 仍需编译生成 PDF 后才能确认定稿`,
+                        `v${latestVersion} requires a compiled PDF before final approval`,
+                      )}
+                </p>
               ) : meta.confirmation ? (
                 <p className="hidden min-w-0 flex-1 truncate text-xs text-fg-muted md:block" data-testid="client-confirmed-old">
-                  {t(`v${meta.confirmation.version} 已于 ${fmtDateTime(meta.confirmation.confirmed_at)} 确认，本版 v${meta.version} 有更新`, `v${meta.confirmation.version} was approved on ${fmtDateTime(meta.confirmation.confirmed_at)}; v${meta.version} has updates`)}
+                  {t(`v${meta.confirmation.version} 已于 ${fmtDateTime(meta.confirmation.confirmed_at)} 确认，本版 v${meta.version} 有更新，需重新确认`, `v${meta.confirmation.version} was approved on ${fmtDateTime(meta.confirmation.confirmed_at)}; v${meta.version} has updates and requires re-approval`)}
                 </p>
               ) : (
                 <p className="hidden min-w-0 flex-1 truncate text-xs text-fg-muted md:block">
@@ -312,7 +372,7 @@ export function ClientReviewPage({ token }: { token: string }) {
               )}
               {canComment && (
                 <Button
-                  variant={!desktop && !(canConfirm && !confirmedThis) ? 'default' : 'secondary'}
+                  variant={!desktop && !canConfirmNow ? 'default' : 'secondary'}
                   size="lg"
                   className={cn(!desktop && (confirmedThis ? 'shrink-0' : 'flex-1'))}
                   onClick={() => openComposer(pageAnchor())}
@@ -324,7 +384,18 @@ export function ClientReviewPage({ token }: { token: string }) {
                 </Button>
               )}
               {canConfirm && !confirmedThis && (
-                <Button size="lg" className={cn('md:min-w-40', !desktop && 'flex-1')} onClick={() => setConfirmOpen(true)} data-testid="client-confirm">
+                <Button
+                  size="lg"
+                  className={cn('md:min-w-40', !desktop && 'flex-1')}
+                  disabled={!canConfirmNow}
+                  title={
+                    latestNeedsBuild
+                      ? t('最新版本尚未编译生成 PDF，暂不能确认定稿', 'Latest version is not compiled to PDF yet')
+                      : undefined
+                  }
+                  onClick={() => setConfirmOpen(true)}
+                  data-testid="client-confirm"
+                >
                   <CheckCircle2 aria-hidden />
                   {t('确认定稿', 'Approve Final')}
                 </Button>
@@ -356,10 +427,12 @@ export function ClientReviewPage({ token }: { token: string }) {
             isPaper
             onGuestName={(n) => st().setGuestName(n)}
             onConfirm={async (note) => {
+              const targetVersion = meta.version
               const ok = await st().confirmPublic(note)
-              if (ok) toast(t(`已确认定稿 v${meta.version}`, `Approved final v${meta.version}`), 'success')
+              if (ok) toast(t(`已确认定稿 v${targetVersion}`, `Approved final v${targetVersion}`), 'success')
               return ok
             }}
+            lastError={error}
           />
         </>
       ) : (

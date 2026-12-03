@@ -158,16 +158,31 @@ def _terminate_group(proc: subprocess.Popen) -> None:
                 return
         except (ProcessLookupError, PermissionError, errno.ESRCH):
             pass
+    elif os.name == "nt":
+        # Windows：latexmk 会派生 perl / pdflatex / xelatex 子进程树，仅 proc.kill() 会留下孤儿引擎进程
+        try:
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+                check=False,
+            )
+            return
+        except (OSError, subprocess.SubprocessError):
+            pass
     proc.kill()
 
 
-def prune_dirs(base: str, keep: int) -> list[str]:
-    """派生产物保留策略：base 下按名排序（时间戳前缀），仅删除超出 keep 的整目录。
+def prune_dirs(base: str, keep: int, *, preserve: set[str] | None = None) -> list[str]:
+    """派生产物保留策略：base 下按名排序（时间戳前缀），仅删除超出 keep 的整目录（preserve 集合内的目录除外）。
     base 不存在或 keep<0（不限）时不动。返回被删目录名。调用方保证 base 为派生产物目录。"""
     if keep < 0 or not os.path.isdir(base):
         return []
+    keep_set = preserve or set()
     names = sorted(n for n in os.listdir(base) if os.path.isdir(os.path.join(base, n)))
-    removed = names[:-keep] if len(names) > keep else []
+    candidates = names[:-keep] if len(names) > keep else []
+    removed = [n for n in candidates if n not in keep_set]
     for n in removed:
         import shutil
 

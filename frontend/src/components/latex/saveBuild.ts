@@ -36,6 +36,8 @@ export interface SaveBuildDeps {
   build(engine: string): Promise<BuildResultLike>
   /** 中止进行中的编译（后端终止进程组，build 请求以 canceled 结果返回）；可缺省（旧测试） */
   cancelBuild?(): Promise<unknown>
+  /** 取消请求命中「编译恰好已结束」（409 job_busy）时的宽容判定 */
+  isCancelNoOp?(e: unknown): boolean
   /** 409 判定（组件注入 errorKind(e)==='stale'） */
   isConflict(e: unknown): boolean
   /** 403 判定（权限失效/只读访问）：暂停自动保存，本地内容保留，显式保存可重试 */
@@ -55,6 +57,8 @@ export interface ControllerSnapshot {
   dirty: boolean
   saving: boolean
   building: boolean
+  /** 正在向服务端发送取消编译请求或等待编译以 canceled 收尾 */
+  canceling: boolean
   /** 409 冲突暂停态：自动保存/编译全部暂停，等待用户显式恢复 */
   conflict: boolean
   /** 权限失效暂停态（403）：自动保存暂停，本地内容保留，显式保存可重试 */
@@ -67,9 +71,10 @@ export interface ControllerSnapshot {
 }
 
 export interface ControllerEvents {
-  /** 保存真正落盘。contentAtSend = 该请求发出的内容：调用方据此判断
-   *  「服务器内容 == 当前本地内容」（可清本地草稿）还是「飞行中有新输入」（草稿必须保留）。 */
-  onSaved?(path: string, sha: string, contentAtSend: string): void
+  /** 保存真正落盘。contentAtSend = 该请求发出的内容，isActive = 是否仍是当前打开文件。 */
+  onSaved?(path: string, sha: string, contentAtSend: string, isActive: boolean): void
+  /** 保存失败（409/403/网络）：通知调用方立即确保对应文件的本地草稿已落盘，不污染其他文件。 */
+  onSaveError?(path: string, contentAtSend: string, base: string | null, error: unknown, isActive: boolean): void
   onBuildStart?(): void
 }
 
@@ -88,6 +93,7 @@ export class SaveBuildController {
   private saving = false
   private saveQueued = false
   private building = false
+  private canceling = false
   private conflict = false
   private autoBuild = true
   /** 本地草稿恢复后的暂停态：自动保存/编译暂停，显式保存即确认并解除 */
@@ -135,6 +141,7 @@ export class SaveBuildController {
       dirty: this.dirty,
       saving: this.saving,
       building: this.building,
+      canceling: this.canceling,
       conflict: this.conflict,
       draftPaused: this.draftPaused,
       permLost: this.permLost,
@@ -149,7 +156,7 @@ export class SaveBuildController {
     for (const fn of this.listeners) fn(snap)
   }
 
-  /** 打开文件（组件先经 API 读取服务器版本）。重置全部调度状态。 */
+  /** 打开文件（组件先经 API 读取服务器版本）。重置全部调度与暂停状态，避免旧文件状态泄漏。 */
   open(path: string, content: string, sha: string) {
     this.cancelIdle?.()
     this.cancelIdle = null
@@ -158,6 +165,9 @@ export class SaveBuildController {
     this.savedSha = sha
     this.dirty = false
     this.conflict = false
+    this.draftPaused = false
+    this.permLost = false
+    this.saveQueued = false
     this.error = null
     this.notice = null
     this.buildAfterSave = false
@@ -228,11 +238,33 @@ export class SaveBuildController {
 
   /** 中止进行中的编译（服务端终止进程组；build 请求随后以 canceled 结果返回并走 onBuildResult）。 */
   cancelBuild(): void {
-    if (!this.building) return
-    this.deps.cancelBuild?.().catch((e: unknown) => {
-      this.error = tr(`取消失败：${this.deps.message(e)}`, `Cancel failed: ${this.deps.message(e)}`)
-      this.emit()
-    })
+    if (!this.building || this.canceling || !this.deps.cancelBuild) return
+    this.canceling = true
+    this.error = null
+    this.notice = tr('正在取消编译…', 'Canceling build…')
+    this.emit()
+    this.deps.cancelBuild().then(
+      () => {
+        if (!this.building && this.canceling) {
+          this.canceling = false
+          this.emit()
+        }
+      },
+      (e: unknown) => {
+        this.canceling = false
+        // 编译在取消请求到达前恰好结束（409 job_busy 或本地 building 已归 false）：不算错误
+        if (!this.building || this.deps.isCancelNoOp?.(e)) {
+          if (this.notice === tr('正在取消编译…', 'Canceling build…')) {
+            this.notice = tr('编译已结束', 'Build already finished')
+          }
+          this.emit()
+          return
+        }
+        this.notice = null
+        this.error = tr(`取消失败：${this.deps.message(e)}`, `Cancel failed: ${this.deps.message(e)}`)
+        this.emit()
+      },
+    )
   }
 
   private async runSave(forceBase?: string | null): Promise<void> {
@@ -252,7 +284,8 @@ export class SaveBuildController {
       const reply = await this.deps.save(rel, contentAtSend, base)
       this.saving = false
       if (this.path !== rel) {
-        // 飞行中切换了文件：响应整体丢弃，不污染新文件状态
+        // 飞行中切换了文件：绝不覆盖当前文件状态，仅通知调用方按内容一致与否清理旧文件草稿
+        this.events.onSaved?.(rel, reply.sha, contentAtSend, false)
         this.emit()
         this.pump()
         return
@@ -269,12 +302,13 @@ export class SaveBuildController {
       }
       this.conflict = false
       this.permLost = false
-      this.events.onSaved?.(rel, reply.sha, contentAtSend)
+      this.events.onSaved?.(rel, reply.sha, contentAtSend, true)
       this.emit()
       this.chainBuildIfDue()
     } catch (e) {
       this.saving = false
       if (this.path !== rel) {
+        this.events.onSaveError?.(rel, contentAtSend, base, e, false)
         this.emit()
         this.pump()
         return
@@ -300,6 +334,7 @@ export class SaveBuildController {
       } else {
         this.error = tr(`保存失败：${this.deps.message(e)}`, `Save failed: ${this.deps.message(e)}`)
       }
+      this.events.onSaveError?.(rel, contentAtSend, base, e, true)
       this.emit()
     }
     this.pump()
@@ -316,18 +351,25 @@ export class SaveBuildController {
   private async runBuild(): Promise<void> {
     if (this.building || this.conflict) return
     this.building = true
+    this.canceling = false
     this.error = null
     this.emit()
     this.events.onBuildStart?.()
     try {
       const res = await this.deps.build(this.engine)
       this.building = false
+      this.canceling = false
       // 取消后不立即补编译：清掉挂起的「保存后编译」，避免用户刚点取消就被自动重编
-      if (res.status === 'canceled') this.buildAfterSave = false
+      if (res.status === 'canceled') {
+        this.buildAfterSave = false
+        this.error = null
+        this.notice = tr('已取消编译，保留上一次成功预览，可随时重新编译。', 'Build canceled; previous successful PDF preserved. You can rebuild anytime.')
+      }
       this.deps.onBuildResult(res)
       this.emit()
     } catch (e) {
       this.building = false
+      this.canceling = false
       this.error = tr(`编译失败：${this.deps.message(e)}`, `Build failed: ${this.deps.message(e)}`)
       this.emit()
     }

@@ -11,7 +11,7 @@ import { AssistantQuickActions } from './proposal/AssistantQuickActions'
 import { InstructionBar } from './proposal/InstructionBar'
 import { ProcessedProposalList } from './proposal/ProcessedProposalList'
 import { ProposalCard } from './proposal/ProposalCard'
-import { useProposalActions } from './proposal/useProposalActions'
+import { useProposalActions, type WordCursorAnchor } from './proposal/useProposalActions'
 import type { AnchorLike, ApplyOutcome } from './proposalApply'
 
 export type { SelectionSnapshot }
@@ -23,9 +23,13 @@ interface Props {
   dirty: boolean
   saving: boolean
   getSelection: () => SelectionSnapshot | null
+  captureCursorAnchor?: () => Promise<WordCursorAnchor | null>
   selectionChars?: number
-  applyProposal: (anchor: AnchorLike, suggested: string) => ApplyOutcome | Promise<ApplyOutcome>
+  applyProposal: (anchor: AnchorLike, suggested: string, opts?: { forceCursor?: boolean }) => ApplyOutcome | Promise<ApplyOutcome>
   revertProposal: (anchor: AnchorLike, appliedText: string) => ApplyOutcome | Promise<ApplyOutcome>
+  applyFileProposal?: (anchor: AnchorLike, suggested: string) => Promise<ApplyOutcome>
+  revertFileProposal?: (anchor: AnchorLike, appliedText: string) => Promise<ApplyOutcome>
+  onOpenFile?: (file: string) => Promise<unknown>
   locateProposal: (anchor: AnchorLike & { file: string }) => void
   reloadSignal?: number
   headerNote?: string
@@ -41,9 +45,13 @@ export function ProposalPanel({
   dirty,
   saving,
   getSelection,
+  captureCursorAnchor,
   selectionChars,
   applyProposal,
   revertProposal,
+  applyFileProposal,
+  revertFileProposal,
+  onOpenFile,
   locateProposal,
   reloadSignal = 0,
   headerNote,
@@ -88,8 +96,12 @@ export function ProposalPanel({
     mode,
     hideSectionOption,
     getSelection,
+    captureCursorAnchor,
     applyProposal,
     revertProposal,
+    applyFileProposal,
+    revertFileProposal,
+    onOpenFile,
     verifyFix,
   })
 
@@ -323,12 +335,14 @@ export function ProposalPanel({
             <ProposalCard
               key={p.proposal_id}
               p={p}
+              activePath={activePath}
               expanded={act.expanded === p.proposal_id}
               onToggle={() => act.setExpanded(act.expanded === p.proposal_id ? null : p.proposal_id)}
               canEdit={canEdit}
               busy={act.busy || act.readingBusy}
-              acked={act.protectedAck.has(p.proposal_id)}
-              onAck={() => act.setProtectedAck((prev) => new Set(prev).add(p.proposal_id))}
+              ackedText={act.protectedAck.get(p.proposal_id)}
+              onToggleAck={(candidateText) => act.toggleProtectedAck(p.proposal_id, candidateText)}
+              needsRelocate={act.relocatePromptIds.has(p.proposal_id)}
               batchChecked={act.batchSel.has(p.proposal_id)}
               onBatchCheck={() =>
                 act.setBatchSel((prev) => {
@@ -342,12 +356,27 @@ export function ProposalPanel({
               onLocate={() =>
                 locateProposal({
                   file: p.anchor.file,
+                  base_sha: p.anchor.base_sha,
+                  offset: p.anchor.offset,
                   original_text: p.anchor.original_text,
                   context_before: p.anchor.context_before,
                   context_after: p.anchor.context_after,
+                  insert: p.anchor.insert ?? (p.action === 'writing' && p.anchor.original_text === ''),
+                  paragraph_index: p.anchor.paragraph_index,
+                  paragraph_text: p.anchor.paragraph_text,
+                  inline_offset: p.anchor.inline_offset,
+                  inline_before: p.anchor.inline_before,
+                  inline_after: p.anchor.inline_after,
+                  project_id: p.project_id ?? pid,
                 })
               }
+              onOpenTargetFile={onOpenFile ? () => void onOpenFile(p.anchor.file) : undefined}
               onApply={() => void act.doApply(p)}
+              onInsertAtCursor={(candidateText) => {
+                void act.doApply(p, candidateText, { forceCursor: true }).then((ok) => {
+                  if (ok && editingId === p.proposal_id) setEditingId(null)
+                })
+              }}
               onReject={() => void act.doReject(p)}
               onRefine={(inst) => void act.refine(p, inst)}
               editing={editingId === p.proposal_id}
@@ -359,8 +388,9 @@ export function ProposalPanel({
               onEditedText={setEditedText}
               onCancelEdit={() => setEditingId(null)}
               onApplyEdited={() => {
-                void act.doApply(p, editedText)
-                setEditingId(null)
+                void act.doApply(p, editedText).then((ok) => {
+                  if (ok) setEditingId(null)
+                })
               }}
             />
           ))}

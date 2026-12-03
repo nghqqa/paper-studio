@@ -30,8 +30,11 @@ export function WordWorkbench({ pid }: { pid: string }) {
 function WordSession({ pid }: { pid: string }) {
   const { tr, locale } = useI18n()
   const title = useStudio((s) => s.project?.title ?? pid)
+  const projectRole = useStudio((s) => s.project?.role ?? null)
   const openCollabCenter = useStudio((s) => s.openCollabCenter)
   const canManage = useStudio(selectCanManage)
+  const roleCanEdit = projectRole == null || projectRole === 'owner' || projectRole === 'agent' || projectRole === 'editor'
+  const roleCanReview = roleCanEdit || projectRole === 'reviewer'
   const host = useRef<HTMLDivElement>(null)
   const editor = useRef<OnlyOfficeEditor | null>(null)
   const editSequence = useRef(0)
@@ -47,6 +50,8 @@ function WordSession({ pid }: { pid: string }) {
   const [state, setState] = useState<WordState | null>(null)
   const [canEdit, setCanEdit] = useState(false)
   const [canSave, setCanSave] = useState(false)
+  const [canComment, setCanComment] = useState(false)
+  const [canResolveComments, setCanResolveComments] = useState(false)
   const [canDownload, setCanDownload] = useState(false)
   const [hasChanges, setHasChanges] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -180,7 +185,7 @@ function WordSession({ pid }: { pid: string }) {
     let readyTimer: number | undefined
     let instance: OnlyOfficeEditor | null = null
     setPhase('loading'); setEditorMounted(false); setError(''); setActionError(''); setState(null)
-    setCanEdit(false); setCanSave(false); setCanDownload(false); setHasChanges(dirty.current); setBusy(false)
+    setCanEdit(false); setCanSave(false); setCanComment(false); setCanResolveComments(false); setCanDownload(false); setHasChanges(dirty.current); setBusy(false)
     // 重试加载同一稿件时仍保留待确认标记，不能把重连当成一次成功保存。
     editorPending.current = false
     const fail = (e: unknown) => {
@@ -198,8 +203,12 @@ function WordSession({ pid }: { pid: string }) {
         setState(initial)
         const permissions = reply.config.document?.permissions
         const editable = reply.config.editorConfig?.mode !== 'view' && permissions?.edit !== false
+        const reviewable = editable || permissions?.review === true
+        const commentable = permissions?.comment !== false
         setCanEdit(editable)
-        setCanSave(editable || permissions?.review === true)
+        setCanSave(reviewable)
+        setCanComment(commentable)
+        setCanResolveComments(reviewable)
         setCanDownload(permissions?.download !== false)
         const api = await loadOnlyOffice(reply.document_server_url)
         if (!alive || !mount) return
@@ -455,7 +464,7 @@ function WordSession({ pid }: { pid: string }) {
         <Button variant={sidePanel === 'proposals' ? 'default' : 'outline'} size="sm" onClick={() => setSidePanel((v) => (v === 'proposals' ? null : 'proposals'))} aria-expanded={sidePanel === 'proposals'} data-testid="word-proposals-toggle"><Sparkles aria-hidden /> {tr('论文助手', 'Assistant')}</Button>
         <Button variant={sidePanel === 'preflight' ? 'default' : 'outline'} size="sm" disabled={phase !== 'ready' || busy} onClick={() => setSidePanel((v) => (v === 'preflight' ? null : 'preflight'))} aria-expanded={sidePanel === 'preflight'} data-testid="word-preflight-toggle"><ShieldCheck aria-hidden /> {tr('投稿检查', 'Preflight')}</Button>
         <Button variant={sidePanel === 'rebuttal' ? 'default' : 'outline'} size="sm" disabled={phase !== 'ready' || busy} onClick={() => setSidePanel((v) => (v === 'rebuttal' ? null : 'rebuttal'))} aria-expanded={sidePanel === 'rebuttal'} data-testid="word-rebuttal-toggle"><MessageSquareQuote aria-hidden /> {tr('回复信', 'Rebuttal')}</Button>
-        <Button variant={sidePanel === 'comments' ? 'default' : 'outline'} size="sm" disabled={phase !== 'ready' || busy} onClick={() => setSidePanel((v) => (v === 'comments' ? null : 'comments'))} aria-expanded={sidePanel === 'comments'} data-testid="word-comments-toggle"><MessageSquareText aria-hidden /> {tr('批注', 'Comments')}</Button>
+        <Button variant={sidePanel === 'comments' ? 'default' : 'outline'} size="sm" disabled={phase === 'loading' || busy} onClick={() => setSidePanel((v) => (v === 'comments' ? null : 'comments'))} aria-expanded={sidePanel === 'comments'} data-testid="word-comments-toggle"><MessageSquareText aria-hidden /> {tr('批注', 'Comments')}</Button>
       </header>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-border bg-panel px-3 py-1.5 text-xs text-fg-muted" role="status" aria-live="polite">
         <span>{busy ? tr('正在等待保存确认…', 'Waiting for save confirmation…') : hasChanges ? tr('有修改待确认保存', 'Unsaved changes pending') : state?.saving ? tr('文档服务正在回传文件…', 'Document server saving…') : state ? tr(`已保存版本 ${state.version}`, `Saved version ${state.version}`) : tr('正在读取文档…', 'Loading document…')}</span>
@@ -497,11 +506,14 @@ function WordSession({ pid }: { pid: string }) {
             )
           )}
         </div>
-        {phase === 'ready' && sidePanel && (
+        {(phase === 'ready' || sidePanel === 'comments') && sidePanel && (
           <WordSidePanels
             pid={pid}
             docKey={docKey}
-            canEdit={canEdit}
+            canEdit={phase === 'ready' ? canEdit : roleCanEdit}
+            canComment={phase === 'ready' ? canComment : true}
+            canResolveComments={phase === 'ready' ? canResolveComments : roleCanReview}
+            canPromoteRebuttal={phase === 'ready' ? canEdit : roleCanEdit}
             saving={Boolean(state?.saving)}
             stateSha={state?.sha ?? null}
             stateVersion={state?.version ?? null}
@@ -543,7 +555,7 @@ function WordSession({ pid }: { pid: string }) {
             )}
           </div>
           <p className="my-2 text-xs text-fg-muted">{tr('每次文件回传后记录版本。历史版本不包含尚未回传的修改，下载不会覆盖当前稿件，也不代表本次修改已保存；支持里程碑标签、文本对比与非破坏式恢复。', 'Recorded each time the server receives a saved copy. Past versions exclude unsynced edits; downloading does not overwrite your draft. Supports milestone labels, text diff, and non-destructive restore.')}</p>
-          {canSave && <div className="space-y-1 border-b border-border pb-2">
+          {canEdit && <div className="space-y-1 border-b border-border pb-2">
             <Button size="xs" variant="outline" disabled={busy || uploading} onClick={() => uploadInput.current?.click()} data-testid="word-upload-version">
               <Upload aria-hidden /> {uploading ? tr('正在上传…', 'Uploading…') : tr('上传本地修改稿（.docx）', 'Upload Local Revision (.docx)')}
             </Button>

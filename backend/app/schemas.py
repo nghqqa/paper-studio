@@ -44,6 +44,8 @@ class PublicShareLinkIn(BaseModel):
 class Confirmation(BaseModel):
     version: int
     sha: str
+    build_id: str | None = None
+    source_digest: str | None = None
     name: str
     note: str | None = None
     confirmed_at: float
@@ -56,6 +58,12 @@ class PublicShareMeta(BaseModel):
     status: CaseStatus
     version: int
     sha: str
+    build_id: str | None = None
+    source_digest: str = ""
+    latest_version: int = 0
+    latest_sha: str = ""
+    latest_needs_build: bool = False
+    review_is_stale: bool = False
     scope: PublicShareScope
     baseline: PublicShareBaseline = "original"
     pending_revisions: int = 0
@@ -85,6 +93,10 @@ class PublicCommentIn(BaseModel):
 class PublicConfirmIn(BaseModel):
     name: str = Field(min_length=1, max_length=64)
     note: str | None = Field(default=None, max_length=2000)
+    version: int | None = None
+    sha: str | None = Field(default=None, max_length=64)
+    build_id: str | None = Field(default=None, max_length=80)
+    source_digest: str | None = Field(default=None, max_length=64)
 
 
 # ---------- 机构审计 / 设置 / AI 用量 ----------

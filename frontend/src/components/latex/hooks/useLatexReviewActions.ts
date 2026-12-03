@@ -22,7 +22,7 @@ export function useLatexReviewActions({
   ctrl: SaveBuildController
   active: string | null
   canEdit: boolean
-  openFile: (rel: string) => Promise<void>
+  openFile: (rel: string) => Promise<unknown>
   refreshBuilds: () => Promise<{ builds: LatexBuildInfo[]; latest_ok_build_id: string | null } | null>
   setPreviewBuildId: (id: string | null) => void
   setPreviewIsOld: (old: boolean) => void
@@ -60,17 +60,6 @@ export function useLatexReviewActions({
       const file = diag.file.replace(/^\.\//, '')
       try {
         if (file !== active) {
-          if (
-            ctrl.isDirty() &&
-            !window.confirm(
-              tr(
-                '切换到错误所在文件会放弃当前未保存修改，继续？',
-                'Switching to the file with the error will discard unsaved changes. Continue?',
-              ),
-            )
-          ) {
-            return
-          }
           await openFile(file)
           await new Promise((r) => setTimeout(r, 150))
         }

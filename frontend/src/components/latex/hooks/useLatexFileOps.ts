@@ -16,7 +16,7 @@ export function useLatexFileOps({
   pid: string
   active: string | null
   files: LatexFileInfo[]
-  openFile: (rel: string) => Promise<void>
+  openFile: (rel: string) => Promise<unknown>
   switchFile: (rel: string) => void
   reloadFiles: () => Promise<void>
   refreshIndex: () => void

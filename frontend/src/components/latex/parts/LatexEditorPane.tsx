@@ -53,6 +53,7 @@ function useGlobalDark(): boolean {
 export function LatexEditorPane({
   pid,
   active,
+  fileLoading = false,
   openTabs = [],
   files,
   docStats,
@@ -81,6 +82,7 @@ export function LatexEditorPane({
 }: {
   pid: string
   active: string | null
+  fileLoading?: boolean
   openTabs?: string[]
   files: LatexFileInfo[]
   docStats: { cjk: number; words: number; lines: number } | null
@@ -139,13 +141,13 @@ export function LatexEditorPane({
   const existingPaths = useMemo(() => new Set(files.map((f) => f.path)), [files])
 
   const openImageModalWith = (img: File | null) => {
-    if (!canEdit || !active) return
+    if (!canEdit || !active || fileLoading) return
     setPasteFile(img)
     setPasteOpen(true)
   }
 
   const onEditorPaste = (e: ClipboardEvent<HTMLDivElement>) => {
-    if (!canEdit || !active) return
+    if (!canEdit || !active || fileLoading) return
     const items = Array.from(e.clipboardData?.files ?? [])
     const img = items.find((f) => f.type.startsWith('image/'))
     if (img) {
@@ -155,7 +157,7 @@ export function LatexEditorPane({
   }
 
   const onEditorDrop = (e: DragEvent<HTMLDivElement>) => {
-    if (!canEdit || !active) return
+    if (!canEdit || !active || fileLoading) return
     const items = Array.from(e.dataTransfer?.files ?? [])
     const img = items.find((f) => f.type.startsWith('image/') || /\.(png|jpe?g|webp|svg|pdf)$/i.test(f.name))
     if (img) {
@@ -167,7 +169,7 @@ export function LatexEditorPane({
   return (
     <section aria-label={tr('源码编辑', 'Source Editor')} className="flex h-full min-h-0 min-w-0 flex-col" data-testid="latex-editor">
       <div className="flex min-h-8 shrink-0 flex-wrap items-center gap-2 border-b border-line px-2 py-1 text-xs text-fg-muted">
-        <span className="truncate">{active ?? tr('未打开文件', 'No file open')}</span>
+        <span className="min-w-0 truncate">{active ?? (fileLoading ? tr('正在加载文件…', 'Loading file…') : tr('未打开文件', 'No file open'))}</span>
         {docStats && (
           <span className="shrink-0 tabular-nums text-2xs text-fg-muted" title={tr('当前文件中文字符 / 英文词数 / 行数', 'CJK chars / English words / Lines in current file')} data-testid="latex-doc-stats">
             {tr(`${docStats.cjk} 字 · ${docStats.words} 词 · ${docStats.lines} 行`, `${docStats.cjk} CJK · ${docStats.words} words · ${docStats.lines} lines`)}
@@ -182,19 +184,23 @@ export function LatexEditorPane({
             {tr(`全文 ${wholeDocStats.cjk} 字 · ${wholeDocStats.words} 词`, `Total ${wholeDocStats.cjk} CJK · ${wholeDocStats.words} words`)}
           </span>
         )}
-        <span className="ml-auto shrink-0" data-testid="latex-edit-state">
-          {canEdit
-            ? saving
-              ? tr('保存中…', 'Saving…')
-              : dirty
-                ? draftRestored
-                  ? tr('草稿已恢复（自动保存暂停）', 'Draft restored (auto-save paused)')
-                  : permLost
-                    ? tr('未保存（无写入权限，已暂停自动保存）', 'Unsaved (read-only, auto-save paused)')
-                    : tr('未保存（停顿后自动保存）', 'Unsaved (auto-saves on pause)')
-                : tr('已保存', 'Saved')
-            : tr('只读访问（可批注）', 'Read-only (comments enabled)')}
-          {!autoBuild && canEdit && !building && tr(' · 编译需手动', ' · Manual build')}
+        <span className="ml-auto min-w-0 max-w-full truncate" data-testid="latex-edit-state">
+          {fileLoading
+            ? tr('加载中…', 'Loading…')
+            : !active
+              ? tr('未打开文件', 'No file open')
+              : canEdit
+                ? saving
+                  ? tr('保存中…', 'Saving…')
+                  : dirty
+                    ? draftRestored
+                      ? tr('草稿已恢复（自动保存暂停）', 'Draft restored (auto-save paused)')
+                      : permLost
+                        ? tr('未保存（无写入权限，已暂停自动保存）', 'Unsaved (read-only, auto-save paused)')
+                        : tr('未保存（停顿后自动保存）', 'Unsaved (auto-saves on pause)')
+                    : tr('已保存', 'Saved')
+                : tr('只读访问（可批注）', 'Read-only (comments enabled)')}
+          {!fileLoading && active && !autoBuild && canEdit && !building && tr(' · 编译需手动', ' · Manual build')}
           {!storageOk && tr(' · 本地恢复不可用', ' · Local draft unavailable')}
         </span>
         <button
@@ -210,7 +216,7 @@ export function LatexEditorPane({
         <button
           type="button"
           className="shrink-0 rounded px-1.5 py-0.5 text-xs text-fg-muted transition-colors hover:bg-hover hover:text-fg disabled:opacity-50"
-          disabled={!active}
+          disabled={!active || fileLoading}
           title={tr('当前文件查找与替换（Ctrl+F / Ctrl+H）', 'Find & replace in file (Ctrl+F / Ctrl+H)')}
           onClick={() => {
             if (viewRef.current) openSearchPanel(viewRef.current)
@@ -225,7 +231,7 @@ export function LatexEditorPane({
             'shrink-0 rounded px-1.5 py-0.5 text-xs transition-colors disabled:opacity-50',
             symbolsOpen ? 'bg-primary-soft text-primary' : 'text-fg-muted hover:bg-hover hover:text-fg',
           )}
-          disabled={!canEdit}
+          disabled={!canEdit || !active || fileLoading}
           title={tr('符号面板（点击插入到光标处）', 'Symbol palette (click to insert)')}
           onClick={onToggleSymbols}
           data-testid="latex-symbols-toggle"
@@ -236,7 +242,7 @@ export function LatexEditorPane({
         <button
           type="button"
           className="shrink-0 rounded px-1.5 py-0.5 text-xs text-fg-muted transition-colors hover:bg-hover hover:text-fg disabled:opacity-50"
-          disabled={!canEdit || !active}
+          disabled={!canEdit || !active || fileLoading}
           title={tr('上传或粘贴截图至 figures/ 并插入 figure 环境（亦支持 Ctrl+V / 拖放图片）', 'Upload or paste screenshot to figures/ and insert figure (also Ctrl+V / drag & drop)')}
           onClick={() => openImageModalWith(null)}
           data-testid="latex-insert-image-btn"
@@ -247,7 +253,7 @@ export function LatexEditorPane({
         <button
           type="button"
           className="shrink-0 rounded px-1.5 py-0.5 text-xs text-fg-muted transition-colors hover:bg-hover hover:text-fg disabled:opacity-50"
-          disabled={!canEdit || !active}
+          disabled={!canEdit || !active || fileLoading}
           title={tr('CSV / Excel 转 LaTeX booktabs 三线表', 'CSV / Excel to LaTeX booktabs table')}
           onClick={() => setTableOpen(true)}
           data-testid="latex-table-gen-toggle"
@@ -261,7 +267,7 @@ export function LatexEditorPane({
             'shrink-0 rounded px-1.5 py-0.5 text-xs transition-colors disabled:opacity-50',
             snippetsOpen ? 'bg-primary-soft text-primary' : 'text-fg-muted hover:bg-hover hover:text-fg',
           )}
-          disabled={!canEdit || !active}
+          disabled={!canEdit || !active || fileLoading}
           title={tr('从个人片段库快速插入 LaTeX 模板代码', 'Insert reusable LaTeX snippets')}
           onClick={toggleSnippets}
           data-testid="latex-snippets-toggle"
@@ -272,7 +278,7 @@ export function LatexEditorPane({
         <button
           type="button"
           className="shrink-0 rounded px-1.5 py-0.5 text-xs text-fg-muted transition-colors hover:bg-hover hover:text-fg disabled:opacity-50"
-          disabled={!hasPreviewBuild || building || !active}
+          disabled={!hasPreviewBuild || building || !active || fileLoading}
           title={tr('在 PDF 中定位当前行（SyncTeX 正向）', 'Locate current line in PDF (SyncTeX)')}
           onClick={onLocateInPdf}
           data-testid="latex-locate-pdf"
@@ -396,12 +402,14 @@ export function LatexEditorPane({
         </div>
       )}
       <div
-        className={cn('min-h-0 flex-1', editorDark ? 'latex-editor-dark' : 'latex-editor-light')}
+        className={cn('min-h-0 flex-1', editorDark ? 'latex-editor-dark' : 'latex-editor-light', fileLoading && 'opacity-70')}
         onPaste={onEditorPaste}
         onDragOver={(e) => {
-          if (canEdit && active && e.dataTransfer?.types?.includes('Files')) e.preventDefault()
+          if (canEdit && active && !fileLoading && e.dataTransfer?.types?.includes('Files')) e.preventDefault()
         }}
         onDrop={onEditorDrop}
+        aria-busy={fileLoading || undefined}
+        data-loading={fileLoading ? 'true' : 'false'}
         data-testid="latex-cm-host"
       >
         <CodeMirrorHost

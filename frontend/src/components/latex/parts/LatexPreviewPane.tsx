@@ -22,6 +22,7 @@ export function LatexPreviewPane({
   title,
   engine,
   building,
+  canceling = false,
   dirty,
   outcome,
   latest,
@@ -47,6 +48,7 @@ export function LatexPreviewPane({
   title: string
   engine: string
   building: boolean
+  canceling?: boolean
   dirty: boolean
   outcome: LatexBuildOutcome | null
   latest: LatexBuildInfo | undefined
@@ -79,7 +81,7 @@ export function LatexPreviewPane({
         {building ? (
           <>
             <RefreshCw aria-hidden className="size-3.5 animate-spin" />
-            <span>{tr('编译中…', 'Building…')}</span>
+            <span>{canceling ? tr('取消中…', 'Canceling…') : tr('编译中…', 'Building…')}</span>
           </>
         ) : (
           <>
@@ -118,7 +120,7 @@ export function LatexPreviewPane({
                 value={wordProfile}
                 onChange={(e) => onSelectWordProfile(e.target.value as WordExportProfile)}
                 disabled={wordExporting}
-                className="rounded border border-line bg-surface px-1.5 py-0.5 text-xs text-fg-muted hover:text-fg focus:outline-none"
+                className="max-w-full rounded border border-line bg-surface px-1.5 py-0.5 text-xs text-fg-muted hover:text-fg focus:outline-none"
                 title={tr('选择 Word 导出版式', 'Select Word export layout')}
                 data-testid="latex-word-profile"
               >

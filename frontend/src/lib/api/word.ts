@@ -43,7 +43,7 @@ export interface WordState {
 export interface WordEditorConfig {
   document_server_url: string
   config: {
-    document?: { permissions?: { edit?: boolean; review?: boolean; download?: boolean }; [key: string]: unknown }
+    document?: { permissions?: { edit?: boolean; review?: boolean; comment?: boolean; download?: boolean }; [key: string]: unknown }
     editorConfig?: { mode?: string; [key: string]: unknown }
     [key: string]: unknown
   }

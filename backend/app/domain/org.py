@@ -146,10 +146,13 @@ def _clean_provider(provider_in, saved: AiProvider | None) -> dict:
     api_key 留空或传 __SAVED__ 表示沿用已存密钥——没有已存密钥（首次配置 / 刚清除）时 422，
     绝不写入 api_key="" 的半残配置。任一条不满足都不落盘（调用方在校验通过后才 save）。
     """
+    from app.ai.client import normalize_openai_base_url
+
     data = provider_in.model_dump()
-    base_url = (data.get("base_url") or "").strip()
-    if not base_url.lower().startswith(("http://", "https://")):
-        raise kind_error("validation", "接口地址必须以 http:// 或 https:// 开头")
+    try:
+        base_url = normalize_openai_base_url(data.get("base_url") or "")
+    except ValueError as e:
+        raise kind_error("validation", str(e)) from None
     model_interactive = (data.get("model_interactive") or "").strip()
     if not model_interactive:
         raise kind_error("validation", "日常任务模型不能为空")
@@ -159,7 +162,7 @@ def _clean_provider(provider_in, saved: AiProvider | None) -> dict:
         if not api_key:
             raise kind_error("validation", "API Key 不能为空（首次配置必填；已配置时留空表示保留原值）")
     return {
-        "base_url": base_url.rstrip("/"),
+        "base_url": base_url,
         "api_key": api_key,
         "model_interactive": model_interactive,
         "model_heavy": (data.get("model_heavy") or "").strip(),

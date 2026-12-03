@@ -18,6 +18,9 @@ interface Props {
   pid: string
   docKey: string | null
   canEdit: boolean
+  canComment?: boolean
+  canResolveComments?: boolean
+  canPromoteRebuttal?: boolean
   saving: boolean
   stateSha: string | null
   stateVersion: number | null
@@ -31,6 +34,9 @@ export function WordSidePanels({
   pid,
   docKey: docKeyProp,
   canEdit,
+  canComment = canEdit,
+  canResolveComments = canEdit,
+  canPromoteRebuttal = canEdit,
   saving,
   stateSha,
   stateVersion,
@@ -173,7 +179,15 @@ export function WordSidePanels({
         </div>
       )}
 
-      {open === 'comments' && <WordCommentsPanel pid={pid} canEdit={canEdit} />}
+      {open === 'comments' && (
+        <WordCommentsPanel
+          pid={pid}
+          canEdit={canEdit}
+          canComment={canComment}
+          canResolve={canResolveComments}
+          canPromoteRebuttal={canPromoteRebuttal}
+        />
+      )}
 
       {open === 'proposals' && (
         <ProposalPanel
@@ -185,9 +199,11 @@ export function WordSidePanels({
           mode="word"
           hideSectionOption
           getSelection={br.getWordSelection}
+          captureCursorAnchor={br.captureWordCursorAnchor}
           selectionChars={br.selection.trim().length}
-          applyProposal={br.applyWordProposal}
-          revertProposal={br.revertWordProposal}
+          applyProposal={canEdit ? br.applyWordProposal : async () => ({ ok: false, reason: 'readonly' as const })}
+          revertProposal={canEdit ? br.revertWordProposal : async () => ({ ok: false, reason: 'readonly' as const })}
+          onOpenFile={undefined}
           locateProposal={() => {}}
           headerNote={tr(
             `Word 采纳为「原文全文精确检索 + 纯文本替换」（与采纳时的选区无关；保留段落样式，字符级格式不保留）；原文变化/多处命中/跨段一律阻断。${br.selection.trim() ? `已捕获选区 ${br.selection.trim().length} 字。` : '在左侧正文选中文字后生成。'}`,

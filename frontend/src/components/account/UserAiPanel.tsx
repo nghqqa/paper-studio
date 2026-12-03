@@ -160,7 +160,12 @@ export function UserAiPanel() {
               data-testid="user-ai-base-url"
             />
           </FieldControl>
-          <FieldDescription>{tr('OpenAI 兼容服务的根地址（到 /v1）。', 'Root URL of your OpenAI-compatible service (ending in /v1).')}</FieldDescription>
+          <FieldDescription>
+            {tr(
+              '支持主机根地址、以 /v1 结尾的地址，或带反向代理路径前缀（如 https://proxy.example.com/openai 或 …/openai/v1）；保存与请求时会自动规范为单个 /v1。',
+              'Accepts a host root, a URL ending in /v1, or a reverse-proxy path prefix (e.g., https://proxy.example.com/openai or …/openai/v1); automatically normalized to a single /v1.',
+            )}
+          </FieldDescription>
         </Field>
         <Field>
           <FieldLabel>API Key</FieldLabel>

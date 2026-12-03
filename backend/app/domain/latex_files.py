@@ -14,7 +14,7 @@ import io
 import os
 import zipfile
 
-from app import config
+from app import atomic, config
 from app.domain import latex_build
 from app.domain.latex_import import (
     ARCHIVE_EXTS,
@@ -35,44 +35,38 @@ def ext_allowed(name: str) -> bool:
 
 def create_text_file(project, rel: str, content: str = "") -> str:
     p = latex_build.resolve_source_path(project, rel)
-    if os.path.exists(p):
-        raise ProjectError(f"已存在同名文件：{rel}", 409)
-    ext = os.path.splitext(p)[1].lower()
-    if ext not in LATEX_TEXT_EXTS:
-        raise ProjectError(f"新建仅支持文本类型（{', '.join(LATEX_TEXT_EXTS)}）", 415)
-    os.makedirs(os.path.dirname(p) or p, exist_ok=True)
-    tmp = p + ".newtmp"
-    with open(tmp, "w", encoding="utf-8", newline="") as f:
-        f.write(content)
-    os.replace(tmp, p)
+    lock_name = latex_build._source_file_lock_name(project, p)
+    with atomic.studio_lock(project.dir, lock_name):
+        if os.path.exists(p):
+            raise ProjectError(f"已存在同名文件：{rel}", 409)
+        ext = os.path.splitext(p)[1].lower()
+        if ext not in LATEX_TEXT_EXTS:
+            raise ProjectError(f"新建仅支持文本类型（{', '.join(LATEX_TEXT_EXTS)}）", 415)
+        atomic.write_text(p, content, newline="")
     return rel
 
 
 def upload_file(project, rel: str, data: bytes, overwrite: bool = False) -> str:
     p = latex_build.resolve_source_path(project, rel)
-    if os.path.exists(p) and not overwrite:
-        raise ProjectError(f"已存在同名文件：{rel}（重传同名请先在编辑器中修改，或更换文件名）", 409)
     if len(data) > UPLOAD_MAX_BYTES:
         raise ProjectError("单个文件超过 25MB 上限", 413)
     low = rel.lower()
-    if low.endswith(BINARY_EXTS):
-        os.makedirs(os.path.dirname(p) or p, exist_ok=True)
-        tmp = p + ".newtmp"
-        with open(tmp, "wb") as f:
-            f.write(data)
-        os.replace(tmp, p)
-        return rel
-    if not low.endswith(LATEX_TEXT_EXTS):
+    if not low.endswith(BINARY_EXTS) and not low.endswith(LATEX_TEXT_EXTS):
         raise ProjectError(f"不支持的文件类型：{rel}", 415)
-    try:
-        text = data.decode("utf-8")
-    except UnicodeDecodeError as e:
-        raise ProjectError("文本文件必须是 UTF-8 编码", 422) from e
-    os.makedirs(os.path.dirname(p) or p, exist_ok=True)
-    tmp = p + ".newtmp"
-    with open(tmp, "w", encoding="utf-8", newline="") as f:
-        f.write(text)
-    os.replace(tmp, p)
+    text: str | None = None
+    if not low.endswith(BINARY_EXTS):
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError as e:
+            raise ProjectError("文本文件必须是 UTF-8 编码", 422) from e
+    lock_name = latex_build._source_file_lock_name(project, p)
+    with atomic.studio_lock(project.dir, lock_name):
+        if os.path.exists(p) and not overwrite:
+            raise ProjectError(f"已存在同名文件：{rel}（重传同名请先在编辑器中修改，或更换文件名）", 409)
+        if text is None:
+            atomic.write_bytes(p, data)
+        else:
+            atomic.write_text(p, text, newline="")
     return rel
 
 

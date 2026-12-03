@@ -37,9 +37,18 @@ export function useLatexSession({
   const initialBuild = useRef<string | null>(null)
   const onFileLoadedRef = useRef(onFileLoaded)
   onFileLoadedRef.current = onFileLoaded
+  const mainRef = useRef(main)
+  mainRef.current = main
+  const canEditRef = useRef(canEdit)
+  canEditRef.current = canEdit
+  const userScopeRef = useRef(userScope)
+  userScopeRef.current = userScope
+  const openSeqRef = useRef(0)
+  const editEpochRef = useRef(0)
 
   const [files, setFiles] = useState<LatexFileInfo[]>([])
   const [active, setActive] = useState<string | null>(null)
+  const [fileLoading, setFileLoading] = useState(true)
   const [openTabs, setOpenTabs] = useState<string[]>(() => {
     try {
       const raw = window.sessionStorage.getItem(`paper-latex-tabs:${pid}`)
@@ -68,6 +77,7 @@ export function useLatexSession({
   const openTabsRef = useRef(openTabs)
   openTabsRef.current = openTabs
   const draftWriteTimer = useRef<number | undefined>(undefined)
+  const pendingDraftRef = useRef<{ path: string; content: string; serverSha: string | null } | null>(null)
 
   const draftStore = useMemo((): DraftStore => {
     let storage: Storage | null = null
@@ -175,6 +185,11 @@ export function useLatexSession({
           setOutcome(out)
           return { buildId: out.build_id, status: out.status, durationMs: out.duration_ms }
         },
+        cancelBuild: () => latexApi.cancelBuild(pid),
+        isCancelNoOp: (e) => {
+          const anyErr = e as { status?: number; response?: { status?: number } }
+          return errorKind(e) === 'job_busy' || anyErr?.status === 409 || anyErr?.response?.status === 409
+        },
         isConflict: (e) => errorKind(e) === 'stale',
         isForbidden: (e) => {
           const anyErr = e as { status?: number; response?: { status?: number } }
@@ -201,11 +216,29 @@ export function useLatexSession({
         },
       },
       {
-        onSaved: (path, _sha, contentAtSend) => {
-          if (ctrl.getContent() === contentAtSend) {
-            draftStore.removeDraft(userScope, pid, path)
+        onSaved: (path, _sha, contentAtSend, isActive) => {
+          const scope = userScopeRef.current
+          if (isActive) {
+            if (ctrl.getContent() === contentAtSend) {
+              draftStore.removeDraft(scope, pid, path)
+            }
+          } else {
+            const existing = draftStore.loadDraft(scope, pid, path)
+            if (existing && existing.content === contentAtSend) {
+              draftStore.removeDraft(scope, pid, path)
+            }
           }
           refreshIndex()
+        },
+        onSaveError: (path, contentAtSend, baseSha) => {
+          const scope = userScopeRef.current
+          const existing = draftStore.loadDraft(scope, pid, path)
+          // 若当前仍是该文件则以最新本地内容落盘（覆盖防抖延迟）；否则至少保留失败时的草稿
+          if (ctrl.getPath() === path) {
+            draftStore.saveDraft(scope, pid, path, ctrl.getContent(), baseSha)
+          } else if (!existing) {
+            draftStore.saveDraft(scope, pid, path, contentAtSend, baseSha)
+          }
         },
       },
       engine,
@@ -213,17 +246,44 @@ export function useLatexSession({
   }
   const ctrl = ctrlRef.current
 
+  const flushCurrentDraft = useCallback(() => {
+    if (draftWriteTimer.current) {
+      window.clearTimeout(draftWriteTimer.current)
+      draftWriteTimer.current = undefined
+    }
+    const scope = userScopeRef.current
+    const curPath = ctrl.getPath()
+    const curSnap = ctrl.snapshot()
+    if (curPath && (curSnap.dirty || curSnap.conflict)) {
+      draftStore.saveDraft(scope, pid, curPath, ctrl.getContent(), curSnap.savedSha)
+      pendingDraftRef.current = null
+      return
+    }
+    const pending = pendingDraftRef.current
+    if (pending) {
+      draftStore.saveDraft(scope, pid, pending.path, pending.content, pending.serverSha)
+      pendingDraftRef.current = null
+    }
+  }, [ctrl, draftStore, pid])
+
   useEffect(() => {
     const orig = ctrl.edit.bind(ctrl)
     ctrl.edit = (content: string) => {
       const p = ctrl.getPath()
-      if (p) draftStore.markEdited(userScope, pid, p)
+      if (!p) return
+      const baseSha = ctrl.snapshot().savedSha
+      editEpochRef.current += 1
+      draftStore.markEdited(userScope, pid, p)
       orig(content)
+      pendingDraftRef.current = { path: p, content, serverSha: baseSha }
       if (draftWriteTimer.current) window.clearTimeout(draftWriteTimer.current)
       draftWriteTimer.current = window.setTimeout(() => {
         draftWriteTimer.current = undefined
-        const pp = ctrl.getPath()
-        if (pp) draftStore.saveDraft(userScope, pid, pp, ctrl.getContent(), null)
+        const snapDraft = pendingDraftRef.current
+        if (snapDraft && snapDraft.path === p) {
+          draftStore.saveDraft(userScope, pid, snapDraft.path, snapDraft.content, snapDraft.serverSha)
+          pendingDraftRef.current = null
+        }
       }, 600)
     }
     return () => {
@@ -246,7 +306,7 @@ export function useLatexSession({
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault()
-        if (!canEdit) return
+        if (!canEdit || !ctrl.getPath()) return
         const s = ctrl.snapshot()
         if (s.dirty && !s.saving && !s.conflict) ctrl.saveNow()
       }
@@ -291,31 +351,53 @@ export function useLatexSession({
     [pid],
   )
 
+  const checkDraftRef = useRef(checkDraftAfterOpen)
+  checkDraftRef.current = checkDraftAfterOpen
+
   const openFile = useCallback(
-    async (rel: string) => {
+    async (rel: string, opts?: { force?: boolean; discardDraft?: boolean }): Promise<boolean> => {
+      const curPath = ctrl.getPath()
+      // 跨文件切换（或非显式丢弃的重载）：立刻同步冲刷当前文件未保存草稿，避免防抖窗口内跳走丢稿
+      if (!opts?.discardDraft && curPath && (curPath !== rel || !opts?.force)) {
+        flushCurrentDraft()
+      } else if (draftWriteTimer.current) {
+        window.clearTimeout(draftWriteTimer.current)
+        draftWriteTimer.current = undefined
+        pendingDraftRef.current = null
+      }
+      const seq = ++openSeqRef.current
+      const startEditEpoch = editEpochRef.current
+      setFileLoading(true)
       try {
         const read = await latexApi.read(pid, rel)
+        // 丢弃过期或期间用户已编辑的迟到响应，避免覆盖用户输入
+        if (seq !== openSeqRef.current) return false
+        if (editEpochRef.current !== startEditEpoch) return false
+        if (!opts?.force && ctrl.getPath() === rel && ctrl.isDirty()) return true
         ctrl.open(rel, read.content, read.sha)
         onFileLoadedRef.current?.(rel, read.content)
         setActive(rel)
         trackTab(rel)
         setReloadTick((t) => t + 1)
         setDraftRestored(false)
-        checkDraftAfterOpen(rel, read.content, () => false)
+        checkDraftRef.current(rel, read.content, () => seq !== openSeqRef.current)
+        return true
       } catch (e) {
-        setLoadErr(errText(e))
+        if (seq === openSeqRef.current) setLoadErr(errText(e))
+        return false
+      } finally {
+        if (seq === openSeqRef.current) setFileLoading(false)
       }
     },
-    [pid, ctrl, checkDraftAfterOpen, trackTab],
+    [pid, ctrl, trackTab, flushCurrentDraft],
   )
 
   const switchFile = useCallback(
     (rel: string) => {
       if (rel === active) return
-      if (ctrl.isDirty() && !window.confirm(tr('当前文件有未保存修改，放弃并切换？', 'Current file has unsaved changes. Discard and switch?'))) return
       void openFile(rel)
     },
-    [active, ctrl, openFile],
+    [active, openFile],
   )
 
   useEffect(() => {
@@ -335,7 +417,9 @@ export function useLatexSession({
 
   const closeTab = useCallback(
     (rel: string) => {
-      if (rel === active && ctrl.isDirty() && !window.confirm(tr('当前文件有未保存修改，放弃并关闭？', 'Current file has unsaved changes. Discard and close?'))) return
+      if (rel === active && ctrl.isDirty()) {
+        flushCurrentDraft()
+      }
       const prev = openTabsRef.current
       const idx = prev.indexOf(rel)
       const next = prev.filter((x) => x !== rel)
@@ -350,7 +434,7 @@ export function useLatexSession({
         void openFile(fallback)
       }
     },
-    [active, ctrl, openFile, pid],
+    [active, ctrl, flushCurrentDraft, openFile, pid],
   )
 
   const handleHistoryRestore = useCallback(
@@ -365,7 +449,7 @@ export function useLatexSession({
         (cur ? reply.files.find((f) => f.path === cur && f.editable) : null) ??
         reply.files.find((f) => f.path === main && f.editable) ??
         reply.files.find((f) => f.editable)
-      if (target) await openFile(target.path)
+      if (target) await openFile(target.path, { force: true, discardDraft: true })
       else setActive(null)
       void refreshBuilds()
       const deletedNote = r.deleted.length ? tr(`，删除 ${r.deleted.length} 个多余文件`, `, removed ${r.deleted.length} extra file(s)`) : ''
@@ -379,21 +463,30 @@ export function useLatexSession({
 
   useEffect(() => {
     let cancelled = false
+    const seq = ++openSeqRef.current
+    const startEditEpoch = editEpochRef.current
+    setFileLoading(true)
     void (async () => {
       try {
         const reply = await latexApi.files(pid)
-        if (cancelled) return
+        if (cancelled || seq !== openSeqRef.current) return
         setFiles(reply.files)
-        const first = reply.files.find((f) => f.path === main && f.editable) ?? reply.files.find((f) => f.editable)
+        const targetMain = mainRef.current
+        const first = reply.files.find((f) => f.path === targetMain && f.editable) ?? reply.files.find((f) => f.editable)
         if (first) {
           const read = await latexApi.read(pid, first.path)
-          if (cancelled) return
+          if (cancelled || seq !== openSeqRef.current) return
+          // 防止迟到的首次文件响应覆盖用户已切换或已修改的缓冲区
+          if (editEpochRef.current !== startEditEpoch || ctrl.isDirty() || ctrl.getPath() !== null) return
           ctrl.open(first.path, read.content, read.sha)
           onFileLoadedRef.current?.(first.path, read.content)
           setActive(first.path)
           trackTab(first.path)
           setReloadTick((t) => t + 1)
-          checkDraftAfterOpen(first.path, read.content, () => cancelled)
+          setFileLoading(false)
+          checkDraftRef.current(first.path, read.content, () => cancelled || seq !== openSeqRef.current)
+        } else {
+          setFileLoading(false)
         }
         const buildsReply = await refreshBuilds()
         if (!cancelled && buildsReply) {
@@ -405,22 +498,24 @@ export function useLatexSession({
             first &&
             !buildsReply.builds.length &&
             initialBuild.current !== pid &&
-            canEdit &&
-            !draftStore.loadDraft(userScope, pid, first.path)
+            canEditRef.current &&
+            !draftStore.loadDraft(userScopeRef.current, pid, first.path)
           ) {
             initialBuild.current = pid
             ctrl.buildNow()
           }
         }
       } catch (e) {
-        if (!cancelled) setLoadErr(errText(e))
+        if (!cancelled && seq === openSeqRef.current) setLoadErr(errText(e))
+      } finally {
+        if (!cancelled && seq === openSeqRef.current) setFileLoading(false)
       }
     })()
     return () => {
       cancelled = true
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pid, main, refreshBuilds, ctrl, checkDraftAfterOpen])
+  }, [pid, refreshBuilds, ctrl])
 
   const applyBuildSettings = useCallback(
     async (nextMain: string, nextEngine: string): Promise<void> => {
@@ -472,9 +567,12 @@ export function useLatexSession({
 
   const restoreDraftProposal = useCallback(() => {
     if (!draftProposal) return
+    openSeqRef.current += 1
+    editEpochRef.current += 1
     ctrl.restoreDraft(draftProposal.content)
     setDraftRestored(true)
     setDraftProposal(null)
+    setFileLoading(false)
     setReloadTick((t) => t + 1)
   }, [ctrl, draftProposal])
 
@@ -489,26 +587,26 @@ export function useLatexSession({
     const path = ctrl.getPath()
     if (!path) return
     draftStore.markDiscarded(userScope, pid, path)
-    draftStore.removeDraft(userScope, pid, path)
     setDraftRestored(false)
-    void openFile(path)
+    void openFile(path, { force: true, discardDraft: true })
   }, [ctrl, draftStore, openFile, pid, userScope])
 
   const reloadConflictFile = useCallback(async () => {
     const fresh = await ctrl.resolveReload()
     if (fresh && active) {
       draftStore.markDiscarded(userScope, pid, active)
-      draftStore.removeDraft(userScope, pid, active)
-      await openFile(active)
+      await openFile(active, { force: true, discardDraft: true })
     }
   }, [active, ctrl, draftStore, openFile, pid, userScope])
 
   const applyMergedConflict = useCallback(
     (targetFile: string, mergedContent: string, newSha: string) => {
       if (!targetFile || ctrl.getPath() !== targetFile) return
+      openSeqRef.current += 1
       ctrl.open(targetFile, mergedContent, newSha)
       draftStore.removeDraft(userScope, pid, targetFile)
       setDraftRestored(false)
+      setFileLoading(false)
       setReloadTick((t) => t + 1)
       refreshIndex()
     },
@@ -522,6 +620,7 @@ export function useLatexSession({
     ctrl,
     files,
     active,
+    fileLoading,
     openTabs,
     loadErr,
     setLoadErr,

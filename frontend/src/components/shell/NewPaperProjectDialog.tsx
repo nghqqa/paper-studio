@@ -63,7 +63,9 @@ export function NewPaperProjectDialog({ open, onOpenChange, onZipImport }: {
     setErr(null)
     setRegErr('')
     setBusy(false)
-    if (useStudio.getState().wordEditorEnabled === null) void useStudio.getState().fetchMeta()
+    const st = useStudio.getState()
+    if (st.wordEditorEnabled === null) void st.fetchMeta()
+    else void st.fetchMeta({ silent: true })
     let alive = true
     paperTemplatesApi.catalogue()
       .then((r) => {
@@ -80,10 +82,12 @@ export function NewPaperProjectDialog({ open, onOpenChange, onZipImport }: {
   useEffect(() => {
     if (!open || userPickedMode.current) return
     if (wordEditorEnabled === false || wordEditorReady === false) setMode('latex')
+    else if (wordEditorEnabled === true && wordEditorReady === true) setMode('word')
   }, [open, wordEditorEnabled, wordEditorReady])
 
   const activeMode = mode
   const wordAvailable = wordEditorEnabled === true && wordEditorReady === true
+  const wordKnownUnavailable = wordEditorEnabled === false || wordEditorReady === false
 
   async function create() {
     setBusy(true)
@@ -123,7 +127,10 @@ export function NewPaperProjectDialog({ open, onOpenChange, onZipImport }: {
 
         <Segmented
           options={[
-            { value: 'word', label: tr('Word 论文', 'Word Paper') },
+            {
+              value: 'word',
+              label: wordKnownUnavailable ? tr('Word 论文（不可用）', 'Word Paper (Unavailable)') : tr('Word 论文', 'Word Paper'),
+            },
             { value: 'latex', label: tr('LaTeX 论文', 'LaTeX Paper') },
           ]}
           value={activeMode}
@@ -135,6 +142,24 @@ export function NewPaperProjectDialog({ open, onOpenChange, onZipImport }: {
           size="md"
           data-testid="np-mode"
         />
+
+        {wordKnownUnavailable ? (
+          <p className="rounded-md border border-border bg-sunken px-3 py-2 text-xs text-fg-muted" role="status" data-testid="np-word-unavailable">
+            {activeMode === 'latex'
+              ? tr(
+                  '当前未检测到可用的 ONLYOFFICE 文档服务，Word 论文当前不可用，已默认进入 LaTeX 论文。如需启用 Word 编辑，请配置 ONLYOFFICE_JWT_SECRET 并使用 --profile word 启动服务。',
+                  'Word editing is currently unavailable (ONLYOFFICE Document Server is not configured or unreachable). Defaulted to LaTeX Paper. To enable Word mode, set ONLYOFFICE_JWT_SECRET and start with --profile word.',
+                )
+              : tr(
+                  'Word 编辑服务当前不可用。请配置 ONLYOFFICE_JWT_SECRET 并以 --profile word 启动 ONLYOFFICE 文档服务，然后重新打开此窗口。',
+                  'Word editor service is currently unavailable. Configure ONLYOFFICE_JWT_SECRET and start ONLYOFFICE Document Server with --profile word, then reopen this dialog.',
+                )}
+          </p>
+        ) : activeMode === 'word' && wordEditorEnabled === null ? (
+          <p className="rounded-md border border-border bg-sunken px-3 py-2 text-xs text-fg-muted" role="status" data-testid="np-word-unavailable">
+            {tr('正在检查 Word 编辑服务…', 'Checking Word editor service…')}
+          </p>
+        ) : null}
 
         {activeMode === 'latex' ? (
           <div className="space-y-3">
@@ -193,11 +218,6 @@ export function NewPaperProjectDialog({ open, onOpenChange, onZipImport }: {
               <Input id="np-word-title" value={title} onChange={(e) => setTitle(e.target.value)}
                 placeholder={tr('未命名论文', 'Untitled Paper')} data-testid="np-word-title" />
             </div>
-            {!wordAvailable && <p className="rounded-md border border-border bg-sunken p-3 text-sm text-fg-muted" role="status" data-testid="np-word-unavailable">
-              {wordEditorEnabled === null
-                ? tr('正在检查 Word 编辑服务…', 'Checking Word editor service…')
-                : tr('Word 编辑服务尚未就绪。请联系管理员启用 Word 编辑并配置 ONLYOFFICE 文档服务，然后重新打开此窗口。', 'Word editor service is not ready. Ask an administrator to enable Word editing and configure ONLYOFFICE Document Server, then reopen this dialog.')}
-            </p>}
             <div className="space-y-2">
               <Label>{tr('开始写作', 'Start Writing')}</Label>
               {regErr && <p role="alert" className="text-xs text-danger-fg">{tr(`模板库加载失败：${regErr}`, `Failed to load templates: ${regErr}`)}</p>}

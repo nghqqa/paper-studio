@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { citationStyleLabel, type CitationStyle } from '@/components/paper/library/types'
 import type { AnchorLike, ApplyOutcome } from '@/components/paper/proposalApply'
+import type { WordCursorAnchor } from '@/components/paper/proposal/useProposalActions'
 import { libraryApi, type LibraryEntry } from '@/lib/api/library'
 import { bridgeAlive, refreshDocKey, runRefsTaskAuto } from '@/lib/api/refsPlugin'
 import type { WordRenumberResult } from '@/lib/api/word'
@@ -266,20 +267,40 @@ export function useWordRefsBridge({
   )
 
   const applyWordProposal = useCallback(
-    async (anchor: AnchorLike, suggested: string): Promise<ApplyOutcome> => {
+    async (anchor: AnchorLike, suggested: string, opts?: { forceCursor?: boolean }): Promise<ApplyOutcome> => {
       if (!docKey) return { ok: false, reason: 'no_view' }
+      const isInsert = anchor.insert === true || anchor.original_text === ''
+      setBridgeError('')
       try {
-        await runRefsTaskAuto<{ reason?: string; mode?: string }>(
+        const res = await runRefsTaskAuto<{ ok?: boolean; reason?: string; mode?: string }>(
           pid,
           () => docKeyRef.current,
           setDocKey,
           'apply-proposal',
-          { original_text: anchor.original_text, suggested_text: suggested },
+          {
+            original_text: anchor.original_text,
+            suggested_text: suggested,
+            insert: isInsert,
+            force_cursor: opts?.forceCursor === true,
+            paragraph_index: typeof anchor.paragraph_index === 'number' ? anchor.paragraph_index : null,
+            paragraph_text: anchor.paragraph_text ?? '',
+            inline_offset: typeof anchor.inline_offset === 'number' ? anchor.inline_offset : null,
+            inline_before: anchor.inline_before ?? '',
+            inline_after: anchor.inline_after ?? '',
+            context_before: anchor.context_before ?? '',
+            context_after: anchor.context_after ?? '',
+          },
         )
-        return { ok: true, reason: 'unique' }
+        if (res && res.ok === false) {
+          return { ok: false, reason: (res.reason as ApplyOutcome['reason']) || 'write_failed' }
+        }
+        return { ok: true, reason: isInsert ? (opts?.forceCursor ? 'cursor' : 'offset') : 'unique' }
       } catch (e) {
         const reason = (e as { reason?: string }).reason
         const msg = e instanceof Error ? e.message : String(e)
+        if (reason === 'missing_anchor' || reason === 'relocate_needed' || reason === 'write_failed') {
+          return { ok: false, reason: reason as ApplyOutcome['reason'] }
+        }
         if (reason === 'not_found' || msg.includes('not_found')) return { ok: false, reason: 'not_found' }
         if (reason === 'ambiguous' || msg.includes('ambiguous')) return { ok: false, reason: 'ambiguous' }
         if (reason === 'multi_paragraph') {
@@ -292,7 +313,7 @@ export function useWordRefsBridge({
           return { ok: false, reason: 'not_found' }
         }
         setBridgeError(msg)
-        return { ok: false, reason: 'no_view' }
+        return { ok: false, reason: 'write_failed' }
       }
     },
     [pid, docKey],
@@ -301,14 +322,34 @@ export function useWordRefsBridge({
   const revertWordProposal = useCallback(
     async (anchor: AnchorLike, appliedText: string): Promise<ApplyOutcome> => {
       if (!docKey) return { ok: false, reason: 'no_view' }
+      const isInsertUndo = anchor.insert === true || anchor.original_text === ''
+      setBridgeError('')
       try {
-        await runRefsTaskAuto<{ reason?: string }>(
+        const res = await runRefsTaskAuto<{ ok?: boolean; reason?: string; mode?: string }>(
           pid,
           () => docKeyRef.current,
           setDocKey,
           'apply-proposal',
-          { original_text: appliedText, suggested_text: anchor.original_text },
+          {
+            undo: true,
+            undo_insert: isInsertUndo,
+            applied_text: appliedText,
+            original_text: appliedText,
+            suggested_text: anchor.original_text ?? '',
+            insert: false,
+            force_cursor: false,
+            paragraph_index: typeof anchor.paragraph_index === 'number' ? anchor.paragraph_index : null,
+            paragraph_text: anchor.paragraph_text ?? '',
+            inline_offset: typeof anchor.inline_offset === 'number' ? anchor.inline_offset : null,
+            inline_before: anchor.inline_before ?? '',
+            inline_after: anchor.inline_after ?? '',
+            context_before: anchor.context_before ?? '',
+            context_after: anchor.context_after ?? '',
+          },
         )
+        if (res && res.ok === false) {
+          return { ok: false, reason: (res.reason as ApplyOutcome['reason']) || 'not_found' }
+        }
         return { ok: true, reason: 'unique' }
       } catch (e) {
         const reason = (e as { reason?: string }).reason
@@ -321,6 +362,43 @@ export function useWordRefsBridge({
     },
     [pid, docKey],
   )
+
+  const captureWordCursorAnchor = useCallback(async (): Promise<WordCursorAnchor | null> => {
+    if (!docKeyRef.current) return null
+    try {
+      const res = await runRefsTaskAuto<{
+        ok?: boolean
+        paragraph_index?: number | null
+        paragraph_text?: string
+        inline_offset?: number | null
+        inline_before?: string
+        inline_after?: string
+        context_before?: string
+        context_after?: string
+        offset?: number | null
+      }>(
+        pid,
+        () => docKeyRef.current,
+        setDocKey,
+        'capture-cursor',
+        {},
+        5000,
+      )
+      if (!res || res.ok !== true) return null
+      return {
+        paragraph_index: typeof res.paragraph_index === 'number' ? res.paragraph_index : null,
+        paragraph_text: typeof res.paragraph_text === 'string' ? res.paragraph_text : '',
+        inline_offset: typeof res.inline_offset === 'number' ? res.inline_offset : null,
+        inline_before: typeof res.inline_before === 'string' ? res.inline_before : '',
+        inline_after: typeof res.inline_after === 'string' ? res.inline_after : '',
+        context_before: typeof res.context_before === 'string' ? res.context_before : '',
+        context_after: typeof res.context_after === 'string' ? res.context_after : '',
+        offset: typeof res.offset === 'number' ? res.offset : null,
+      }
+    } catch {
+      return null
+    }
+  }, [pid])
 
   const getWordSelection = useCallback(() => {
     const text = selection.trim()
@@ -357,6 +435,7 @@ export function useWordRefsBridge({
     renumberCitations,
     applyWordProposal,
     revertWordProposal,
+    captureWordCursorAnchor,
     getWordSelection,
   }
 }

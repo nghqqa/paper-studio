@@ -21,6 +21,7 @@ export interface ConfirmDialogProps {
   isPaper?: boolean
   onGuestName: (name: string) => void
   onConfirm: (note?: string) => Promise<boolean>
+  lastError?: string | null
 }
 
 /**
@@ -60,7 +61,7 @@ type FormProps = Omit<ConfirmDialogProps, 'open' | 'onOpenChange' | 'isPaper'> &
   onDirty: (dirty: boolean) => void
 }
 
-function ConfirmForm({ version, guestName, ownerLabel, onGuestName, onConfirm, onClose, onRequestClose, onDirty }: FormProps) {
+function ConfirmForm({ version, guestName, ownerLabel, onGuestName, onConfirm, lastError, onClose, onRequestClose, onDirty }: FormProps) {
   const { tr } = useI18n()
   const uid = useId()
   const desktop = useIsDesktop()
@@ -68,6 +69,7 @@ function ConfirmForm({ version, guestName, ownerLabel, onGuestName, onConfirm, o
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  const [failed, setFailed] = useState(false)
   const size = desktop ? 'md' : 'xl'
 
   const nameOk = name.trim().length > 0
@@ -80,12 +82,17 @@ function ConfirmForm({ version, guestName, ownerLabel, onGuestName, onConfirm, o
     if (!nameOk || busy) return
     setBusy(true)
     setErr(null)
+    setFailed(false)
     if (name.trim() !== guestName) onGuestName(name.trim())
     const ok = await onConfirm(note.trim() || undefined)
     setBusy(false)
     if (ok) onClose()
-    else setErr(tr(`确认失败，请稍后再试或联系${ownerLabel}`, `Approval failed. Please try again or contact ${ownerLabel}.`))
+    else {
+      setFailed(true)
+      setErr(tr(`确认失败，请稍后再试或联系${ownerLabel}`, `Approval failed. Please try again or contact ${ownerLabel}.`))
+    }
   }
+  const shownErr = failed ? (lastError || err) : err
 
   return (
     <form
@@ -113,10 +120,10 @@ function ConfirmForm({ version, guestName, ownerLabel, onGuestName, onConfirm, o
         <FieldLabel>{tr('备注（可选）', 'Note (optional)')}</FieldLabel>
         <Textarea id={`${uid}-note`} size={size} rows={3} maxLength={PUBLIC_CONFIRM_NOTE_MAX} value={note} placeholder={tr('例如：同意按此版提交', 'e.g., Approved for submission')} onChange={(e) => setNote(e.target.value)} data-testid="client-confirm-note" />
       </Field>
-      {err && (
+      {shownErr && (
         <Alert variant="danger" data-testid="client-confirm-error">
           <CircleAlert aria-hidden />
-          {err}
+          {shownErr}
         </Alert>
       )}
       <DialogFooter>

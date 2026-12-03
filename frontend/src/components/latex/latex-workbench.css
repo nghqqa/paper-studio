@@ -175,8 +175,15 @@
 @media (max-width: 1200px) {
   .latex-workspace [data-testid="latex-files"] { width: 256px; }
 }
-@media (max-width: 1000px) {
+@media (max-width: 1023px) {
   .latex-brand { margin-right: 4px; font-size: 16px; }
   .latex-workspace [data-testid="latex-files"] { width: 220px; }
-  .latex-workspace [data-testid="latex-topbar"] { gap: 4px; }
+  .latex-workspace [data-testid="latex-topbar"] { gap: 6px; }
+  .latex-topbar-secondary {
+    scrollbar-width: none;
+    scroll-snap-type: x proximity;
+  }
+  .latex-topbar-secondary::-webkit-scrollbar {
+    display: none;
+  }
 }

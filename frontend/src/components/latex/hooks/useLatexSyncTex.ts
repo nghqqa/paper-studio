@@ -18,7 +18,7 @@ export function useLatexSyncTex({
   building: boolean
   active: string | null
   cursorLine: number | null
-  openFile: (rel: string) => Promise<void>
+  openFile: (rel: string) => Promise<unknown>
   jumpTo: (file: string, line: number | null) => void
 }) {
   const [previewScroll, setPreviewScroll] = useState<SyncTexTarget | null>(null)

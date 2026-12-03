@@ -18,6 +18,7 @@ import time
 from collections.abc import AsyncIterator
 from dataclasses import asdict, dataclass
 from typing import Literal, Protocol
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
@@ -64,6 +65,39 @@ Purpose = Literal["interactive", "heavy"]
 ErrorKind = Literal["no_key", "timeout", "upstream", "format", "disabled"]
 
 BASE_URL = "https://api.aicdks.com"
+
+
+def normalize_openai_base_url(base_url: str) -> str:
+    """将 OpenAI 兼容服务地址规范化为带单个 /v1 的根地址，并保留反向代理路径前缀。
+
+    兼容：
+    - 主机根地址：https://api.example.com -> https://api.example.com/v1
+    - 已带 /v1 或 /v1/：https://api.example.com/v1/ -> https://api.example.com/v1
+    - 带反代前缀：https://proxy.example.com/openai -> https://proxy.example.com/openai/v1
+    - 带反代前缀与 /v1：https://proxy.example.com/openai/v1/ -> https://proxy.example.com/openai/v1
+    """
+    raw = (base_url or "").strip()
+    parts = urlsplit(raw)
+    scheme = parts.scheme.lower()
+    if scheme not in ("http", "https") or not parts.netloc:
+        raise ValueError("接口地址必须以 http:// 或 https:// 开头")
+    path = parts.path.rstrip("/")
+    while path.endswith("/v1/v1"):
+        path = path[:-3]
+    if path == "/v1" or path.endswith("/v1"):
+        v1_path = path
+    else:
+        v1_path = f"{path}/v1"
+    return urlunsplit((scheme, parts.netloc, v1_path, "", ""))
+
+
+def openai_endpoint_url(base_url: str, endpoint: str) -> str:
+    """基于规范化后的 /v1 地址拼接具体 OpenAI 端点（如 models、chat/completions）。"""
+    ep = (endpoint or "").lstrip("/")
+    if ep.startswith("v1/"):
+        ep = ep[3:]
+    base = normalize_openai_base_url(base_url)
+    return f"{base}/{ep}" if ep else base
 MODELS: dict[str, str] = {"interactive": "swe-2-medium", "heavy": "swe-2-max", "fallback": "swe-2-high"}
 
 
@@ -168,14 +202,14 @@ def _http_error(e: httpx.HTTPError) -> AiError:
 
 
 class OpenAICompatProvider:
-    """httpx 实现：POST {base}/v1/chat/completions、GET {base}/v1/models，Authorization: Bearer。"""
+    """httpx 实现：POST {v1_base}/chat/completions、GET {v1_base}/models，Authorization: Bearer。"""
 
     name = "aicdks"
 
     def __init__(self, key: str, base_url: str = BASE_URL):
         self.key = key
-        self.base_url = base_url.rstrip("/")
-        self._client = httpx.AsyncClient(base_url=self.base_url, headers={"Authorization": f"Bearer {key}"})
+        self.base_url = normalize_openai_base_url(base_url)
+        self._client = httpx.AsyncClient(base_url=self.base_url + "/", headers={"Authorization": f"Bearer {key}"})
 
     def _body(self, model, messages, *, max_tokens, temperature, stream, tools=None, tool_choice=None):
         body = {"model": model, "messages": messages, "temperature": temperature, "stream": stream}
@@ -191,7 +225,7 @@ class OpenAICompatProvider:
     async def _post_message(self, model, messages, *, timeout, max_tokens, temperature, tools, tool_choice):
         try:
             r = await self._client.post(
-                "/v1/chat/completions",
+                openai_endpoint_url(self.base_url, "chat/completions"),
                 json=self._body(
                     model,
                     messages,
@@ -244,7 +278,7 @@ class OpenAICompatProvider:
         try:
             async with self._client.stream(
                 "POST",
-                "/v1/chat/completions",
+                openai_endpoint_url(self.base_url, "chat/completions"),
                 json=self._body(model, messages, max_tokens=max_tokens, temperature=temperature, stream=True),
                 timeout=httpx.Timeout(timeout, connect=CONNECT_TIMEOUT),
             ) as r:
@@ -273,7 +307,10 @@ class OpenAICompatProvider:
 
     async def list_models(self):
         try:
-            r = await self._client.get("/v1/models", timeout=httpx.Timeout(PROBE_TIMEOUT, connect=PROBE_TIMEOUT))
+            r = await self._client.get(
+                openai_endpoint_url(self.base_url, "models"),
+                timeout=httpx.Timeout(PROBE_TIMEOUT, connect=PROBE_TIMEOUT),
+            )
             r.raise_for_status()
             data = r.json()
         except httpx.HTTPError as e:

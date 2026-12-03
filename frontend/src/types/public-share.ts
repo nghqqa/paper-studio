@@ -35,6 +35,12 @@ export interface PublicShareMeta {
   status: CaseStatus
   version: number
   sha: string
+  build_id?: string | null
+  source_digest?: string
+  latest_version?: number
+  latest_sha?: string
+  latest_needs_build?: boolean
+  review_is_stale?: boolean
   scope: PublicShareScope
   baseline?: string
   pending_revisions?: number
@@ -55,6 +61,8 @@ export interface PublicShareMeta {
 export interface Confirmation {
   version: number
   sha: string
+  build_id?: string | null
+  source_digest?: string | null
   name: string
   note: string | null
   confirmed_at: number
@@ -70,6 +78,10 @@ export interface PublicCommentIn {
 export interface PublicConfirmIn {
   name: string
   note?: string
+  version?: number
+  sha?: string
+  build_id?: string
+  source_digest?: string
 }
 
 /** 与后端 schemas 公开端点字段上限一致 */

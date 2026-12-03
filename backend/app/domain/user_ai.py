@@ -15,7 +15,7 @@ import re
 from fastapi import HTTPException
 
 from app import atomic, config
-from app.ai.client import AiClient, OpenAICompatProvider
+from app.ai.client import AiClient, OpenAICompatProvider, normalize_openai_base_url
 from app.domain.org import AiProvider, load_org
 from app.errors import error_detail
 
@@ -52,10 +52,11 @@ def save_user_provider(uid: str | None, provider_in) -> AiProvider:
             raise HTTPException(400, error_detail(
                 "validation", "API Key 不能为空（首次配置必填；已配置时留空表示保留原值）"))
         data["api_key"] = existing.api_key
-    base = data["base_url"].strip()
-    if not base.lower().startswith(("http://", "https://")):
-        raise HTTPException(422, error_detail("validation", "接口地址必须以 http:// 或 https:// 开头"))
-    provider = AiProvider.model_validate({**data, "base_url": base.rstrip("/")})
+    try:
+        base = normalize_openai_base_url(data["base_url"])
+    except ValueError as e:
+        raise HTTPException(422, error_detail("validation", str(e))) from None
+    provider = AiProvider.model_validate({**data, "base_url": base})
     atomic.write_json(user_ai_path(uid), provider.model_dump())
     return provider
 

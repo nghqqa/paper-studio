@@ -9,7 +9,8 @@ export const publicShareApi = {
     req<void>(`${P(id)}/public-links/${encodeURIComponent(token)}`, { method: 'DELETE' }),
   /** 免登录公开审阅 `/api/public/{token}/*` */
   publicMeta: (token: string, signal?: AbortSignal) => req<PublicShareMeta>(`${PUB(token)}/meta`, { signal }),
-  publicPdfUrl: (token: string) => `${PUB(token)}/pdf`,
+  publicPdfUrl: (token: string, buildId?: string | null) =>
+    buildId ? `${PUB(token)}/pdf?build_id=${encodeURIComponent(buildId)}` : `${PUB(token)}/pdf`,
   publicComments: (token: string, signal?: AbortSignal) => req<PublicComment[]>(`${PUB(token)}/comments`, { signal }),
   addPublicComment: (token: string, body: PublicCommentIn) =>
     req<PublicComment>(`${PUB(token)}/comments`, { method: 'POST', body: JSON.stringify(body) }),

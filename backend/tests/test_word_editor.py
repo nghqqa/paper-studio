@@ -110,7 +110,14 @@ def _changed(data):
     return out.getvalue()
 
 
-def test_meta_project_and_native_content_guard(matrix):
+def test_meta_project_and_native_content_guard(matrix, monkeypatch):
+    from app.domain import word_documents as w
+
+    async def _healthy(*_args, **_kwargs):
+        return True
+
+    w.reset_health_cache()
+    monkeypatch.setattr(w, "probe_document_server", _healthy)
     owner, pid = matrix["users"]["owner"], matrix["pid"]
     meta = owner.get("/api/meta").json()
     assert meta["word_editor"] and meta["word_editor_ready"]
@@ -277,12 +284,53 @@ def test_failed_or_disallowed_callback_never_overwrites(matrix, monkeypatch):
 
 def test_no_configuration_is_readable_503(matrix, monkeypatch):
     from app import config
+    from app.domain import word_documents as w
 
+    w.reset_health_cache()
     monkeypatch.setattr(config, "ONLYOFFICE_JWT_SECRET", "")
     owner = matrix["users"]["owner"]
     assert owner.get("/api/meta").json()["word_editor_ready"] is False
     r = owner.post("/api/projects/word/create", json={"title": "missing"})
     assert r.status_code == 503 and "PATENT_STUDIO_ONLYOFFICE_JWT_SECRET" in r.text
+
+
+def test_meta_word_readiness_probes_ds_and_rejects_placeholder_secret(matrix, monkeypatch):
+    from app import config
+    from app.domain import word_documents as w
+
+    owner = matrix["users"]["owner"]
+    probed = []
+
+    async def _down(*_args, **_kwargs):
+        probed.append("down")
+        return False
+
+    async def _up(*_args, **_kwargs):
+        probed.append("up")
+        return True
+
+    # 1. 配置了非占位密钥但未运行 Document Server（轻量模式）：/api/meta 必须报告 word_editor_ready=False
+    w.reset_health_cache()
+    monkeypatch.setattr(w, "probe_document_server", _down)
+    meta_down = owner.get("/api/meta").json()
+    assert meta_down["word_editor"] is True
+    assert meta_down["word_editor_ready"] is False
+    assert probed == ["down"]
+
+    # 2. Document Server 探活通过：/api/meta 报告 word_editor_ready=True
+    w.reset_health_cache()
+    monkeypatch.setattr(w, "probe_document_server", _up)
+    meta_up = owner.get("/api/meta").json()
+    assert meta_up["word_editor_ready"] is True
+    assert probed == ["down", "up"]
+
+    # 3. 占位密钥（如 .env.example 默认占位符）：不触发探活，直接判定未就绪并拒绝建案
+    w.reset_health_cache()
+    monkeypatch.setattr(config, "ONLYOFFICE_JWT_SECRET", "change-me-to-another-random-jwt-secret")
+    assert w.ready() is False
+    assert owner.get("/api/meta").json()["word_editor_ready"] is False
+    assert probed == ["down", "up"]
+    assert owner.post("/api/projects/word/create", json={"title": "placeholder"}).status_code == 503
 
 
 def test_download_policy_has_server_enforcement(matrix):

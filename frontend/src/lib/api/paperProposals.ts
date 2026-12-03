@@ -23,6 +23,12 @@ export interface ProposalAnchor {
   context_before: string
   context_after: string
   original_text: string
+  insert?: boolean
+  paragraph_index?: number | null
+  paragraph_text?: string
+  inline_offset?: number | null
+  inline_before?: string
+  inline_after?: string
 }
 
 /** 编译错误快照（从 Issues/诊断条「AI 修复提案」带入，verify-fix 的对照口径）。 */
@@ -45,6 +51,7 @@ export interface FixVerification {
 
 export interface PaperProposal {
   proposal_id: string
+  project_id?: string | null
   mode: 'latex' | 'word'
   action: ProposalAction
   instruction: string | null
@@ -171,8 +178,14 @@ export interface GenerateProposalInput {
   file: string
   base_sha: string
   original_text: string
+  offset?: number
   context_before?: string
   context_after?: string
+  paragraph_index?: number
+  paragraph_text?: string
+  inline_offset?: number
+  inline_before?: string
+  inline_after?: string
   action: ProposalAction
   instruction?: string
   error_context?: ProposalErrorContext

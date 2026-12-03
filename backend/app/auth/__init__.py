@@ -33,6 +33,7 @@ ROUTE_ROLE = {
     "/api/projects/{pid}/word/diff": "viewer",
     "/api/projects/{pid}/word/export-revision-kit": "viewer",
     "/api/projects/{pid}/latex/build": "viewer",  # 编译只写 .studio/latex-builds，不改源码
+    "/api/projects/{pid}/latex/builds/cancel": "viewer",  # 允许能发起编译的角色中止当前编译
     "/api/projects/{pid}/latex/diffs": "viewer",
     "/api/projects/{pid}/latex/diffs/{diff_id}/pdf": "viewer",
     "/api/projects/{pid}/latex/export-docx": "viewer",

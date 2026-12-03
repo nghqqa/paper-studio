@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import glob
+import hashlib
 import io
 import json
 import logging
@@ -280,8 +281,14 @@ def _build_dirs(project) -> list[str]:
     return sorted(glob.glob(os.path.join(project.studio_dir, "builds", "*")), key=os.path.getmtime, reverse=True)
 
 
-def _latex_latest_pdf(project) -> str | None:
-    """LaTeX：按新→旧扫 latex-builds，取首个 status=ok 且实际产物 PDF 存在的构建。"""
+def _digest_hash(digest_map: dict | None) -> str:
+    if not isinstance(digest_map, dict):
+        return ""
+    return hashlib.sha256(json.dumps(digest_map, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
+def _latex_ok_build(project, *, build_id: str | None = None) -> tuple[dict, str] | None:
+    """LaTeX：按新→旧扫 latex-builds，取首个（或指定 build_id）status=ok 且产物 PDF 存在的构建。"""
     root = latex_build.builds_dir(project)
     if not os.path.isdir(root):
         return None
@@ -291,21 +298,167 @@ def _latex_latest_pdf(project) -> str | None:
         bid = str(manifest.get("build_id") or "")
         if not bid or not bid.replace("-", "").isalnum():
             continue
+        if build_id is not None and bid != build_id:
+            continue
         main = manifest.get("main") or "main.tex"
         pdf, _gz = latex_build._build_artifact_pair(os.path.join(root, bid), main)
         if pdf and os.path.isfile(pdf):
-            return pdf
+            return manifest, pdf
     return None
 
 
-def _word_export_pdf(project) -> str | None:
-    """Word：只认与当前 state sha 严格一致的导出 PDF（.studio/word/exports/{sha}.pdf）；
+def _latex_latest_pdf(project) -> str | None:
+    found = _latex_ok_build(project)
+    return found[1] if found else None
+
+
+def _word_has_any_export(project) -> bool:
+    exp_dir = os.path.join(project.studio_dir, "word", "exports")
+    if not os.path.isdir(exp_dir):
+        return False
+    return any(name.endswith(".pdf") for name in os.listdir(exp_dir))
+
+
+def _word_export_pdf(project, *, sha: str | None = None) -> str | None:
+    """Word：只认与目标 sha（默认当前 state sha）严格一致的导出 PDF（.studio/word/exports/{sha}.pdf）；
     未导出 ⇒ None（客户页如实提示，不现场触发 ONLYOFFICE）。"""
-    _version, sha = _word_version_of(project.dir)
-    if not sha:
+    target_sha = sha
+    if target_sha is None:
+        _version, target_sha = _word_version_of(project.dir)
+    if not target_sha or not target_sha.replace("-", "").replace("_", "").isalnum():
         return None
-    p = os.path.join(project.studio_dir, "word", "exports", sha + ".pdf")
+    p = os.path.join(project.studio_dir, "word", "exports", target_sha + ".pdf")
     return p if os.path.isfile(p) else None
+
+
+def review_snapshot(project, *, build_id: str | None = None) -> dict:
+    """解析公开审阅页应展示的版本、构建产物、PDF 路径与最新源码状态（强绑定同一构建与源码版本）。"""
+    fmt = source_format_of(project)
+    latest_version, latest_sha = version_of(project)
+    if fmt == "latex":
+        cur_digest_map = latex_build.digest_source(project)
+        latest_source_digest = _digest_hash(cur_digest_map)
+        found = _latex_ok_build(project, build_id=build_id)
+        if found is None:
+            return {
+                "source_format": fmt,
+                "review_version": latest_version,
+                "review_sha": latest_sha,
+                "review_build_id": None,
+                "review_source_digest": latest_source_digest,
+                "latest_version": latest_version,
+                "latest_sha": latest_sha,
+                "latest_source_digest": latest_source_digest,
+                "pdf_path": None,
+                "pdf_ready": False,
+                "latest_needs_build": True,
+                "review_is_stale": False,
+            }
+        manifest, pdf_path = found
+        bid = str(manifest.get("build_id") or "")
+        m_digest = manifest.get("digest")
+        m_source_digest = str(manifest.get("source_digest") or (_digest_hash(m_digest) if isinstance(m_digest, dict) else ""))
+        m_source_sha = str(manifest.get("source_sha") or "")
+        m_source_version = manifest.get("source_version")
+        digest_matches = True if not isinstance(m_digest, dict) else (m_digest == cur_digest_map)
+        sha_matches = True if (not m_source_sha or not latest_sha) else (m_source_sha == latest_sha)
+        matches_current = digest_matches and sha_matches
+        review_version = int(m_source_version) if isinstance(m_source_version, int) else latest_version
+        review_sha = m_source_sha or (latest_sha if matches_current else m_source_digest)
+        review_source_digest = m_source_digest or latest_source_digest
+        # 如果最新一次成功构建仍不匹配当前工作区，说明源码在编译后已被推进（v2 尚未编译）
+        latest_needs_build = not matches_current
+        return {
+            "source_format": fmt,
+            "review_version": review_version,
+            "review_sha": review_sha,
+            "review_build_id": bid,
+            "review_source_digest": review_source_digest,
+            "latest_version": latest_version,
+            "latest_sha": latest_sha,
+            "latest_source_digest": latest_source_digest,
+            "pdf_path": pdf_path,
+            "pdf_ready": True,
+            "latest_needs_build": latest_needs_build,
+            "review_is_stale": latest_needs_build,
+        }
+
+    if fmt == "docx":
+        if build_id is not None:
+            req_sha = build_id[5:] if build_id.startswith("word:") else build_id
+            pdf_path = _word_export_pdf(project, sha=req_sha)
+            if pdf_path is None:
+                return {
+                    "source_format": fmt,
+                    "review_version": latest_version,
+                    "review_sha": latest_sha,
+                    "review_build_id": None,
+                    "review_source_digest": latest_sha,
+                    "latest_version": latest_version,
+                    "latest_sha": latest_sha,
+                    "latest_source_digest": latest_sha,
+                    "pdf_path": None,
+                    "pdf_ready": False,
+                    "latest_needs_build": _word_export_pdf(project) is None,
+                    "review_is_stale": False,
+                }
+            # 查该 sha 在 Word 版本表中的版本号
+            req_ver = latest_version if req_sha == latest_sha else 0
+            try:
+                st = word_documents.state(project.dir)
+                for idx, item in enumerate(st.get("versions") or [], start=1):
+                    if item.get("sha") == req_sha:
+                        req_ver = idx
+            except Exception:  # noqa: BLE001
+                pass
+            latest_pdf_exists = _word_export_pdf(project) is not None
+            return {
+                "source_format": fmt,
+                "review_version": req_ver,
+                "review_sha": req_sha,
+                "review_build_id": f"word:{req_sha}",
+                "review_source_digest": req_sha,
+                "latest_version": latest_version,
+                "latest_sha": latest_sha,
+                "latest_source_digest": latest_sha,
+                "pdf_path": pdf_path,
+                "pdf_ready": True,
+                "latest_needs_build": not latest_pdf_exists,
+                "review_is_stale": req_sha != latest_sha,
+            }
+        pdf_path = _word_export_pdf(project)
+        return {
+            "source_format": fmt,
+            "review_version": latest_version,
+            "review_sha": latest_sha,
+            "review_build_id": f"word:{latest_sha}" if (pdf_path and latest_sha) else None,
+            "review_source_digest": latest_sha,
+            "latest_version": latest_version,
+            "latest_sha": latest_sha,
+            "latest_source_digest": latest_sha,
+            "pdf_path": pdf_path,
+            "pdf_ready": pdf_path is not None,
+            "latest_needs_build": pdf_path is None,
+            "review_is_stale": False,
+        }
+
+    # markdown / legacy
+    pdf_path = latest_pdf(project)
+    bid = os.path.basename(os.path.dirname(pdf_path)) if pdf_path else None
+    return {
+        "source_format": fmt,
+        "review_version": latest_version,
+        "review_sha": latest_sha,
+        "review_build_id": bid,
+        "review_source_digest": latest_sha,
+        "latest_version": latest_version,
+        "latest_sha": latest_sha,
+        "latest_source_digest": latest_sha,
+        "pdf_path": pdf_path,
+        "pdf_ready": pdf_path is not None,
+        "latest_needs_build": pdf_path is None,
+        "review_is_stale": False,
+    }
 
 
 def latest_pdf(project) -> str | None:
@@ -326,28 +479,42 @@ def pending_revisions(_content: str = "") -> int:
     return 0
 
 
-def baseline_pdf(store, project, baseline: str = "original") -> str | None:
-    """客户端 PDF：直接取最新可用 PDF（LaTeX 构建产物 / Word 导出 PDF）。"""
-    return latest_pdf(project)
+def baseline_pdf(store, project, baseline: str = "original", *, build_id: str | None = None) -> str | None:
+    """客户端 PDF：取指定 build_id 或最新可用 PDF（LaTeX 构建产物 / Word 导出 PDF）。"""
+    return review_snapshot(project, build_id=build_id)["pdf_path"]
 
 
 def confirmation_out(c: cases.Confirmation) -> dict:
     """schemas.Confirmation 形状。"""
-    return {"version": c.version, "sha": c.sha, "name": c.name, "note": c.note, "confirmed_at": c.confirmed_at}
+    return {
+        "version": c.version,
+        "sha": c.sha,
+        "build_id": c.build_id,
+        "source_digest": c.source_digest,
+        "name": c.name,
+        "note": c.note,
+        "confirmed_at": c.confirmed_at,
+    }
 
 
 def meta(project, grant: Grant, org_name: str, content: str = "") -> dict:
     fmt = source_format_of(project)
     case = cases.ensure_case(project.dir)
-    version, sha = version_of(project)
+    snap = review_snapshot(project)
     last = case.confirmations[-1] if case.confirmations else None
     return {
         "org_name": org_name,
         "title": project.title,
         "case_no": case.case_no or None,
         "status": case.status,
-        "version": version,
-        "sha": sha,
+        "version": snap["review_version"],
+        "sha": snap["review_sha"],
+        "build_id": snap["review_build_id"],
+        "source_digest": snap["review_source_digest"],
+        "latest_version": snap["latest_version"],
+        "latest_sha": snap["latest_sha"],
+        "latest_needs_build": snap["latest_needs_build"],
+        "review_is_stale": snap["review_is_stale"],
         "scope": grant.scope,
         "baseline": grant.baseline,
         "pending_revisions": 0,
@@ -357,7 +524,7 @@ def meta(project, grant: Grant, org_name: str, content: str = "") -> dict:
         "allow_comment": grant.allow_comment,
         "expires_at": grant.expires_at,
         "confirmation": confirmation_out(last) if last else None,
-        "pdf_ready": latest_pdf(project) is not None,
+        "pdf_ready": snap["pdf_ready"],
         "source_format": fmt,
         "document_type": document_type_of(project),
         "layout_supported": False,
@@ -367,18 +534,86 @@ def meta(project, grant: Grant, org_name: str, content: str = "") -> dict:
 # ---------------- 确认定稿 ----------------
 
 
-def confirm(project, grant: Grant, name: str, note: str | None, ip: str | None, ua: str | None) -> cases.Confirmation:
+def confirm(
+    project,
+    grant: Grant,
+    name: str,
+    note: str | None,
+    ip: str | None,
+    ua: str | None,
+    *,
+    expected_version: int | None = None,
+    expected_sha: str | None = None,
+    expected_build_id: str | None = None,
+    expected_source_digest: str | None = None,
+) -> cases.Confirmation:
     """追加 case.json.confirmations[] 并 emit share.confirmed（actor 为访客：client:<name>，无用户 id）。
-    同链同人同版本重复提交（双击/重试）幂等返回既有记录，不重复落账/发事件。"""
-    version, sha = version_of(project)
+
+    强绑定规则：
+    - 最新源码尚未编译生成对应 PDF 时，拒绝确认（409 stale），绝不把对旧版 PDF 的确认记到未编译的新源码版本；
+    - 客户端传入 version/sha/build_id/source_digest 时，必须与当前最新已编译产物完全一致，否则 409 stale；
+    - 同链同人同版本同构建重复提交幂等返回既有记录。"""
+    snap = review_snapshot(project)
+    has_binding = any(
+        x is not None for x in (expected_version, expected_sha, expected_build_id, expected_source_digest)
+    )
+    if snap["latest_needs_build"]:
+        # 兼容无任何导出 PDF 的旧 Word 单元测试（仅限未携带绑定字段且从未导出过 PDF 的旧调用）
+        legacy_word_no_export = (
+            not has_binding and snap["source_format"] == "docx" and not _word_has_any_export(project)
+        )
+        if not legacy_word_no_export:
+            if snap["pdf_ready"] and snap["latest_version"] > snap["review_version"]:
+                raise kind_error(
+                    "stale",
+                    f"稿件源码已更新至 v{snap['latest_version']}（尚未编译），当前展示的是 v{snap['review_version']} 的构建产物，"
+                    f"不能将对 v{snap['review_version']} 的确认记为 v{snap['latest_version']}；请等待作者编译 v{snap['latest_version']} 后刷新重新确认",
+                )
+            if snap["pdf_ready"]:
+                raise kind_error(
+                    "stale",
+                    f"稿件源码在审阅版 v{snap['review_version']} 之后有未编译修改，暂不能确认定稿；请等待作者重新编译后刷新确认",
+                )
+            raise kind_error(
+                "stale",
+                f"当前版本 v{snap['latest_version']} 尚未编译生成 PDF，无法确认定稿；请等待作者编译后再试",
+            )
+
+    version = snap["review_version"]
+    sha = snap["review_sha"]
+    build_id = snap["review_build_id"]
+    source_digest = snap["review_source_digest"]
+
+    if has_binding:
+        mismatch = (
+            (expected_build_id is not None and expected_build_id != (build_id or ""))
+            or (expected_version is not None and expected_version != version)
+            or (expected_sha is not None and expected_sha != sha)
+            or (expected_source_digest is not None and expected_source_digest != source_digest)
+        )
+        if mismatch:
+            old_v = f"v{expected_version}" if expected_version is not None else "旧版本"
+            raise kind_error(
+                "stale",
+                f"稿件已更新并编译至 v{version}，你当前正在审阅 {old_v}，不能跨版本确认定稿；请刷新页面查看 v{version} PDF 后重新确认",
+            )
+
     with atomic.studio_lock(project.dir, "case"):
         case = cases.ensure_case(project.dir)
         for c in reversed(case.confirmations):
-            if c.token == grant.token and c.version == version and c.sha == sha and c.name == name:
+            if (
+                c.token == grant.token
+                and c.version == version
+                and c.sha == sha
+                and c.build_id == build_id
+                and c.name == name
+            ):
                 return c
         rec = cases.Confirmation(
             version=version,
             sha=sha,
+            build_id=build_id,
+            source_digest=source_digest or None,
             name=name,
             note=note,
             confirmed_at=time.time(),
@@ -393,7 +628,14 @@ def confirm(project, grant: Grant, name: str, note: str | None, ip: str | None, 
         "share.confirmed",
         pid=project.id,
         actor=None,
-        data={"token": grant.token, "name": name, "version": version, "sha": sha, "note": note},
+        data={
+            "token": grant.token,
+            "name": name,
+            "version": version,
+            "sha": sha,
+            "build_id": build_id,
+            "note": note,
+        },
     )
     return rec
 

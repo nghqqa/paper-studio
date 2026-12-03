@@ -14,6 +14,7 @@ from typing import Any
 import httpx
 
 from app import config
+from app.domain import word_documents
 from app.domain.org import load_org
 
 
@@ -149,13 +150,13 @@ async def run_doctor() -> dict[str, Any]:
             "summary": "Word 编辑开关已关闭（纯 LaTeX 轻量模式）",
             "hint": "如需原生 Word 写作，请在 .env 开启 PAPER_STUDIO_WORD_EDITOR=on 并使用 `docker compose --profile word up -d`。",
         })
-    elif not config.ONLYOFFICE_JWT_SECRET:
+    elif not config.ONLYOFFICE_JWT_SECRET or word_documents.is_placeholder_secret(config.ONLYOFFICE_JWT_SECRET):
         checks.append({
             "id": "onlyoffice",
             "name": "Word 文档服务（ONLYOFFICE）",
             "status": "warn",
-            "summary": "已开启 Word 模式，但未配置 ONLYOFFICE_JWT_SECRET",
-            "hint": "在 .env 为应用与 ONLYOFFICE 容器配置一致的随机 JWT 密钥并重启服务。",
+            "summary": "已开启 Word 模式，但未配置有效的 ONLYOFFICE_JWT_SECRET",
+            "hint": "在 .env 为应用与 ONLYOFFICE 容器配置一致的随机 JWT 密钥（非占位字符串）并使用 `docker compose --profile word up -d` 启动。",
         })
     else:
         ds_internal = config.ONLYOFFICE_INTERNAL_URL
@@ -163,7 +164,7 @@ async def run_doctor() -> dict[str, Any]:
         pub = config.PUBLIC_ORIGIN
         https_mismatch = pub.startswith("https://") and ds_url.startswith("http://")
         try:
-            async with httpx.AsyncClient(timeout=4.0, follow_redirects=False) as client:
+            async with httpx.AsyncClient(timeout=4.0, follow_redirects=False, trust_env=False) as client:
                 resp = await client.get(f"{ds_internal}/healthcheck")
             healthy = resp.status_code == 200 and resp.text.strip().lower() == "true"
             if healthy and not https_mismatch:

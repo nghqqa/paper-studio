@@ -60,7 +60,7 @@ export function LatexLeftSidebar({
   uploadRef: RefObject<HTMLInputElement | null>
   zipRef: RefObject<HTMLInputElement | null>
   onSwitchFile: (path: string) => void
-  onOpenFile: (path: string) => Promise<void>
+  onOpenFile: (path: string) => Promise<unknown>
   onJump: (file: string, line: number | null) => void
   onPreviewFile: (preview: { path: string; kind: 'image' | 'pdf' }) => void
   onNewFile: () => void
@@ -265,7 +265,6 @@ export function LatexLeftSidebar({
               if (loc.line != null) onJump(loc.file, loc.line)
               return
             }
-            if (dirty && !window.confirm(tr('当前文件有未保存修改，放弃并切换？', 'Current file has unsaved changes. Discard and switch?'))) return
             void onOpenFile(loc.file).then(() => {
               if (loc.line != null) window.setTimeout(() => onJump(loc.file, loc.line!), 200)
             })

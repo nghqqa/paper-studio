@@ -62,7 +62,7 @@ def _session_key(project_dir: str) -> str | None:
 class TaskIn(BaseModel):
     pid: str = Field(min_length=1, max_length=80)
     doc_key: str = Field(min_length=8, max_length=80)
-    kind: str = Field(pattern=r"^(insert-citation|collect-refs|set-bibliography|apply-proposal|strip-bib-markers)$")
+    kind: str = Field(pattern=r"^(insert-citation|collect-refs|set-bibliography|apply-proposal|strip-bib-markers|capture-cursor)$")
     payload: dict[str, Any] = Field(default_factory=dict)
 
 

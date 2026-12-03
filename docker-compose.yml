@@ -1,11 +1,11 @@
 # Paper Studio (研稿) — Self-hosted deployment
 #
 # Quick start (LaTeX + AI + Zotero + Figures + Rebuttal):
-#   cp .env.example .env   # set PAPER_STUDIO_SECRET
+#   cp .env.example .env   # set PAPER_STUDIO_SECRET (ONLYOFFICE_JWT_SECRET not required)
 #   docker compose up -d
 #
 # Full mode (adds native Word editing via ONLYOFFICE Docs CE, AGPLv3):
-#   # also set ONLYOFFICE_JWT_SECRET and PAPER_STUDIO_ONLYOFFICE_URL in .env
+#   # also set a random ONLYOFFICE_JWT_SECRET (>=16 chars) and browser-reachable URLs in .env
 #   docker compose --profile word up -d
 name: paper-studio
 
@@ -56,16 +56,63 @@ services:
       start_period: 30s
       retries: 5
 
+  # Guard for Word profile: fails fast during `docker compose --profile word up -d`
+  # if ONLYOFFICE_JWT_SECRET is missing, empty, too short, or still a placeholder,
+  # while keeping lightweight `docker compose up -d` working without ONLYOFFICE_JWT_SECRET.
+  onlyoffice-config-check:
+    profiles: ["word"]
+    image: onlyoffice/documentserver:${ONLYOFFICE_IMAGE_TAG:-10.0.0}
+    restart: "no"
+    environment:
+      ONLYOFFICE_JWT_SECRET: ${ONLYOFFICE_JWT_SECRET:-}
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        secret="$${ONLYOFFICE_JWT_SECRET:-}"
+        low="$$(printf '%s' "$$secret" | tr '[:upper:]' '[:lower:]')"
+        case "$$low" in
+          ""|change-me*|replace-with*|your-*|example*)
+            echo "ERROR: ONLYOFFICE_JWT_SECRET must be set in .env to a real random secret (>=16 chars, e.g. openssl rand -hex 32) when using --profile word." >&2
+            exit 1
+            ;;
+        esac
+        if [ "$${#secret}" -lt 16 ]; then
+          echo "ERROR: ONLYOFFICE_JWT_SECRET must be at least 16 characters when using --profile word." >&2
+          exit 1
+        fi
+
   # Optional: ONLYOFFICE Docs Community Edition (AGPLv3, up to 20 concurrent connections).
   # Enable via `docker compose --profile word up -d` or `COMPOSE_PROFILES=word` in .env.
   onlyoffice:
     profiles: ["word"]
     image: onlyoffice/documentserver:${ONLYOFFICE_IMAGE_TAG:-10.0.0}
+    depends_on:
+      onlyoffice-config-check:
+        condition: service_completed_successfully
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        secret="$${JWT_SECRET:-}"
+        low="$$(printf '%s' "$$secret" | tr '[:upper:]' '[:lower:]')"
+        case "$$low" in
+          ""|change-me*|replace-with*|your-*|example*)
+            echo "ERROR: ONLYOFFICE_JWT_SECRET must be set in .env to a real random secret (>=16 chars, e.g. openssl rand -hex 32) when using --profile word." >&2
+            exit 1
+            ;;
+        esac
+        if [ "$${#secret}" -lt 16 ]; then
+          echo "ERROR: ONLYOFFICE_JWT_SECRET must be at least 16 characters when using --profile word." >&2
+          exit 1
+        fi
+        exec /app/ds/run-document-server.sh "$$@"
+      - --
     ports:
       - "${ONLYOFFICE_BIND:-0.0.0.0}:${ONLYOFFICE_PORT:-9980}:80"
     environment:
       JWT_ENABLED: "true"
-      JWT_SECRET: ${ONLYOFFICE_JWT_SECRET:?Please set ONLYOFFICE_JWT_SECRET in .env when using --profile word}
+      JWT_SECRET: ${ONLYOFFICE_JWT_SECRET:-}
       JWT_HEADER: Authorization
       JWT_IN_BODY: "true"
       ALLOW_PRIVATE_IP_ADDRESS: "true"

@@ -180,10 +180,12 @@ class Deadline(BaseModel):
 
 
 class Confirmation(BaseModel):
-    """客户确认定稿（W5 R-REV-05，share-confirm-backend 写入）：version/sha 为确认时版本；actor = client:<name>。"""
+    """客户确认定稿（W5 R-REV-05，share-confirm-backend 写入）：version/sha/build_id/source_digest 绑定确认时的构建与源码版本。"""
 
     version: int
     sha: str
+    build_id: str | None = None
+    source_digest: str | None = None
     name: str
     note: str | None = None
     confirmed_at: float

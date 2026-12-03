@@ -78,6 +78,10 @@ class PublicCommentIn(BaseModel):
 class PublicConfirmIn(BaseModel):
     name: str = Field(min_length=1, max_length=64)
     note: str | None = Field(default=None, max_length=2000)
+    version: int | None = None
+    sha: str | None = Field(default=None, max_length=64)
+    build_id: str | None = Field(default=None, max_length=80)
+    source_digest: str | None = Field(default=None, max_length=64)
 
 
 def _off():
@@ -143,11 +147,12 @@ async def public_meta(token: str, request: Request):
 
 
 @router.get("/api/public/{token}/pdf")
-async def public_pdf(token: str, request: Request):
+async def public_pdf(token: str, request: Request, build_id: str | None = None):
     g = await _grant(token, request)
     store = request.app.state.store
     project = store.get(g.pid)
-    path = await asyncio.to_thread(public_share.baseline_pdf, store, project, g.baseline)
+    snap = await asyncio.to_thread(public_share.review_snapshot, project, build_id=build_id)
+    path = snap["pdf_path"]
     if path is None:
         raise kind_error("not_found", "PDF 尚未生成，请稍后再试")
     data, ok = await asyncio.to_thread(public_share.watermarked_pdf, path, token)
@@ -156,6 +161,9 @@ async def public_pdf(token: str, request: Request):
         "Content-Disposition": f"{disposition}; filename*=UTF-8''{quote(project.title + '.pdf')}",
         "Cache-Control": "no-store",
         "X-Watermark": "footer" if ok else "unavailable",
+        "X-Review-Version": str(snap["review_version"]),
+        "X-Review-Sha": str(snap["review_sha"] or ""),
+        "X-Build-Id": str(snap["review_build_id"] or ""),
     }
     return Response(data, media_type="application/pdf", headers=headers)
 
@@ -225,7 +233,18 @@ async def public_confirm(token: str, body: PublicConfirmIn, request: Request):
         raise kind_error("share.scope", "此链接不能确认定稿")
     ip, ua = _client(request)
     project = request.app.state.store.get(g.pid)
-    rec = public_share.confirm(project, g, body.name.strip(), body.note, ip, ua)
+    rec = public_share.confirm(
+        project,
+        g,
+        body.name.strip(),
+        body.note,
+        ip,
+        ua,
+        expected_version=body.version,
+        expected_sha=body.sha,
+        expected_build_id=body.build_id,
+        expected_source_digest=body.source_digest,
+    )
     return public_share.confirmation_out(rec)
 
 

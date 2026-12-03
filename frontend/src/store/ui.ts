@@ -41,7 +41,7 @@ export interface UiSlice extends UiPersisted {
   toasts: Toast[]
   dupTabOther: boolean
 
-  fetchMeta(): Promise<void>
+  fetchMeta(opts?: { silent?: boolean }): Promise<void>
   setTheme(t: Theme): void
   toggleTheme(): void
   setDensity(d: Density): void
@@ -70,8 +70,9 @@ export const uiSlice: Slice<UiSlice> = (set, get) => ({
   toasts: [],
   dupTabOther: false,
 
-  async fetchMeta() {
-    set({ metaError: null })
+  async fetchMeta(opts?: { silent?: boolean }) {
+    const silent = Boolean(opts?.silent)
+    if (!silent) set({ metaError: null })
     try {
       const r = await fetch('/api/meta', { cache: 'no-store' })
       if (!r.ok) throw new Error(tr('工作区配置加载失败', 'Failed to load workspace configuration'))
@@ -92,6 +93,7 @@ export const uiSlice: Slice<UiSlice> = (set, get) => ({
       if (m.product !== 'paper') throw new Error(tr('工作区配置不完整', 'Incomplete workspace configuration'))
       const regMode = m.registration?.mode
       set({
+        metaError: null,
         product: 'paper',
         docxExportEnabled: Boolean(m.docx_export),
         wordEditorEnabled: Boolean(m.word_editor),
@@ -113,7 +115,9 @@ export const uiSlice: Slice<UiSlice> = (set, get) => ({
         },
       })
     } catch {
-      set({ metaError: tr('暂时无法连接工作区，请检查服务后重试。', 'Unable to connect to workspace. Please check the server and retry.') })
+      if (!silent) {
+        set({ metaError: tr('暂时无法连接工作区，请检查服务后重试。', 'Unable to connect to workspace. Please check the server and retry.') })
+      }
     }
   },
 

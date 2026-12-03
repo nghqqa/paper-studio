@@ -28,9 +28,12 @@ export function LatexTopBar({
   engine,
   main,
   canEdit,
+  hasActiveFile = true,
+  fileLoading = false,
   dirty,
   saving,
   building,
+  canceling = false,
   permLost,
   autoBuild,
   sideTab,
@@ -52,9 +55,12 @@ export function LatexTopBar({
   engine: string
   main: string
   canEdit: boolean
+  hasActiveFile?: boolean
+  fileLoading?: boolean
   dirty: boolean
   saving: boolean
   building: boolean
+  canceling?: boolean
   permLost: boolean
   autoBuild: boolean
   sideTab: LatexSideTab
@@ -74,142 +80,165 @@ export function LatexTopBar({
 }) {
   const { tr, locale } = useI18n()
   return (
-    <header className="flex min-h-14 shrink-0 flex-wrap items-center gap-2 border-b border-line px-3 py-2" data-testid="latex-topbar">
-      <a className="latex-brand" href="#/" aria-label={tr('返回项目列表', 'Back to papers')}>
-        <img src="/logo-mark.svg" alt="" />
-        {brandName(locale)}
-      </a>
-      <SquareFunction aria-hidden className="size-4 text-fg-muted" />
-      <h1 className="min-w-0 truncate text-sm font-semibold text-fg-strong" title={title}>
-        {title}
-      </h1>
-      <span className="shrink-0 rounded bg-panel px-1.5 py-0.5 text-xs font-normal text-fg-muted">
-        LaTeX · {engine} · {main}
-      </span>
-      <div className="ml-auto flex shrink-0 items-center gap-2">
-        <PresenceAvatars peers={peers} selfClientId={selfClientId} />
-        {onOpenFigures && (
+    <header className="flex min-h-14 w-full min-w-0 shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-line px-3 py-2" data-testid="latex-topbar">
+      <div className="flex min-w-0 max-w-full flex-1 items-center gap-2 lg:flex-initial">
+        <a className="latex-brand shrink-0" href="#/" aria-label={tr('返回项目列表', 'Back to papers')}>
+          <img src="/logo-mark.svg" alt="" />
+          {brandName(locale)}
+        </a>
+        <SquareFunction aria-hidden className="hidden size-4 shrink-0 text-fg-muted sm:block" />
+        <h1 className="min-w-0 truncate text-sm font-semibold text-fg-strong" title={title}>
+          {title}
+        </h1>
+        <span className="hidden shrink-0 rounded bg-panel px-1.5 py-0.5 text-xs font-normal text-fg-muted md:inline-block">
+          LaTeX · {engine} · {main}
+        </span>
+      </div>
+      <div
+        className="flex w-full min-w-0 max-w-full flex-col gap-1.5 lg:ml-auto lg:w-auto lg:flex-row lg:flex-wrap lg:items-center lg:gap-2"
+        data-testid="latex-topbar-actions"
+      >
+        <div
+          role="toolbar"
+          aria-label={tr('辅助工具', 'Workbench tools')}
+          className="latex-topbar-secondary flex min-w-0 max-w-full items-center gap-1 overflow-x-auto lg:flex-wrap lg:overflow-visible lg:gap-2"
+        >
+          <PresenceAvatars peers={peers} selfClientId={selfClientId} />
+          {onOpenFigures && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={onOpenFigures}
+              data-testid="latex-figures-toggle"
+              title={tr('科研绘图与方法图', 'Scientific figures & diagrams')}
+            >
+              <BarChart3 aria-hidden className="size-4" />
+              {tr('图表', 'Figures')}
+            </Button>
+          )}
+          <LanguageToggle />
+          <NotificationBell />
           <Button
             variant="ghost"
             size="sm"
-            onClick={onOpenFigures}
-            data-testid="latex-figures-toggle"
-            title={tr('科研绘图与方法图', 'Scientific figures & diagrams')}
+            onClick={onShare}
+            data-testid="latex-share"
+            title={tr('邀请导师与协作者（导师按行批注，学生回复；抽屉内按角色显示可执行操作）', 'Invite advisors and collaborators (inline comments & role-based permissions)')}
           >
-            <BarChart3 aria-hidden className="size-4" />
-            {tr('图表', 'Figures')}
+            <Users aria-hidden className="size-4" />
+            {tr('分享', 'Share')}
           </Button>
-        )}
-        <LanguageToggle />
-        <NotificationBell />
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={onShare}
-          data-testid="latex-share"
-          title={tr('邀请导师与协作者（导师按行批注，学生回复；抽屉内按角色显示可执行操作）', 'Invite advisors and collaborators (inline comments & role-based permissions)')}
-        >
-          <Users aria-hidden className="size-4" />
-          {tr('分享', 'Share')}
-        </Button>
-        <Button
-          variant={sideTab === 'comments' ? 'secondary' : 'ghost'}
-          size="sm"
-          onClick={() => onToggleSideTab('comments')}
-          aria-pressed={sideTab === 'comments'}
-          data-testid="latex-comments-toggle"
-          title={tr('批注侧栏', 'Comments sidebar')}
-        >
-          <MessageSquarePlus aria-hidden className="size-4" />
-          {tr('批注', 'Comments')}
-        </Button>
-        <Button
-          variant={sideTab === 'library' ? 'secondary' : 'ghost'}
-          size="sm"
-          onClick={() => onToggleSideTab('library')}
-          aria-pressed={sideTab === 'library'}
-          data-testid="latex-library-toggle"
-          title={tr('文献管理（导入 / DOI·arXiv 查询 / 引用插入 / 去重）', 'Reference library (Import / DOI·arXiv lookup / Insert cite / Deduplicate)')}
-        >
-          <BookOpen aria-hidden className="size-4" />
-          {tr('文献', 'Refs')}
-        </Button>
-        <Button
-          variant={sideTab === 'proposals' ? 'secondary' : 'ghost'}
-          size="sm"
-          onClick={() => onToggleSideTab('proposals')}
-          aria-pressed={sideTab === 'proposals'}
-          data-testid="latex-proposals-toggle"
-          title={tr('论文助手（精读 / 写作 / 润色 / 去AI味 → 差异审阅 → 安全采纳）', 'Paper Assistant (Read / Write / Polish / De-AI → Diff review → Safe apply)')}
-        >
-          <Sparkles aria-hidden className="size-4" />
-          {tr('论文助手', 'AI Assistant')}
-        </Button>
-        <Button
-          variant={sideTab === 'rebuttal' ? 'secondary' : 'ghost'}
-          size="sm"
-          onClick={() => onToggleSideTab('rebuttal')}
-          aria-pressed={sideTab === 'rebuttal'}
-          data-testid="latex-rebuttal-toggle"
-          title={tr('审稿回复信（意见拆条 / 进度跟踪 / AI 草稿 / 导出 Response Letter）', 'Rebuttal Letter (Split points / Track progress / AI drafts / Export)')}
-        >
-          <Reply aria-hidden className="size-4" />
-          {tr('回复信', 'Rebuttal')}
-        </Button>
-        {canEdit && (
           <Button
-            variant={autoBuild ? 'secondary' : 'ghost'}
+            variant={sideTab === 'comments' ? 'secondary' : 'ghost'}
             size="sm"
-            onClick={onToggleAutoBuild}
-            aria-pressed={autoBuild}
-            data-testid="latex-auto-toggle"
-            title={
-              autoBuild
-                ? tr('自动保存与自动编译均开启；点击仅关闭自动编译（自动保存保持开启）', 'Auto-save and auto-build are on; click to disable auto-build only')
-                : tr('自动编译已关（自动保存仍会在停顿后进行）；点击重新开启', 'Auto-build is off (auto-save stays active); click to re-enable')
-            }
+            onClick={() => onToggleSideTab('comments')}
+            aria-pressed={sideTab === 'comments'}
+            data-testid="latex-comments-toggle"
+            title={tr('批注侧栏', 'Comments sidebar')}
           >
-            {autoBuild ? <Eye aria-hidden className="size-4" /> : <EyeOff aria-hidden className="size-4" />}
-            {tr('自动编译', 'Auto-build')}
+            <MessageSquarePlus aria-hidden className="size-4" />
+            {tr('批注', 'Comments')}
           </Button>
-        )}
-        <Button variant="ghost" size="sm" onClick={() => window.location.assign('#/')} data-testid="latex-back">
-          {tr('所有项目', 'All Papers')}
-        </Button>
-        {canEdit && (
           <Button
-            variant="ghost"
+            variant={sideTab === 'library' ? 'secondary' : 'ghost'}
             size="sm"
-            onClick={onSaveNow}
-            disabled={!dirty || saving || permLost}
-            data-testid="latex-save"
-            title={permLost ? tr('当前账号无写入权限', 'No write permission for this account') : undefined}
+            onClick={() => onToggleSideTab('library')}
+            aria-pressed={sideTab === 'library'}
+            data-testid="latex-library-toggle"
+            title={tr('文献管理（导入 / DOI·arXiv 查询 / 引用插入 / 去重）', 'Reference library (Import / DOI·arXiv lookup / Insert cite / Deduplicate)')}
           >
-            {tr('保存', 'Save')}{dirty ? ' *' : ''}
+            <BookOpen aria-hidden className="size-4" />
+            {tr('文献', 'Refs')}
           </Button>
-        )}
-        <Button size="sm" onClick={onBuildNow} disabled={building} data-testid="latex-build">
-          {building ? <RefreshCw aria-hidden className="size-4 animate-spin" /> : <Play aria-hidden className="size-4" />}
-          {tr('编译', 'Build')}
-        </Button>
-        {building && canEdit && (
-          <Button variant="ghost" size="sm" onClick={onCancelBuild} data-testid="latex-build-cancel" title={tr('终止编译进程，保留已有产物', 'Stop current build while keeping existing artifacts')}>
-            <X aria-hidden className="size-4" />
-            {tr('取消', 'Cancel')}
-          </Button>
-        )}
-        {canEdit && (
           <Button
-            variant="ghost"
+            variant={sideTab === 'proposals' ? 'secondary' : 'ghost'}
             size="sm"
-            onClick={onToggleSettings}
-            data-testid="latex-settings-toggle"
-            title={tr('主文件与编译引擎', 'Main file and compiler engine')}
+            onClick={() => onToggleSideTab('proposals')}
+            aria-pressed={sideTab === 'proposals'}
+            data-testid="latex-proposals-toggle"
+            title={tr('论文助手（精读 / 写作 / 润色 / 去AI味 → 差异审阅 → 安全采纳）', 'Paper Assistant (Read / Write / Polish / De-AI → Diff review → Safe apply)')}
           >
-            <Settings2 aria-hidden className="size-4" />
-            {tr('编译设置', 'Settings')}
+            <Sparkles aria-hidden className="size-4" />
+            {tr('论文助手', 'AI Assistant')}
           </Button>
-        )}
+          <Button
+            variant={sideTab === 'rebuttal' ? 'secondary' : 'ghost'}
+            size="sm"
+            onClick={() => onToggleSideTab('rebuttal')}
+            aria-pressed={sideTab === 'rebuttal'}
+            data-testid="latex-rebuttal-toggle"
+            title={tr('审稿回复信（意见拆条 / 进度跟踪 / AI 草稿 / 导出 Response Letter）', 'Rebuttal Letter (Split points / Track progress / AI drafts / Export)')}
+          >
+            <Reply aria-hidden className="size-4" />
+            {tr('回复信', 'Rebuttal')}
+          </Button>
+          {canEdit && (
+            <Button
+              variant={autoBuild ? 'secondary' : 'ghost'}
+              size="sm"
+              onClick={onToggleAutoBuild}
+              aria-pressed={autoBuild}
+              data-testid="latex-auto-toggle"
+              title={
+                autoBuild
+                  ? tr('自动保存与自动编译均开启；点击仅关闭自动编译（自动保存保持开启）', 'Auto-save and auto-build are on; click to disable auto-build only')
+                  : tr('自动编译已关（自动保存仍会在停顿后进行）；点击重新开启', 'Auto-build is off (auto-save stays active); click to re-enable')
+              }
+            >
+              {autoBuild ? <Eye aria-hidden className="size-4" /> : <EyeOff aria-hidden className="size-4" />}
+              {tr('自动编译', 'Auto-build')}
+            </Button>
+          )}
+        </div>
+        <div
+          className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 lg:gap-2"
+          data-testid="latex-topbar-primary"
+        >
+          <Button variant="ghost" size="sm" onClick={() => window.location.assign('#/')} data-testid="latex-back">
+            {tr('所有项目', 'All Papers')}
+          </Button>
+          {canEdit && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={onSaveNow}
+              disabled={!dirty || saving || permLost || fileLoading || !hasActiveFile}
+              data-testid="latex-save"
+              title={permLost ? tr('当前账号无写入权限', 'No write permission for this account') : undefined}
+            >
+              {tr('保存', 'Save')}{dirty ? ' *' : ''}
+            </Button>
+          )}
+          <Button size="sm" onClick={onBuildNow} disabled={building} data-testid="latex-build">
+            {building ? <RefreshCw aria-hidden className="size-4 animate-spin" /> : <Play aria-hidden className="size-4" />}
+            {tr('编译', 'Build')}
+          </Button>
+          {building && (
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={canceling}
+              onClick={onCancelBuild}
+              data-testid="latex-build-cancel"
+              title={tr('终止编译进程，保留已有产物', 'Stop current build while keeping existing artifacts')}
+            >
+              <X aria-hidden className="size-4" />
+              {canceling ? tr('取消中…', 'Canceling…') : tr('取消', 'Cancel')}
+            </Button>
+          )}
+          {canEdit && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={onToggleSettings}
+              data-testid="latex-settings-toggle"
+              title={tr('主文件与编译引擎', 'Main file and compiler engine')}
+            >
+              <Settings2 aria-hidden className="size-4" />
+              {tr('编译设置', 'Settings')}
+            </Button>
+          )}
+        </div>
       </div>
       {settingsOpen && (
         <div className="flex w-full flex-wrap items-center gap-3 border-t border-border bg-panel px-4 py-3 text-sm" data-testid="latex-settings">

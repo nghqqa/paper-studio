@@ -194,16 +194,21 @@ async def test_ai_provider(body: AiProviderTestIn, user: CurrentUser) -> dict:
         key = org_row.ai_provider.api_key
     if not key:
         raise kind_error("validation", "API Key 不能为空")
+    from app.ai.client import openai_endpoint_url
+
+    try:
+        models_url = openai_endpoint_url(body.base_url, "models")
+    except ValueError as e:
+        raise kind_error("validation", str(e)) from None
     try:
         async with httpx.AsyncClient(timeout=8) as client:
-            r = await client.get(body.base_url.rstrip("/") + "/v1/models",
-                                headers={"Authorization": f"Bearer {key}"})
+            r = await client.get(models_url, headers={"Authorization": f"Bearer {key}"})
         r.raise_for_status()
         data = r.json()
         models = [m.get("id", "") for m in data.get("data", [])][:20]
         return {"ok": True, "models": models}
     except httpx.HTTPError as e:
-        return {"ok": False, "error": f"无法连接 {body.base_url}：{e}"}
+        return {"ok": False, "error": f"无法连接 {models_url}：{e}"}
     except ValueError as e:
         return {"ok": False, "error": f"响应不是 JSON：{e}"}
 

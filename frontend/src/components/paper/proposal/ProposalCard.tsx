@@ -3,8 +3,10 @@ import { CheckCircle2, ChevronDown, ChevronRight, FileWarning, Lock, Sparkles, X
 import { Button } from '@/components/ui/button'
 import { proposalActionLabel, protectionLabel, type PaperProposal } from '@/lib/api/paperProposals'
 import { useI18n } from '@/lib/i18n'
+import { hasRecordedInsertAnchor, isInsertAnchor } from '../proposalApply'
 import { computeDiff } from '../proposalDiff'
 import { truncate } from './anchorUtils'
+import { effectiveProtectionFlags } from './protectionCheck'
 
 const REFINE_CHIPS: ReadonlyArray<{ zh: string; en: string }> = [
   { zh: '更简洁', en: 'More concise' },
@@ -14,17 +16,21 @@ const REFINE_CHIPS: ReadonlyArray<{ zh: string; en: string }> = [
 
 export function ProposalCard({
   p,
+  activePath,
   expanded,
   onToggle,
   canEdit,
   busy = false,
-  acked,
-  onAck,
+  ackedText,
+  onToggleAck,
+  needsRelocate = false,
   batchChecked,
   onBatchCheck,
   showBatch,
   onLocate,
+  onOpenTargetFile,
   onApply,
+  onInsertAtCursor,
   onReject,
   onRefine,
   editing,
@@ -35,17 +41,21 @@ export function ProposalCard({
   onApplyEdited,
 }: {
   p: PaperProposal
+  activePath?: string | null
   expanded: boolean
   onToggle(): void
   canEdit: boolean
   busy?: boolean
-  acked: boolean
-  onAck(): void
+  ackedText?: string
+  onToggleAck(candidateText: string): void
+  needsRelocate?: boolean
   batchChecked: boolean
   onBatchCheck(): void
   showBatch: boolean
   onLocate(): void
+  onOpenTargetFile?(): void
   onApply(): void
+  onInsertAtCursor?(candidateText?: string): void
   onReject(): void
   onRefine?(instruction: string): void
   editing: boolean
@@ -58,15 +68,49 @@ export function ProposalCard({
   const { tr, locale } = useI18n()
   const [refining, setRefining] = useState(false)
   const [refineText, setRefineText] = useState('')
-  const parts = useMemo(() => computeDiff(p.anchor.original_text, p.suggested_text), [p.anchor.original_text, p.suggested_text])
-  const hasProtection = (p.protection_flags ?? []).length > 0
+  const candidateText = editing ? editedText : p.suggested_text
+  const parts = useMemo(() => computeDiff(p.anchor.original_text, candidateText), [p.anchor.original_text, candidateText])
+  const activeFlags = useMemo(() => effectiveProtectionFlags(p, candidateText), [p, candidateText])
+  const hasProtection = activeFlags.length > 0
+  const acked = hasProtection && ackedText === candidateText
+  const isInsert = isInsertAnchor({
+    original_text: p.anchor.original_text,
+    context_before: p.anchor.context_before,
+    context_after: p.anchor.context_after,
+    insert: p.anchor.insert ?? (p.action === 'writing' && p.anchor.original_text === ''),
+    offset: p.anchor.offset,
+    paragraph_index: p.anchor.paragraph_index,
+    paragraph_text: p.anchor.paragraph_text,
+  })
+  const missingAnchor =
+    isInsert &&
+    !hasRecordedInsertAnchor(
+      {
+        original_text: p.anchor.original_text,
+        context_before: p.anchor.context_before,
+        context_after: p.anchor.context_after,
+        offset: p.anchor.offset,
+        paragraph_index: p.anchor.paragraph_index,
+        paragraph_text: p.anchor.paragraph_text,
+        inline_offset: p.anchor.inline_offset,
+        inline_before: p.anchor.inline_before,
+        inline_after: p.anchor.inline_after,
+      },
+      p.mode,
+    )
+  const showCursorInsertAction = isInsert && (missingAnchor || needsRelocate)
+  const isOtherFile = Boolean(activePath && p.anchor.file && p.anchor.file !== activePath)
+  const headerTitle = p.anchor.original_text
+    ? truncate(p.anchor.original_text, 36)
+    : tr(`【光标插入】${truncate(p.suggested_text, 28)}`, `[Insert] ${truncate(p.suggested_text, 28)}`)
+
   return (
     <li className="rounded-lg border border-line bg-panel text-xs shadow-sm transition-colors hover:border-border-strong" data-testid={`proposal-${p.proposal_id}`}>
       <div className="flex items-center gap-1.5 p-2">
         {showBatch && <input type="checkbox" className="shrink-0 accent-primary" checked={batchChecked} onChange={onBatchCheck} aria-label={tr('加入批量', 'Include in batch')} />}
         <button className="min-w-0 flex-1 text-left" onClick={onToggle}>
-          <span className="block truncate font-medium text-fg-strong" title={p.anchor.original_text}>
-            {truncate(p.anchor.original_text, 36)}
+          <span className="block truncate font-medium text-fg-strong" title={p.anchor.original_text || p.suggested_text}>
+            {headerTitle}
           </span>
           <span className="mt-0.5 flex flex-wrap items-center gap-1 text-2xs text-fg-muted">
             <span className="rounded bg-sunken px-1 font-medium text-fg">{proposalActionLabel(p.action, locale)}</span>
@@ -74,11 +118,14 @@ export function ProposalCard({
               <span className="rounded bg-primary-soft px-1 text-primary">{tr('微调迭代', 'Refined')}</span>
             )}
             <span>· {p.model || '—'}</span>
-            <span>· {p.anchor.file}</span>
+            <span className={isOtherFile ? 'rounded bg-warning-soft px-1 text-warning-foreground' : undefined}>
+              · {p.anchor.file}
+              {isOtherFile ? tr('（非当前文件）', ' (other file)') : ''}
+            </span>
             {hasProtection && (
               <span className="inline-flex items-center gap-0.5 rounded bg-warning-soft px-1 text-warning-foreground" data-testid={`proposal-flags-${p.proposal_id}`}>
                 <FileWarning aria-hidden className="size-3" />
-                {(p.protection_flags ?? []).map((f) => protectionLabel(f, locale)).join(tr('、', ', '))}
+                {activeFlags.map((f) => protectionLabel(f, locale)).join(tr('、', ', '))}
               </span>
             )}
           </span>
@@ -97,15 +144,53 @@ export function ProposalCard({
               return <ins key={i} className="bg-ok/10 text-ok no-underline">{part.text}</ins>
             })}
           </div>
+          {isOtherFile && (
+            <div className="mt-1.5 flex items-center gap-2 rounded-md bg-info-bg/70 px-2 py-1 text-2xs text-info-fg" data-testid={`proposal-other-file-${p.proposal_id}`}>
+              <span className="min-w-0 flex-1">
+                {tr(`目标文件为 ${p.anchor.file}，当前打开的是 ${activePath}。`, `Target file is ${p.anchor.file}; currently viewing ${activePath}.`)}
+              </span>
+              {onOpenTargetFile && (
+                <Button size="xs" variant="outline" onClick={onOpenTargetFile} data-testid={`proposal-open-target-${p.proposal_id}`}>
+                  {tr('打开目标文件', 'Open Target File')}
+                </Button>
+              )}
+            </div>
+          )}
+          {showCursorInsertAction && canEdit && (
+            <div className="mt-1.5 flex flex-wrap items-center gap-1.5 rounded-md bg-warning-soft px-2 py-1.5 text-2xs text-warning-foreground" role="status" data-testid={`proposal-relocate-${p.proposal_id}`}>
+              <span className="min-w-0 flex-1">
+                {missingAnchor
+                  ? tr('该历史写作提案缺少插入锚点，请将光标放到目标位置后手动插入：', 'Legacy writing proposal lacks an insertion anchor; place your cursor and insert:')
+                  : tr('原插入位置已变化且无法唯一确认，请将光标移至目标位置后重新定位插入：', 'Original insertion point changed; move cursor to target and insert:')}
+              </span>
+              {onInsertAtCursor && (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={hasProtection && !acked}
+                  onClick={() => onInsertAtCursor(editing ? editedText : undefined)}
+                  data-testid={`proposal-insert-cursor-${p.proposal_id}`}
+                >
+                  {tr('在当前光标处插入', 'Insert at Cursor')}
+                </Button>
+              )}
+            </div>
+          )}
           {hasProtection && (
             <div className="mt-1.5 rounded-md bg-warning-soft px-2 py-1.5 text-warning-foreground" role="alert" data-testid={`proposal-protect-warn-${p.proposal_id}`}>
               <Lock aria-hidden className="mr-1 inline size-3" />
               {tr(
-                `检测到${(p.protection_flags ?? []).map((f) => protectionLabel(f, locale)).join('、')}——默认不改变实验数字、公式与引用。确认保留这些改动才能采纳：`,
-                `Detected ${(p.protection_flags ?? []).map((f) => protectionLabel(f, locale)).join(', ')} — confirm these changes before applying:`,
+                `检测到${activeFlags.map((f) => protectionLabel(f, locale)).join('、')}——默认不改变实验数字、公式与引用。确认保留当前文本中的改动才能采纳：`,
+                `Detected ${activeFlags.map((f) => protectionLabel(f, locale)).join(', ')} — confirm these changes for the current text before applying:`,
               )}
               <label className="ml-1 inline-flex items-center gap-0.5">
-                <input type="checkbox" className="accent-primary" checked={acked} onChange={onAck} data-testid={`proposal-ack-${p.proposal_id}`} />
+                <input
+                  type="checkbox"
+                  className="accent-primary"
+                  checked={acked}
+                  onChange={() => onToggleAck(candidateText)}
+                  data-testid={`proposal-ack-${p.proposal_id}`}
+                />
                 {tr('我已核对', 'Reviewed')}
               </label>
             </div>
@@ -119,7 +204,12 @@ export function ProposalCard({
                 data-testid={`proposal-edit-text-${p.proposal_id}`}
               />
               <div className="mt-1 flex gap-1">
-                <Button size="xs" disabled={!editedText.trim()} onClick={onApplyEdited} data-testid={`proposal-apply-edited-${p.proposal_id}`}>
+                <Button
+                  size="xs"
+                  disabled={!editedText.trim() || (hasProtection && !acked)}
+                  onClick={onApplyEdited}
+                  data-testid={`proposal-apply-edited-${p.proposal_id}`}
+                >
                   {tr('按编辑后文本采纳', 'Apply Edited')}
                 </Button>
                 <Button variant="ghost" size="xs" onClick={onCancelEdit}>
@@ -131,7 +221,7 @@ export function ProposalCard({
             <div className="mt-2 space-y-1.5">
               <div className="flex flex-wrap items-center gap-1">
                 <Button variant="ghost" size="xs" onClick={onLocate} data-testid={`proposal-locate-${p.proposal_id}`}>
-                  {tr('定位原文', 'Locate')}
+                  {isInsert ? tr('定位插入点', 'Locate Insertion') : tr('定位原文', 'Locate')}
                 </Button>
                 {canEdit && (
                   <>

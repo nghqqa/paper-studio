@@ -786,11 +786,576 @@
     return {ok: true, count: items.length, replaced: false, bib_heading: bibHeadingIndex};
   }
 
-  // 定位阶段（Builder 侧）：全文检索原文，唯一/歧义/跨段判定
+  // 捕获当前 Word 光标锚点（用于「论文写作」空光标生成：记录目标段落、段内精确位置、段内前后文与邻段上下文）
+  function builderCaptureCursor(payload) {
+    if (payload === undefined && typeof Asc !== "undefined" && Asc.scope) payload = Asc.scope.paperRefsPayload;
+    var doc = Api.GetDocument();
+    function normPara(raw) {
+      return String(raw || "").replace(/\r\n$/, "").replace(/[\r\n]$/, "");
+    }
+    var count = typeof doc.GetElementsCount === "function" ? doc.GetElementsCount() : 0;
+    var selRange = typeof doc.GetRangeBySelect === "function" ? doc.GetRangeBySelect() : null;
+    var curPara = typeof doc.GetCurrentParagraph === "function" ? doc.GetCurrentParagraph() : null;
+    if (!curPara && selRange && typeof selRange.GetParagraph === "function") {
+      try {
+        var ps = selRange.GetParagraph();
+        if (ps && ps.length) curPara = ps[0];
+      } catch (e) { /* noop */ }
+    }
+    var paraIndex = -1;
+    var paraText = curPara && typeof curPara.GetText === "function" ? normPara(curPara.GetText()) : "";
+    for (var i = 0; i < count; i += 1) {
+      var el = doc.GetElement(i);
+      if (curPara && el === curPara) {
+        paraIndex = i;
+        break;
+      }
+    }
+    if (paraIndex === -1 && curPara && typeof curPara.GetInternalId === "function") {
+      var wantId = curPara.GetInternalId();
+      for (var m = 0; m < count; m += 1) {
+        var em = doc.GetElement(m);
+        if (em && typeof em.GetInternalId === "function" && em.GetInternalId() === wantId) {
+          paraIndex = m;
+          break;
+        }
+      }
+    }
+    if (paraIndex === -1 && paraText) {
+      var hits = [];
+      for (var j = 0; j < count; j += 1) {
+        var el2 = doc.GetElement(j);
+        if (el2 && typeof el2.GetText === "function" && normPara(el2.GetText()) === paraText) {
+          hits.push(j);
+        }
+      }
+      if (hits.length === 1) paraIndex = hits[0];
+    }
+
+    var inlineOffset = null;
+    var inlineBefore = "";
+    var inlineAfter = "";
+    if (curPara && typeof curPara.GetRange === "function") {
+      var pRange = null;
+      try { pRange = curPara.GetRange(); } catch (e) { pRange = null; }
+      var paraStart = pRange && typeof pRange.GetStartPos === "function" ? pRange.GetStartPos() : 0;
+      var paraEnd = pRange && typeof pRange.GetEndPos === "function" ? pRange.GetEndPos() : paraText.length;
+
+      if (paraText.length === 0) {
+        inlineOffset = 0;
+        inlineBefore = "";
+        inlineAfter = "";
+      } else {
+        // ONLYOFFICE 10.0.0 实测：空光标下 doc.GetRangeBySelect().GetStartPos() 恒返回段首偏移，
+        // 须用 doc.GetCurrentSentence("before"/"after") 获取真实段内光标前后文；
+        // 有非空选区或模拟环境无 GetCurrentSentence 时再回退 selStart - paraStart。
+        var sentBefore = "";
+        var sentAfter = "";
+        try {
+          if (typeof doc.GetCurrentSentence === "function") {
+            sentBefore = normPara(doc.GetCurrentSentence("before"));
+            sentAfter = normPara(doc.GetCurrentSentence("after"));
+          }
+        } catch (e) { sentBefore = ""; sentAfter = ""; }
+
+        var charPos = -1;
+        if (sentBefore || sentAfter) {
+          var combined = sentBefore + sentAfter;
+          var idxAll = [];
+          if (combined) {
+            var pos0 = paraText.indexOf(combined);
+            while (pos0 !== -1 && idxAll.length < 10) {
+              idxAll.push(pos0 + sentBefore.length);
+              pos0 = paraText.indexOf(combined, pos0 + 1);
+            }
+          }
+          if (idxAll.length === 1) {
+            charPos = idxAll[0];
+          } else if (sentBefore && !sentAfter && paraText.slice(-sentBefore.length) === sentBefore) {
+            charPos = paraText.length;
+          } else if (!sentBefore && sentAfter && paraText.slice(0, sentAfter.length) === sentAfter) {
+            charPos = 0;
+          } else if (sentBefore) {
+            var bHits = [];
+            var bp = paraText.indexOf(sentBefore);
+            while (bp !== -1 && bHits.length < 10) {
+              bHits.push(bp + sentBefore.length);
+              bp = paraText.indexOf(sentBefore, bp + 1);
+            }
+            if (bHits.length === 1) {
+              charPos = bHits[0];
+            } else if (bHits.length > 1 && sentAfter) {
+              var narrowed = [];
+              for (var bi = 0; bi < bHits.length; bi += 1) {
+                if (paraText.slice(bHits[bi]).indexOf(sentAfter) === 0) narrowed.push(bHits[bi]);
+              }
+              if (narrowed.length === 1) charPos = narrowed[0];
+            }
+          } else if (sentAfter) {
+            var aPos = paraText.indexOf(sentAfter);
+            if (aPos !== -1 && paraText.indexOf(sentAfter, aPos + 1) === -1) {
+              charPos = aPos;
+            }
+          }
+        }
+
+        if (charPos === -1 && selRange && typeof selRange.GetStartPos === "function") {
+          var selStart = selRange.GetStartPos();
+          var selEnd = typeof selRange.GetEndPos === "function" ? selRange.GetEndPos() : selStart;
+          if (typeof selStart === "number" && selStart >= paraStart && selStart <= paraEnd) {
+            if (selEnd > selStart || typeof doc.GetCurrentSentence !== "function") {
+              charPos = Math.min(paraText.length, selStart - paraStart);
+            }
+          }
+        }
+
+        if (charPos >= 0) {
+          inlineOffset = charPos;
+          inlineBefore = paraText.slice(0, charPos);
+          inlineAfter = paraText.slice(charPos);
+        }
+      }
+    }
+
+    function textAt(idx) {
+      if (idx < 0 || idx >= count) return "";
+      var e = doc.GetElement(idx);
+      return e && typeof e.GetText === "function" ? normPara(e.GetText()) : "";
+    }
+    var before = paraIndex > 0 ? textAt(paraIndex - 1).slice(-400) : "";
+    var after = paraIndex >= 0 && paraIndex + 1 < count ? textAt(paraIndex + 1).slice(0, 400) : "";
+    return {
+      ok: true,
+      paragraph_index: paraIndex >= 0 ? paraIndex : null,
+      paragraph_text: paraText.slice(0, 2000),
+      inline_offset: inlineOffset,
+      inline_before: inlineBefore.slice(-400),
+      inline_after: inlineAfter.slice(0, 400),
+      context_before: before,
+      context_after: after,
+      offset: inlineOffset
+    };
+  }
+
+  // 定位与严格撤销（Builder 侧）：
+  // 1) 插入型提案（insert=true）：校验并恢复原段内光标位置（单行/多段均在段内光标处写入，绝不退化成 InsertParagraph after）；
+  //    原位置已变化/歧义则保持正文不变并返回 relocate_needed/ambiguous；旧提案缺段内位置返回 missing_anchor。
+  // 2) 严格撤销（undo=true & undo_insert=true）：仅移除本次插入的内容（单行删段内精确范围，多段删跨段插入范围并复原拆分句），
+  //    遇到相同文本歧义或后续人工修改则拒绝撤销，绝不猜测位置、删整段或覆盖作者修改。
+  // 3) 替换型提案：原文全文唯一精确检索（保留原有行为）。
   function builderLocateOriginal(payload) {
     if (payload === undefined && typeof Asc !== "undefined" && Asc.scope) payload = Asc.scope.paperRefsPayload;
     payload = payload || {};
     var doc = Api.GetDocument();
+
+    function normPara(raw) {
+      return String(raw || "").replace(/\r\n$/, "").replace(/[\r\n]$/, "");
+    }
+    var count = typeof doc.GetElementsCount === "function" ? doc.GetElementsCount() : 0;
+    function getParaText(idx) {
+      if (idx < 0 || idx >= count) return "";
+      var el = doc.GetElement(idx);
+      return el && typeof el.GetText === "function" ? normPara(el.GetText()) : "";
+    }
+    function rangeText(para, start, end, fallbackFull) {
+      if (end <= start) return "";
+      try {
+        var r = para.GetRange(start, end);
+        if (r && typeof r.GetText === "function") return normPara(r.GetText());
+      } catch (e) { /* fallback */ }
+      return typeof fallbackFull === "string" ? fallbackFull.slice(start, end) : "";
+    }
+    function paraSpanOf(para, fallbackText) {
+      if (para && typeof para.GetRange === "function") {
+        try {
+          var pr = para.GetRange();
+          if (pr && typeof pr.GetStartPos === "function" && typeof pr.GetEndPos === "function") {
+            var sp = pr.GetEndPos() - pr.GetStartPos();
+            if (sp >= 0) return sp;
+          }
+        } catch (e) { /* fallback */ }
+      }
+      return fallbackText.length;
+    }
+    // 将字符串索引映射到 ONLYOFFICE 段内 GetRange 坐标（兼容含公式/链接/上标引用的段落）
+    function charIdxToRangePos(para, pSpan, pText, targetCharIdx) {
+      if (targetCharIdx <= 0) return 0;
+      if (targetCharIdx >= pText.length) return pSpan;
+      if (pSpan === pText.length) {
+        if (rangeText(para, 0, targetCharIdx, pText).length === targetCharIdx) return targetCharIdx;
+      }
+      var lo = 0, hi = pSpan;
+      while (lo < hi) {
+        var mid = (lo + hi) >> 1;
+        var len = rangeText(para, 0, mid, pText).length;
+        if (len < targetCharIdx) lo = mid + 1;
+        else hi = mid;
+      }
+      return lo;
+    }
+    function findAllInString(hay, needle) {
+      var out = [];
+      if (!needle) return out;
+      var at = hay.indexOf(needle);
+      while (at !== -1 && out.length < 50) {
+        out.push(at);
+        at = hay.indexOf(needle, at + 1);
+      }
+      return out;
+    }
+    function paraDocStartOf(idx) {
+      var el = doc.GetElement(idx);
+      if (el && typeof el.GetRange === "function") {
+        try {
+          var r = el.GetRange();
+          if (r && typeof r.GetStartPos === "function") return r.GetStartPos();
+        } catch (e) { /* fallback */ }
+      }
+      var total = 0;
+      for (var pi = 0; pi < idx; pi += 1) {
+        var elP = doc.GetElement(pi);
+        var txtP = elP && typeof elP.GetText === "function" ? normPara(elP.GetText()) : "";
+        total += txtP.length + 1;
+      }
+      return total;
+    }
+    function neighborsMatch(idx, wantBefore, wantAfter, endIdx) {
+      var tailIdx = typeof endIdx === "number" ? endIdx : idx;
+      var bOk = !wantBefore || getParaText(idx - 1).slice(-wantBefore.length) === wantBefore;
+      var aOk = !wantAfter || getParaText(tailIdx + 1).slice(0, wantAfter.length) === wantAfter;
+      return bOk && aOk;
+    }
+
+    // ---------- A. 严格撤销插入型提案（只移除本次插入内容，绝不猜位置或删整段） ----------
+    if (payload.undo === true && payload.undo_insert === true) {
+      var appliedText = typeof payload.applied_text === "string"
+        ? payload.applied_text
+        : (typeof payload.original_text === "string" ? payload.original_text : "");
+      if (!appliedText) {
+        return { ok: false, reason: "invalid", error: "缺少待撤销的已写入正文" };
+      }
+      var uInlineBefore = typeof payload.inline_before === "string" ? payload.inline_before : "";
+      var uInlineAfter = typeof payload.inline_after === "string" ? payload.inline_after : "";
+      var uCtxBefore = typeof payload.context_before === "string" ? payload.context_before : "";
+      var uCtxAfter = typeof payload.context_after === "string" ? payload.context_after : "";
+      var uParaText = typeof payload.paragraph_text === "string" ? normPara(payload.paragraph_text) : "";
+      var hasUndoContext = uInlineBefore.length > 0 || uInlineAfter.length > 0 || uParaText.length > 0
+        || typeof payload.inline_offset === "number";
+      if (!hasUndoContext) {
+        return { ok: false, reason: "not_found", error: "缺少段内撤销上下文，为避免误删正文请使用 Ctrl+Z 手动撤销" };
+      }
+      var lines = appliedText.replace(/\r\n/g, "\n").split("\n");
+      if (lines.length === 1) {
+        var singleCands = [];
+        var wantSub = uInlineBefore + lines[0] + uInlineAfter;
+        for (var si = 0; si < count; si += 1) {
+          if (!neighborsMatch(si, uCtxBefore, uCtxAfter)) continue;
+          var spText = getParaText(si);
+          var spEl = doc.GetElement(si);
+          var spSpan = paraSpanOf(spEl, spText);
+          if (wantSub) {
+            // 若记录了原整段文本且段内前后文覆盖整段，要求严格匹配防止覆盖作者后续修改
+            if (uParaText && (uInlineBefore + uInlineAfter) === uParaText && spText !== wantSub) {
+              continue;
+            }
+            var hits = findAllInString(spText, wantSub);
+            for (var hi = 0; hi < hits.length; hi += 1) {
+              var sChar = hits[hi] + uInlineBefore.length;
+              var eChar = sChar + lines[0].length;
+              singleCands.push({
+                idx: si,
+                el: spEl,
+                span: spSpan,
+                text: spText,
+                startPos: charIdxToRangePos(spEl, spSpan, spText, sChar),
+                endPos: charIdxToRangePos(spEl, spSpan, spText, eChar),
+                expectedAfter: spText.slice(0, sChar) + spText.slice(eChar)
+              });
+            }
+          } else if (uParaText === "" && spText === lines[0]) {
+            singleCands.push({
+              idx: si,
+              el: spEl,
+              span: spSpan,
+              text: spText,
+              startPos: 0,
+              endPos: spSpan,
+              expectedAfter: ""
+            });
+          }
+        }
+        if (singleCands.length === 0) {
+          return { ok: false, reason: "not_found", error: "插入位置或周边正文已被修改，无法安全自动撤销（已保留当前正文）" };
+        }
+        if (singleCands.length > 1) {
+          return { ok: false, reason: "ambiguous", error: "文档中存在多处相同的候选文本，无法唯一确认撤销位置（已保留当前正文）" };
+        }
+        var target = singleCands[0];
+        var delRng = target.el.GetRange(target.startPos, target.endPos);
+        if (!delRng || typeof delRng.Delete !== "function") {
+          return { ok: false, reason: "error", error: "当前编辑器不支持段内范围删除，请使用 Ctrl+Z 撤销" };
+        }
+        var deleted = delRng.Delete();
+        var afterUndoText = normPara(target.el.GetText());
+        if (deleted === false || afterUndoText !== target.expectedAfter) {
+          return { ok: false, reason: "error", error: "段内撤销未生效或核验不符，请检查正文" };
+        }
+        return { ok: true, mode: "undo-inline", restored_text: afterUndoText };
+      }
+
+      // 多段插入的严格撤销：仅删除本次插入的多段文本与段落分隔，把后半句原样拼回前半句
+      var kLen = lines.length;
+      var multiCands = [];
+      for (var mi = 0; mi <= count - kLen; mi += 1) {
+        if (!neighborsMatch(mi, uCtxBefore, uCtxAfter, mi + kLen - 1)) continue;
+        var firstT = getParaText(mi);
+        var lastT = getParaText(mi + kLen - 1);
+        var firstTail = uInlineBefore + lines[0];
+        var lastHead = lines[kLen - 1] + uInlineAfter;
+        var firstOk = uParaText && (uInlineBefore + uInlineAfter) === uParaText
+          ? (firstT === firstTail)
+          : (firstTail ? firstT.slice(-firstTail.length) === firstTail : firstT === "");
+        var lastOk = uParaText && (uInlineBefore + uInlineAfter) === uParaText
+          ? (lastT === lastHead)
+          : (lastHead ? lastT.slice(0, lastHead.length) === lastHead : lastT === "");
+        if (!firstOk || !lastOk) continue;
+        var midOk = true;
+        for (var mm = 1; mm < kLen - 1; mm += 1) {
+          if (getParaText(mi + mm) !== lines[mm]) { midOk = false; break; }
+        }
+        if (!midOk) continue;
+        multiCands.push({ startIdx: mi, endIdx: mi + kLen - 1, firstT: firstT, lastT: lastT });
+      }
+      if (multiCands.length === 0) {
+        return { ok: false, reason: "not_found", error: "多段插入区域或其前后正文已被修改，无法安全自动撤销（已保留当前正文）" };
+      }
+      if (multiCands.length > 1) {
+        return { ok: false, reason: "ambiguous", error: "存在多处匹配的多段文本，无法唯一确认撤销位置（已保留当前正文）" };
+      }
+      var mc = multiCands[0];
+      var firstEl = doc.GetElement(mc.startIdx);
+      var lastEl = doc.GetElement(mc.endIdx);
+      var firstSpan = paraSpanOf(firstEl, mc.firstT);
+      var lastSpan = paraSpanOf(lastEl, mc.lastT);
+      var startCharInFirst = mc.firstT.length - lines[0].length;
+      var endCharInLast = lines[kLen - 1].length;
+      var expectedRestored = mc.firstT.slice(0, startCharInFirst) + mc.lastT.slice(endCharInLast);
+
+      // 分步精确撤销（避免跨段 GetStartPos 偏移误差）：
+      // 1) 仅删除前半段末尾插入的 lines[0]（保留前半段所有加粗/链接/公式等原有节点）
+      if (lines[0].length > 0) {
+        var fStart = charIdxToRangePos(firstEl, firstSpan, mc.firstT, startCharInFirst);
+        var fEnd = charIdxToRangePos(firstEl, firstSpan, mc.firstT, mc.firstT.length);
+        var fRng = firstEl.GetRange(fStart, fEnd);
+        if (!fRng || typeof fRng.Delete !== "function" || fRng.Delete() === false) {
+          return { ok: false, reason: "error", error: "无法精确移除多段撤销的首段插入内容，请使用 Ctrl+Z" };
+        }
+      }
+      // 2) 仅删除末段开头插入的 lines[kLen - 1]（保留后半段所有引用/公式/链接/格式）
+      if (lines[kLen - 1].length > 0) {
+        var lEnd = charIdxToRangePos(lastEl, lastSpan, mc.lastT, endCharInLast);
+        var lRng = lastEl.GetRange(0, lEnd);
+        if (!lRng || typeof lRng.Delete !== "function" || lRng.Delete() === false) {
+          return { ok: false, reason: "error", error: "无法精确移除多段撤销的末段插入内容，请使用 Ctrl+Z" };
+        }
+      }
+      // 3) 从后往前删除中间插入的新段落（保留末段自身，避免复制丢失 OMML 公式等特殊对象）
+      for (var delIdx = mc.endIdx - 1; delIdx > mc.startIdx; delIdx -= 1) {
+        var delEl = doc.GetElement(delIdx);
+        if (delEl && typeof delEl.Delete === "function") delEl.Delete();
+      }
+      // 4) 将光标移到末段开头并左选 1 步（精确选中段落分隔符）后删除，等价于 Backspace 合并两段：
+      //    完整保留前半段与后半段全部格式、超链接、引用与 OMML 公式
+      var tailEl = doc.GetElement(mc.startIdx + 1);
+      var merged = false;
+      if (tailEl && typeof tailEl.GetRange === "function"
+          && typeof doc.MoveCursorLeft === "function"
+          && typeof doc.GetRangeBySelect === "function") {
+        if (typeof doc.RemoveSelection === "function") {
+          try { doc.RemoveSelection(); } catch (e) { /* noop */ }
+        }
+        var tailRange = tailEl.GetRange();
+        if (tailRange && typeof tailRange.MoveCursorToPos === "function" && tailRange.MoveCursorToPos(0)) {
+          doc.MoveCursorLeft(1, true);
+          var breakRng = doc.GetRangeBySelect();
+          if (breakRng && typeof breakRng.Delete === "function" && breakRng.Delete() !== false) {
+            merged = true;
+          }
+        }
+      }
+      if (!merged && tailEl) {
+        // 兜底（模拟环境无 MoveCursorLeft）：按节点复制到首段并删尾段
+        var lastChildCount = typeof tailEl.GetElementsCount === "function" ? tailEl.GetElementsCount() : 0;
+        for (var lc = 0; lc < lastChildCount; lc += 1) {
+          var child = tailEl.GetElement(lc);
+          if (!child) continue;
+          var cloned = typeof child.Copy === "function" ? child.Copy() : null;
+          if (cloned && typeof firstEl.Push === "function") firstEl.Push(cloned);
+        }
+        if (typeof tailEl.Delete === "function") tailEl.Delete();
+      }
+      var newCount = doc.GetElementsCount();
+      var newFirstText = getParaText(mc.startIdx);
+      if (newCount !== count - (kLen - 1) || newFirstText !== expectedRestored) {
+        return { ok: false, reason: "error", error: "多段撤销后核验不符（现段数 " + newCount + "，正文：" + newFirstText.slice(0, 60) + "）" };
+      }
+      return { ok: true, mode: "undo-multi", restored_text: newFirstText };
+    }
+
+    // ---------- B. 插入型提案（论文写作）：严格恢复段内原光标位置 ----------
+    var isInsert = payload.insert === true || payload.original_text === "";
+    if (isInsert) {
+      var suggested = typeof payload.suggested_text === "string" ? payload.suggested_text : "";
+      if (!suggested || suggested.length > 20000) {
+        return { ok: false, reason: "invalid", error: "待插入正文为空或超长" };
+      }
+      if (payload.force_cursor === true) {
+        var curP = typeof doc.GetCurrentParagraph === "function" ? doc.GetCurrentParagraph() : null;
+        var curIdx = -1;
+        for (var ci = 0; ci < count; ci += 1) {
+          if (curP && doc.GetElement(ci) === curP) { curIdx = ci; break; }
+        }
+        return {
+          ok: true,
+          mode: "paste-inline",
+          force_cursor: true,
+          paragraph_index: curIdx,
+          before_doc_count: count,
+          before_para_text: curIdx >= 0 ? getParaText(curIdx) : ""
+        };
+      }
+
+      var wantInlineOffset = typeof payload.inline_offset === "number" && payload.inline_offset >= 0
+        ? payload.inline_offset
+        : null;
+      var wantInlineBefore = typeof payload.inline_before === "string" ? payload.inline_before : "";
+      var wantInlineAfter = typeof payload.inline_after === "string" ? payload.inline_after : "";
+      var wantParaText = typeof payload.paragraph_text === "string" ? normPara(payload.paragraph_text) : "";
+      var wantBefore = typeof payload.context_before === "string" ? payload.context_before : "";
+      var wantAfter = typeof payload.context_after === "string" ? payload.context_after : "";
+
+      // 旧提案缺少段内位置（例如只存了段落索引或无锚点）：拒绝猜测，要求显式手动定位光标
+      var hasInlineAnchor = wantInlineOffset !== null || wantInlineBefore.length > 0 || wantInlineAfter.length > 0;
+      if (!hasInlineAnchor) {
+        return {
+          ok: false,
+          reason: "missing_anchor",
+          error: "该旧提案缺少段内光标位置，请将光标移至目标位置后点击「在当前光标处插入」"
+        };
+      }
+
+      function findInlinePosInPara(para, pText) {
+        var pSpan = paraSpanOf(para, pText);
+        // 1) 优先按记录的段内坐标精确校验前后文
+        if (wantInlineOffset !== null && wantInlineOffset <= pSpan) {
+          var bAt = wantInlineOffset === 0 ? "" : rangeText(para, 0, wantInlineOffset, pText);
+          var aAt = wantInlineOffset >= pSpan ? "" : rangeText(para, wantInlineOffset, pSpan, pText);
+          var bOk = wantInlineBefore ? bAt.slice(-wantInlineBefore.length) === wantInlineBefore : (wantInlineOffset === 0);
+          var aOk = wantInlineAfter ? aAt.slice(0, wantInlineAfter.length) === wantInlineAfter : (wantInlineOffset === pSpan);
+          var emptyOk = (wantInlineBefore || wantInlineAfter) ? true : (pText === wantParaText);
+          if (bOk && aOk && emptyOk) {
+            return [wantInlineOffset];
+          }
+        }
+        // 2) 段前文字微调导致偏移移动时，按段内前后文唯一拼接定位
+        if (wantInlineBefore && wantInlineAfter) {
+          var combined = wantInlineBefore + wantInlineAfter;
+          var chHits = findAllInString(pText, combined);
+          var mapped = [];
+          for (var z = 0; z < chHits.length; z += 1) {
+            mapped.push(charIdxToRangePos(para, pSpan, pText, chHits[z] + wantInlineBefore.length));
+          }
+          return mapped;
+        }
+        if (wantInlineBefore && !wantInlineAfter) {
+          if (pText.slice(-wantInlineBefore.length) === wantInlineBefore) return [pSpan];
+          return [];
+        }
+        if (!wantInlineBefore && wantInlineAfter) {
+          if (pText.slice(0, wantInlineAfter.length) === wantInlineAfter) return [0];
+          return [];
+        }
+        return [];
+      }
+
+      var cands = [];
+      for (var k = 0; k < count; k += 1) {
+        if (!neighborsMatch(k, wantBefore, wantAfter)) continue;
+        var elK = doc.GetElement(k);
+        var txtK = getParaText(k);
+        var positions = findInlinePosInPara(elK, txtK);
+        for (var pi2 = 0; pi2 < positions.length; pi2 += 1) {
+          cands.push({ idx: k, el: elK, pos: positions[pi2], text: txtK, exactPara: wantParaText ? (txtK === wantParaText) : true });
+        }
+      }
+      // 多处命中时仅当唯一一处严格匹配原整段文本才消歧；若仍多处相同，拒绝猜测
+      if (cands.length > 1) {
+        var exactOnly = [];
+        for (var e2 = 0; e2 < cands.length; e2 += 1) {
+          if (cands[e2].exactPara) exactOnly.push(cands[e2]);
+        }
+        if (exactOnly.length === 1) cands = exactOnly;
+      }
+      if (cands.length === 0) {
+        return {
+          ok: false,
+          reason: "relocate_needed",
+          error: "原段内光标位置已变化且无法唯一确认，正文未作修改，请将光标移至目标位置后重新定位插入"
+        };
+      }
+      if (cands.length > 1) {
+        return {
+          ok: false,
+          reason: "ambiguous",
+          error: "文档中存在多处相同的目标位置，无法唯一确认插入点，正文未作修改，请手动定位光标后插入"
+        };
+      }
+
+      var chosen = cands[0];
+      var tRange = chosen.el && typeof chosen.el.GetRange === "function" ? chosen.el.GetRange() : null;
+      if (!tRange || typeof tRange.MoveCursorToPos !== "function") {
+        return { ok: false, reason: "relocate_needed", error: "当前编辑器不支持段内光标定位，请手动定位光标后插入" };
+      }
+      if (typeof doc.RemoveSelection === "function") {
+        try { doc.RemoveSelection(); } catch (e) { /* noop */ }
+      }
+      var moved = tRange.MoveCursorToPos(chosen.pos);
+      var curAfterMove = typeof doc.GetCurrentParagraph === "function" ? doc.GetCurrentParagraph() : null;
+      var samePara = !curAfterMove || curAfterMove === chosen.el
+        || (typeof curAfterMove.GetText === "function" && normPara(curAfterMove.GetText()) === chosen.text);
+      var sentOk = true;
+      if (typeof doc.GetCurrentSentence === "function" && (wantInlineBefore || wantInlineAfter)) {
+        try {
+          var vBefore = normPara(doc.GetCurrentSentence("before"));
+          var vAfter = normPara(doc.GetCurrentSentence("after"));
+          if (wantInlineBefore && vBefore && wantInlineBefore.slice(-vBefore.length) !== vBefore && vBefore.slice(-wantInlineBefore.length) !== wantInlineBefore) {
+            sentOk = false;
+          }
+          if (wantInlineAfter && vAfter && wantInlineAfter.slice(0, vAfter.length) !== vAfter && vAfter.slice(0, wantInlineAfter.length) !== wantInlineAfter) {
+            sentOk = false;
+          }
+        } catch (e) { /* ignore */ }
+      }
+      if (!moved || !samePara || !sentOk) {
+        return {
+          ok: false,
+          reason: "relocate_needed",
+          error: "段内光标恢复核验失败，正文未作修改，请手动定位光标后插入"
+        };
+      }
+      return {
+        ok: true,
+        mode: "paste-inline",
+        paragraph_index: chosen.idx,
+        inline_offset: chosen.pos,
+        before_doc_count: count,
+        before_para_text: chosen.text,
+        inline_before: wantInlineBefore,
+        inline_after: wantInlineAfter
+      };
+    }
+
+    // ---------- C. 替换型提案（非插入）：原文全文精确检索 ----------
     var original = typeof payload.original_text === "string" ? payload.original_text : "";
     if (!original || original.length > 20000) return { ok: false, reason: "invalid", error: "提案文本为空或超长" };
     var ranges = typeof doc.Search === "function" ? doc.Search(original, true) : null;
@@ -805,6 +1370,68 @@
     if (paraCount > 1) return { ok: false, reason: "multi_paragraph" };
     try { if (typeof range.Select === "function") range.Select(); } catch (e) { /* 选不中也继续（PasteHtml 落在光标处） */ }
     return { ok: true };
+  }
+
+  // 写入后核验（Builder 侧）：只有正文实际按预期落盘才确认成功，否则阻止提案记为「已采纳」
+  function builderVerifyInlineInsert(payload) {
+    if (payload === undefined && typeof Asc !== "undefined" && Asc.scope) payload = Asc.scope.paperRefsPayload;
+    payload = payload || {};
+    var doc = Api.GetDocument();
+    function normPara(raw) {
+      return String(raw || "").replace(/\r\n$/, "").replace(/[\r\n]$/, "");
+    }
+    var count = typeof doc.GetElementsCount === "function" ? doc.GetElementsCount() : 0;
+    function getParaText(idx) {
+      if (idx < 0 || idx >= count) return "";
+      var el = doc.GetElement(idx);
+      return el && typeof el.GetText === "function" ? normPara(el.GetText()) : "";
+    }
+    var suggested = typeof payload.suggested_text === "string" ? payload.suggested_text.replace(/\r\n/g, "\n") : "";
+    var lines = suggested.split("\n");
+    var beforeCount = typeof payload.before_doc_count === "number" ? payload.before_doc_count : -1;
+    var pIdx = typeof payload.paragraph_index === "number" ? payload.paragraph_index : -1;
+    var iBefore = typeof payload.inline_before === "string" ? payload.inline_before : "";
+    var iAfter = typeof payload.inline_after === "string" ? payload.inline_after : "";
+
+    if (payload.force_cursor === true) {
+      var probe = lines[0] || suggested;
+      for (var fi = 0; fi < count; fi += 1) {
+        if (getParaText(fi).indexOf(probe) !== -1) {
+          return { ok: true, mode: "paste-inline-cursor", count: count };
+        }
+      }
+      return { ok: false, reason: "write_failed", error: "光标处插入后未在正文中检测到写入内容" };
+    }
+
+    if (lines.length === 1) {
+      // 单行建议必须插在原段内，绝不能另起新段
+      if (beforeCount >= 0 && count !== beforeCount) {
+        return { ok: false, reason: "write_failed", error: "单行建议意外改变了段落数（原 " + beforeCount + "，现 " + count + "）" };
+      }
+      var curText = pIdx >= 0 ? getParaText(pIdx) : "";
+      var expectedPiece = iBefore + lines[0] + iAfter;
+      if (expectedPiece && curText.indexOf(expectedPiece) === -1) {
+        return { ok: false, reason: "write_failed", error: "段内插入结果核验不符，当前段正文：" + curText.slice(0, 80) };
+      }
+      return { ok: true, mode: "paste-inline", paragraph_index: pIdx, paragraph_text: curText };
+    }
+
+    // 多段建议：原段按光标拆分为前半段 + 首行、中间行、末行 + 后半段
+    var expectedCount = beforeCount >= 0 ? (beforeCount + lines.length - 1) : -1;
+    if (expectedCount >= 0 && count !== expectedCount) {
+      return { ok: false, reason: "write_failed", error: "多段插入后段落数不符（预期 " + expectedCount + "，实际 " + count + "）" };
+    }
+    var firstText = pIdx >= 0 ? getParaText(pIdx) : "";
+    var lastText = pIdx >= 0 ? getParaText(pIdx + lines.length - 1) : "";
+    var firstExpect = iBefore + lines[0];
+    var lastExpect = lines[lines.length - 1] + iAfter;
+    if (firstExpect && firstText.slice(-firstExpect.length) !== firstExpect) {
+      return { ok: false, reason: "write_failed", error: "多段插入前半段核验不符" };
+    }
+    if (lastExpect && lastText.slice(0, lastExpect.length) !== lastExpect) {
+      return { ok: false, reason: "write_failed", error: "多段插入后半段核验不符" };
+    }
+    return { ok: true, mode: "paste-multi", paragraph_index: pIdx, count: count };
   }
 
   // 定稿前清理托管标记（strip-bib-markers，P1-0-A）：仅删除唯一一组头标记段与「（完）」尾标记段，
@@ -1016,6 +1643,8 @@
     "collect-refs": builderCollectRefs,
     "set-bibliography": builderSetBibliography,
     "strip-bib-markers": builderStripBibMarkers,
+    "capture-cursor": builderCaptureCursor,
+    "verify-inline-insert": builderVerifyInlineInsert,
   };
 
   function callBuilder(kind, payload) {
@@ -1048,6 +1677,21 @@
       } catch (e) {
         resolve({ ok: false, error: "callCommand 失败：" + ((e && e.message) || String(e)) });
       }
+    });
+  }
+
+  function applyInlineInsertViaPlugin(payload) {
+    return new Promise(function (resolve) {
+      var suggested = typeof payload.suggested_text === "string" ? payload.suggested_text.replace(/\r\n/g, "\n") : "";
+      if (!suggested) {
+        resolve({ ok: false, reason: "invalid", error: "待插入正文为空" });
+        return;
+      }
+      // 单行与多段均使用 PasteText：在已恢复的零宽段内光标处原生写入，
+      // 单行留在原段内，多段按换行拆分当前段并保留前半句/后半句的格式、链接、引用与公式
+      window.Asc.plugin.executeMethod("PasteText", [suggested], function (ret) {
+        resolve({ ok: true, mode: "paste-text", ret: ret === undefined ? null : ret });
+      });
     });
   }
 
@@ -1088,6 +1732,23 @@
         if (!loc || loc.ok !== true) {
           var reason = (loc && loc.reason) || "error";
           return { ok: false, reason: reason, error: (loc && loc.error) || null };
+        }
+        if (loc.mode === "undo-inline" || loc.mode === "undo-multi") {
+          return loc;
+        }
+        if (loc.mode === "paste-inline") {
+          return applyInlineInsertViaPlugin(task.payload).then(function (pasted) {
+            if (!pasted || pasted.ok !== true) return pasted;
+            return callBuilder("verify-inline-insert", {
+              suggested_text: task.payload.suggested_text,
+              force_cursor: loc.force_cursor === true,
+              paragraph_index: loc.paragraph_index,
+              before_doc_count: loc.before_doc_count,
+              before_para_text: loc.before_para_text,
+              inline_before: loc.inline_before,
+              inline_after: loc.inline_after
+            });
+          });
         }
         return applyProposalViaPaste(task.payload);
       });
@@ -1176,7 +1837,7 @@
       });
   }
 
-  report("boot v0.4.3");
+  report("boot v0.4.6-inline-anchor");
   void 0;
   connect().catch(function (e) {
     report("connect-failed:" + (e && e.message));
@@ -1188,6 +1849,9 @@
       builderSetBibliography: builderSetBibliography,
       builderCollectRefs: builderCollectRefs,
       builderStripBibMarkers: builderStripBibMarkers,
+      builderCaptureCursor: builderCaptureCursor,
+      builderLocateOriginal: builderLocateOriginal,
+      builderVerifyInlineInsert: builderVerifyInlineInsert,
     };
   }
 })();

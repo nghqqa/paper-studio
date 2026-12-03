@@ -6,7 +6,19 @@ import { useI18n } from '@/lib/i18n'
 import type { Comment } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
-export function WordCommentsPanel({ pid, canEdit }: { pid: string; canEdit: boolean }) {
+export function WordCommentsPanel({
+  pid,
+  canEdit,
+  canComment = canEdit,
+  canResolve = canEdit,
+  canPromoteRebuttal = canEdit,
+}: {
+  pid: string
+  canEdit: boolean
+  canComment?: boolean
+  canResolve?: boolean
+  canPromoteRebuttal?: boolean
+}) {
   const { tr, locale } = useI18n()
   const [comments, setComments] = useState<Comment[] | null>(null)
   const [status, setStatus] = useState<'open' | 'resolved' | 'all'>('open')
@@ -159,14 +171,16 @@ export function WordCommentsPanel({ pid, canEdit }: { pid: string; canEdit: bool
                     </span>
                   </div>
                 )}
-                {canEdit && (
+                {(canComment || canResolve || canPromoteRebuttal) && (
                   <div className="mt-1.5 flex flex-wrap items-center gap-1">
                     {replyFor !== c.id ? (
                       <>
-                        <Button variant="ghost" size="sm" className="h-6 px-1.5" onClick={() => setReplyFor(c.id)} data-testid={`word-comment-reply-${c.id}`}>
-                          {tr('回复', 'Reply')}
-                        </Button>
-                        {!c.linked_rebuttal_id && (
+                        {canComment && (
+                          <Button variant="ghost" size="sm" className="h-6 px-1.5" onClick={() => setReplyFor(c.id)} data-testid={`word-comment-reply-${c.id}`}>
+                            {tr('回复', 'Reply')}
+                          </Button>
+                        )}
+                        {canPromoteRebuttal && !c.linked_rebuttal_id && (
                           <Button
                             variant="ghost"
                             size="sm"
@@ -180,7 +194,7 @@ export function WordCommentsPanel({ pid, canEdit }: { pid: string; canEdit: bool
                           </Button>
                         )}
                       </>
-                    ) : (
+                    ) : canComment ? (
                       <>
                         <input
                           className="min-w-0 flex-1 rounded border border-border bg-app px-1.5 py-1 text-fg"
@@ -199,17 +213,19 @@ export function WordCommentsPanel({ pid, canEdit }: { pid: string; canEdit: bool
                           {tr('发送', 'Send')}
                         </Button>
                       </>
+                    ) : null}
+                    {canResolve && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="ml-auto h-6 px-1.5"
+                        onClick={() => void setResolved(c.id, !c.resolved)}
+                        disabled={busy}
+                        data-testid={`word-comment-resolve-${c.id}`}
+                      >
+                        {c.resolved ? tr('重开', 'Reopen') : tr('标记已解决', 'Mark Resolved')}
+                      </Button>
                     )}
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="ml-auto h-6 px-1.5"
-                      onClick={() => void setResolved(c.id, !c.resolved)}
-                      disabled={busy}
-                      data-testid={`word-comment-resolve-${c.id}`}
-                    >
-                      {c.resolved ? tr('重开', 'Reopen') : tr('标记已解决', 'Mark Resolved')}
-                    </Button>
                   </div>
                 )}
               </li>

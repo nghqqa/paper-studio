@@ -72,10 +72,16 @@ class GenerateIn(BaseModel):
     mode: str = Field(default="latex")
     file: str = Field(min_length=1, max_length=400)
     base_sha: str = Field(min_length=8, max_length=64)
-    # 写作（action=writing）为插入型：original_text 允许为空（在光标处插入）
+    # 写作（action=writing）为插入型：original_text 允许为空（记录插入锚点 offset / 上下文 / Word 段落及段内位置）
     original_text: str = Field(default="", max_length=MAX_ORIGINAL)
+    offset: int | None = Field(default=None, ge=0)
     context_before: str = Field(default="", max_length=MAX_CONTEXT)
     context_after: str = Field(default="", max_length=MAX_CONTEXT)
+    paragraph_index: int | None = Field(default=None, ge=0)
+    paragraph_text: str = Field(default="", max_length=2000)
+    inline_offset: int | None = Field(default=None, ge=0)
+    inline_before: str = Field(default="", max_length=MAX_CONTEXT)
+    inline_after: str = Field(default="", max_length=MAX_CONTEXT)
     action: str = Field(default="polish")
     instruction: str | None = Field(default=None, max_length=MAX_INSTRUCTION)
     # 修复闭环（可选）：从编译错误发起的提案记录目标错误与关联 Issue，供 verify-fix 对照
@@ -156,12 +162,23 @@ def _prepare_generate(pid: str, body: GenerateIn, request: Request, user) -> tup
     client, _provider = _ai_client(user)
     who = getattr(user, "email", None) or (str(getattr(user, "id", "")) if user else None)
     placeholder = pp.Proposal(
-        proposal_id=pp.new_id(), mode=body.mode,  # type: ignore[arg-type]
+        proposal_id=pp.new_id(), project_id=pid, mode=body.mode,  # type: ignore[arg-type]
         action=body.action,  # type: ignore[arg-type]
         instruction=body.instruction,
-        anchor=pp.Anchor(file=body.file, base_sha=body.base_sha, original_text=body.original_text,
-                         context_before=body.context_before, context_after=body.context_after,
-                         insert=insert_mode),
+        anchor=pp.Anchor(
+            file=body.file,
+            base_sha=body.base_sha,
+            offset=body.offset,
+            original_text=body.original_text,
+            context_before=body.context_before,
+            context_after=body.context_after,
+            insert=insert_mode,
+            paragraph_index=body.paragraph_index,
+            paragraph_text=body.paragraph_text,
+            inline_offset=body.inline_offset,
+            inline_before=body.inline_before,
+            inline_after=body.inline_after,
+        ),
         suggested_text="", model="", created_by=who, status="generating",
         error_context=body.error_context, linked_issue_id=body.linked_issue_id,
         parent_proposal_id=body.parent_proposal_id,

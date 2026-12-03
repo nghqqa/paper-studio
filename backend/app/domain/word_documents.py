@@ -34,10 +34,55 @@ AI_POLISH_GUID = "asc.{C4D8E2F1-A3B5-4C6D-8E9F-0A1B2C3D4E5F}"
 REFS_GUID = "asc.{B7E1F4C2-8D3A-4E5F-9A6B-1C2D3E4F5A6B}"  # v0.4 文献引用桥
 
 
+_PLACEHOLDER_SECRET_PREFIXES = ("change-me", "replace-with", "your-", "example")
+_HEALTH_CACHE: dict[tuple[str, str, bool], tuple[float, bool]] = {}
+_HEALTH_OK_TTL_S = 10.0
+_HEALTH_FAIL_TTL_S = 3.0
+
+
+def is_placeholder_secret(secret: str) -> bool:
+    low = (secret or "").strip().lower()
+    return not low or any(low.startswith(prefix) for prefix in _PLACEHOLDER_SECRET_PREFIXES)
+
+
+def reset_health_cache() -> None:
+    _HEALTH_CACHE.clear()
+
+
 def ready() -> bool:
-    return bool(config.WORD_EDITOR_ON and config.ONLYOFFICE_JWT_SECRET
-                and all(_valid_base(u) for u in (config.ONLYOFFICE_URL,
-                            config.ONLYOFFICE_INTERNAL_URL, config.ONLYOFFICE_PUBLIC_URL)))
+    return bool(
+        config.WORD_EDITOR_ON
+        and not is_placeholder_secret(config.ONLYOFFICE_JWT_SECRET)
+        and all(_valid_base(u) for u in (
+            config.ONLYOFFICE_URL, config.ONLYOFFICE_INTERNAL_URL, config.ONLYOFFICE_PUBLIC_URL
+        ))
+    )
+
+
+async def probe_document_server(timeout_s: float = 1.5) -> bool:
+    """Live healthcheck against the configured ONLYOFFICE Document Server."""
+    url = f"{config.ONLYOFFICE_INTERNAL_URL}/healthcheck"
+    try:
+        async with httpx.AsyncClient(timeout=timeout_s, follow_redirects=False, trust_env=False) as client:
+            resp = await client.get(url)
+        return resp.status_code == 200 and resp.text.strip().lower() == "true"
+    except Exception:
+        return False
+
+
+async def service_ready(*, force_refresh: bool = False) -> bool:
+    """True only when Word mode is configured AND ONLYOFFICE Document Server is reachable."""
+    if not ready():
+        return False
+    key = (config.ONLYOFFICE_INTERNAL_URL, config.ONLYOFFICE_JWT_SECRET, config.WORD_EDITOR_ON)
+    now = time.monotonic()
+    if not force_refresh:
+        cached = _HEALTH_CACHE.get(key)
+        if cached and now < cached[0]:
+            return cached[1]
+    ok = await probe_document_server()
+    _HEALTH_CACHE[key] = (now + (_HEALTH_OK_TTL_S if ok else _HEALTH_FAIL_TTL_S), ok)
+    return ok
 
 
 def _valid_base(url: str) -> bool:
@@ -54,7 +99,10 @@ def require_ready() -> None:
     if not config.WORD_EDITOR_ON:
         raise ProjectError("Word 编辑器未开启", 404)
     if not ready():
-        raise ProjectError("Word 服务尚未配置：请启动 ONLYOFFICE 并配置 PATENT_STUDIO_ONLYOFFICE_JWT_SECRET", 503)
+        raise ProjectError(
+            "Word 服务尚未配置：请启动 ONLYOFFICE 并配置 ONLYOFFICE_JWT_SECRET（或 PATENT_STUDIO_ONLYOFFICE_JWT_SECRET）",
+            503,
+        )
 
 
 def _b64(data: bytes) -> str:

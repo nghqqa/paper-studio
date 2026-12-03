@@ -109,8 +109,13 @@ class Anchor(BaseModel):
     context_before: str = ""
     context_after: str = ""
     original_text: str
-    # 写作（插入型）提案：original_text 为空、insert=True——落地=在光标处插入建议文本
+    # 写作（插入型）提案：original_text 为空、insert=True——落地=按记录的插入锚点（offset/段内偏移与前后文）写入
     insert: bool = False
+    paragraph_index: int | None = None
+    paragraph_text: str = ""
+    inline_offset: int | None = None
+    inline_before: str = ""
+    inline_after: str = ""
 
 
 class ErrorContext(BaseModel):
@@ -136,6 +141,7 @@ class FixVerification(BaseModel):
 
 class Proposal(BaseModel):
     proposal_id: str
+    project_id: str | None = None
     mode: Literal["latex", "word"]
     action: Action
     instruction: str | None = None

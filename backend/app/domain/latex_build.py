@@ -24,7 +24,7 @@ import subprocess
 import threading
 import time
 
-from app import config
+from app import atomic, config
 from app.domain import latex_history, task_runner
 from app.domain.projects import (
     LATEX_INTERNAL_FILES,
@@ -147,17 +147,41 @@ def read_source_file(project, rel: str) -> str:
         return f.read()
 
 
-def save_source_file(project, rel: str, content: str) -> None:
+class StaleSourceError(ProjectError):
+    """并发保存检测到 base SHA 与磁盘当前内容不一致（409 stale）。"""
+
+    def __init__(self, current_sha: str, message: str = "文件已被另一会话修改，请刷新后再保存"):
+        super().__init__(message, 409)
+        self.sha = current_sha
+
+
+def _source_file_lock_name(project, resolved_path: str) -> str:
+    rel = os.path.relpath(resolved_path, project.dir).replace("\\", "/")
+    return "latex-file-" + hashlib.sha256(rel.encode("utf-8")).hexdigest()[:16]
+
+
+def save_source_file_checked(project, rel: str, content: str, base: str | None = None) -> str:
+    """在同一跨进程文件锁内完成 base SHA 校验与独立临时文件原子替换，返回新内容 SHA。"""
     p = resolve_source_path(project, rel)
-    if not os.path.isfile(p):
-        raise ProjectError("本轮不支持新建文件：目标必须已存在", 404)
-    ext = os.path.splitext(p)[1].lower()
-    if ext not in LATEX_TEXT_EXTS:
-        raise ProjectError(f"本轮仅支持文本文件编辑（{', '.join(LATEX_TEXT_EXTS)}）", 415)
-    tmp = p + ".w21tmp"
-    with open(tmp, "w", encoding="utf-8", newline="") as f:
-        f.write(content)
-    os.replace(tmp, p)
+    lock_name = _source_file_lock_name(project, p)
+    with atomic.studio_lock(project.dir, lock_name):
+        if not os.path.isfile(p):
+            raise ProjectError("本轮不支持新建文件：目标必须已存在", 404)
+        ext = os.path.splitext(p)[1].lower()
+        if ext not in LATEX_TEXT_EXTS:
+            raise ProjectError(f"本轮仅支持文本文件编辑（{', '.join(LATEX_TEXT_EXTS)}）", 415)
+        if base is not None:
+            with open(p, encoding="utf-8") as f:
+                cur = f.read()
+            cur_sha = hashlib.sha256(cur.encode()).hexdigest()
+            if base != cur_sha:
+                raise StaleSourceError(cur_sha)
+        atomic.write_text(p, content, newline="")
+    return hashlib.sha256(content.encode()).hexdigest()
+
+
+def save_source_file(project, rel: str, content: str) -> None:
+    save_source_file_checked(project, rel, content, base=None)
 
 
 # --- SyncTeX 正反向跳转（v0.4.2）：源码行 ⇄ PDF 位置 ---
@@ -390,8 +414,16 @@ def run_build(store, pid: str, engine: str | None = None) -> dict:
         # 编译前快照（防丢稿）：编译过的状态必在版本历史里；git 缺失静默跳过。
         # force=True：编译不受保存 90s 合并窗口约束（连续重编译每次都是独立快照点）
         latex_history.commit(src_root, "build", force=True)
+        from app.domain import history as _history_mod
+
+        hist_log = _history_mod.log(src_root)
+        source_version = len(hist_log)
+        source_sha = hist_log[0]["sha"] if hist_log else ""
 
         digest = digest_source(project)
+        source_digest = hashlib.sha256(
+            json.dumps(digest, sort_keys=True, ensure_ascii=False).encode("utf-8")
+        ).hexdigest()
         # 同秒内多次构建须保序（字典序=创建序），否则 list_builds 顺序随机翻转——
         # 用纳秒余数替代随机 hex，秒级前缀不变
         build_id = time.strftime("%Y%m%d-%H%M%S") + "-" + f"{time.time_ns() % 1_000_000_000:09d}"
@@ -410,6 +442,9 @@ def run_build(store, pid: str, engine: str | None = None) -> dict:
             "main": main,
             "latexmk": config.LATEX_LATEXMK,
             "digest": digest,
+            "source_digest": source_digest,
+            "source_version": source_version,
+            "source_sha": source_sha,
             "started_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
             "status": "running",
         }
@@ -468,7 +503,7 @@ def run_build(store, pid: str, engine: str | None = None) -> dict:
         if status == "error" and err and "超时" in err:
             diagnostics = [{"file": main, "line": None, "message": err}]
         elif status == "canceled":
-            diagnostics = [{"file": main, "line": None, "message": err or "已手动取消编译"}]
+            diagnostics = []
         elif status == "error":
             diagnostics = parse_diagnostics(tex_log) or parse_diagnostics(
                 open(log_path, encoding="utf-8", errors="replace").read()
@@ -503,7 +538,10 @@ def run_build(store, pid: str, engine: str | None = None) -> dict:
             }
         )
         _write_manifest(build_dir, manifest)
-        task_runner.prune_dirs(builds_dir(project), config.ARTIFACT_KEEP)
+        # 始终保留最近一次成功编译产物，防止连续失败或多次取消把上一次可用 PDF 淘汰
+        latest_ok = next((b.get("build_id") for b in list_builds(project) if b.get("status") == "ok"), None)
+        preserve = {str(latest_ok)} if latest_ok else None
+        task_runner.prune_dirs(builds_dir(project), config.ARTIFACT_KEEP, preserve=preserve)
         base = f"/api/projects/{pid}/latex/builds/{build_id}/artifacts"
         return {
             **manifest,

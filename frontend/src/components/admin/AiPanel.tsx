@@ -251,6 +251,12 @@ export function AiPanel() {
           <div className="grid gap-1">
             <Label htmlFor="ai-provider-url" className="text-xs">{tr('API 地址', 'API Base URL')}</Label>
             <Input ref={urlInputRef} id="ai-provider-url" value={provider.base_url} onChange={(e) => setProvider((c) => ({ ...c, base_url: e.target.value }))} placeholder="https://api.example.com/v1" data-testid="ai-provider-url" autoCorrect="off" autoCapitalize="none" spellCheck={false} />
+            <p className="text-2xs text-fg-muted">
+              {tr(
+                '支持主机根地址、/v1 结尾或反向代理前缀（如 https://proxy.example.com/openai/v1），请求自动保留前缀并仅拼接一个 /v1。',
+                'Supports host root, /v1 suffix, or reverse-proxy prefix (e.g., https://proxy.example.com/openai/v1); prefixes are preserved with a single /v1.',
+              )}
+            </p>
           </div>
           <div className="grid gap-1">
             <Label htmlFor="ai-provider-key" className="text-xs">API Key {settings.ai_provider?.has_api_key ? tr(`（已保存 ${settings.ai_provider.api_key_hint}，留空保留）`, `(saved ${settings.ai_provider.api_key_hint}, leave blank to keep)`) : ''}</Label>

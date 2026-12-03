@@ -190,18 +190,19 @@ async def issues_delete(pid: str, issue_id: str, request: Request):
 async def save_file(pid: str, rel: str, body: FileIn, request: Request, user: auth.CurrentUser):
     store = request.app.state.store
     project = store.get(pid)
-    cur = await asyncio.to_thread(latex_build.read_source_file, project, rel)
-    cur_sha = hashlib.sha256(cur.encode()).hexdigest()
-    if body.base is not None and body.base != cur_sha:
+    try:
+        new_sha = await asyncio.to_thread(
+            latex_build.save_source_file_checked, project, rel, body.content, body.base
+        )
+    except latex_build.StaleSourceError as e:
         raise HTTPException(
             status_code=409,
-            detail={"kind": "stale", "message": "文件已被另一会话修改，请刷新后再保存", "sha": cur_sha},
-        )
-    await asyncio.to_thread(latex_build.save_source_file, project, rel, body.content)
+            detail={"kind": "stale", "message": str(e), "sha": e.sha},
+        ) from None
     await asyncio.to_thread(
         latex_history.commit, project.dir, f"save {rel}", user.email if user is not None else None
     )
-    return {"ok": True, "path": rel, "sha": hashlib.sha256(body.content.encode()).hexdigest()}
+    return {"ok": True, "path": rel, "sha": new_sha}
 
 
 # 注意：rename/delete 必须先于 create（{rel:path} 贪婪匹配会把 ".../rename" 吞进 create）

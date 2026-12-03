@@ -27,12 +27,50 @@ export const CHANGE_CATEGORY_META: Record<ChangeCategory, { label: string; label
   fix: { label: '问题修复', labelEn: 'Fix', tone: 'ok' },
 }
 
-export const LATEST_RELEASE_VERSION = 'v1.4.8'
+export const LATEST_RELEASE_VERSION = 'v1.4.9'
 
 /**
  * 面向科研用户的版本演进记录（按发布时间倒序）。
  */
 export const CHANGELOG_RELEASES: ReleaseEntry[] = [
+  {
+    id: 'v1.4.9',
+    version: 'v1.4.9',
+    date: '2026-12-03',
+    title: '多人合稿防覆盖、导师定稿版本核对与 Word 段内 AI 写作',
+    titleEn: 'Safer coauthor saves, version-bound approvals and inline AI drafting in Word',
+    summary: '两人同时保存同一章节时保留冲突方的草稿。导师确认的版本与看过的 PDF 对应。Word 写作建议可以插回起草时的光标位置，LaTeX 提案也能按所属文件采纳和撤销。',
+    summaryEn: 'Conflicting LaTeX saves preserve the local draft. Review approvals identify the PDF that was reviewed. Word suggestions return to the original caret, and LaTeX proposals target the correct file.',
+    badge: '最新',
+    badgeEn: 'Latest',
+    changes: [
+      {
+        category: 'fix',
+        text: '两位作者同时保存同一 LaTeX 文件时，冲突方可保留本地修改并核对差异。从搜索结果跳到其他章节再返回，也能恢复自动保存前的输入。',
+        textEn: 'When coauthors save the same LaTeX file concurrently, the conflicting draft is kept for comparison. Unsaved edits can also be recovered after following a search result into another chapter.',
+      },
+      {
+        category: 'fix',
+        text: '公开审阅页绑定具体 PDF 和源码版本。作者更新稿件后，页面提示哪些改动待编译或需重新审阅，避免把对旧 PDF 的确认记到新稿。',
+        textEn: 'Public reviews bind the PDF to its source revision. Reviewers can see when newer edits need a build or another review before approval.',
+      },
+      {
+        category: 'improvement',
+        text: 'Word 写作建议可在原句中间插入，移动光标后仍能回到起草位置。多段插入与撤销保留相邻的超链接、引用和公式。具有评论权限的审阅者也能在项目侧栏回复。',
+        textEn: 'Word can insert a suggestion at the original position within a sentence after the caret moves. Multiline insertions and undo preserve adjacent links, citations and equations. Reviewers with comment permission can reply in the project sidebar.',
+      },
+      {
+        category: 'fix',
+        text: 'LaTeX 提案按所属文件采纳、批量处理和撤销；空光标起草会记录插入位置。编辑建议后若改动数值、引用或公式，采纳前须重新核对。个人和机构模型接入均支持带 /v1 或代理路径的地址。',
+        textEn: 'LaTeX proposals retain their target file for apply, batch apply and undo. Drafting records the insertion point. Changes to numbers, citations or equations require confirmation for the final text. Personal and team model connections accept /v1 URLs and proxy prefixes.',
+      },
+      {
+        category: 'fix',
+        text: '工作台可以取消正在运行的 LaTeX 编译，保留上一次成功的 PDF，并支持修改后再次编译。',
+        textEn: 'Cancel a running LaTeX build, keep the last successful PDF available, and compile again after editing.',
+      },
+    ],
+  },
   {
     id: 'v1.4.8',
     version: 'v1.4.8',
@@ -41,8 +79,6 @@ export const CHANGELOG_RELEASES: ReleaseEntry[] = [
     titleEn: 'LaTeX Diff Toolchain Fix, arXiv Fallback Retrieval & Accessibility Hardening',
     summary: '补齐返修高亮 PDF（latexdiff）所需的 ulem.sty 与 CFONT 回退链、打通 arXiv 查询限流时的 OpenAlex 兜底检索与多源混排，并修复文献建库刷新文件树、PDF 双击反向定位、公开审阅页撤销提示及多项 WCAG AA 无障碍体验细节。',
     summaryEn: 'Added ulem.sty and CFONT fallback support for revision-diff PDFs, added HTTPS + OpenAlex fallback for arXiv lookup alongside interleaved multi-source search, and refined file-tree refresh, PDF double-click reverse SyncTeX, share revocation notices, and WCAG AA accessibility details.',
-    badge: '最新',
-    badgeEn: 'Latest',
     changes: [
       {
         category: 'fix',

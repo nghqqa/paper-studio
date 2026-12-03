@@ -67,23 +67,24 @@
 
 ### 1. Quick Mode (LaTeX + AI + Zotero + Figures + Rebuttal)
 
-Starts a single self-contained container in under a minute:
+Starts a single self-contained container in under a minute — **no ONLYOFFICE or `ONLYOFFICE_JWT_SECRET` required**:
 
 ```bash
 git clone https://github.com/nghqqa/paper-studio.git
 cd paper-studio
 cp .env.example .env
-# Edit .env and set a random PAPER_STUDIO_SECRET (>= 32 chars):
-#   openssl rand -hex 32
+# Edit .env and set ONLY PAPER_STUDIO_SECRET (>= 32 random chars, e.g. `openssl rand -hex 32`).
+# ONLYOFFICE_JWT_SECRET can remain omitted or empty in lightweight mode.
 docker compose up -d
 ```
 
-Open `http://localhost:8000` in your browser. The **first registered account** automatically becomes the platform administrator.
+Open `http://localhost:8000` in your browser. The **first registered account** automatically becomes the platform administrator. In lightweight mode (without Document Server), the New Project dialog automatically defaults to **LaTeX** and indicates that Word editing is currently unavailable.
 
 ### 2. Full Mode (LaTeX + Native Word Editing via ONLYOFFICE)
 
 ```bash
-# In .env, also set a random ONLYOFFICE_JWT_SECRET (>= 32 chars)
+# In .env, uncomment and set an explicit random ONLYOFFICE_JWT_SECRET (>= 16 chars, recommended `openssl rand -hex 32`;
+# empty or placeholder values are rejected at startup when `--profile word` is enabled),
 # and set PAPER_STUDIO_PUBLIC_ORIGIN / PAPER_STUDIO_ONLYOFFICE_URL to browser-reachable addresses.
 docker compose --profile word up -d
 ```

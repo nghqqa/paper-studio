@@ -4,11 +4,11 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirro
 import { bracketMatching, foldGutter, foldKeymap, StreamLanguage, type StreamParser, syntaxHighlighting } from '@codemirror/language'
 import { stexMath } from '@codemirror/legacy-modes/mode/stex'
 import { search, searchKeymap } from '@codemirror/search'
-import { EditorState } from '@codemirror/state'
+import { Compartment, EditorState } from '@codemirror/state'
 import { drawSelection, EditorView as EV, EditorView, highlightActiveLine, keymap, lineNumbers } from '@codemirror/view'
-import { applyToView, type AnchorLike, locateAnchor, revertInView } from '@/components/paper/proposalApply'
+import { applyToText, applyToView, type AnchorLike, locateAnchor, revertInText, revertInView } from '@/components/paper/proposalApply'
 import type { GlossaryEntry } from '@/lib/api/glossary'
-import type { LatexDiagnostic, LatexFileInfo } from '@/lib/api/latex'
+import { latexApi, type LatexDiagnostic, type LatexFileInfo } from '@/lib/api/latex'
 import { tr } from '@/lib/i18n'
 import { type CiteCandidate, makeCiteSource, makeRefSource } from '../citeCompletions'
 import {
@@ -33,6 +33,7 @@ export function useLatexEditorState({
   pid,
   ctrl,
   active,
+  fileLoading = false,
   reloadTick,
   canEdit,
   main,
@@ -50,12 +51,13 @@ export function useLatexEditorState({
   pid: string
   ctrl: SaveBuildController
   active: string | null
+  fileLoading?: boolean
   reloadTick: number
   canEdit: boolean
   main: string
   files: LatexFileInfo[]
   diagList: LatexDiagnostic[]
-  openFile: (rel: string) => Promise<void>
+  openFile: (rel: string) => Promise<unknown>
   citeDataRef: MutableRefObject<{ cites: CiteCandidate[] }>
   glossaryRef?: MutableRefObject<GlossaryEntry[]>
   contentIndex: ProjectContentIndex
@@ -65,6 +67,9 @@ export function useLatexEditorState({
   onProposeFixFromDiag?: (diag: LatexDiagnostic) => void
 }) {
   const viewRef = useRef<EditorView | null>(null)
+  const editableCompRef = useRef<Compartment | null>(null)
+  if (!editableCompRef.current) editableCompRef.current = new Compartment()
+  const editableComp = editableCompRef.current
   const onSearchOpenRef = useRef(onSearchOpen)
   onSearchOpenRef.current = onSearchOpen
   const onLocateFlashRef = useRef(onLocateFlash)
@@ -75,6 +80,11 @@ export function useLatexEditorState({
   activeRef.current = active
   const filesRef = useRef(files)
   filesRef.current = files
+
+  const isReady = Boolean(active && !fileLoading && ctrl.getPath() === active)
+  const isEditable = Boolean(canEdit && isReady)
+  const isEditableRef = useRef(isEditable)
+  isEditableRef.current = isEditable
 
   const [cursorLine, setCursorLine] = useState<number | null>(null)
   const [mathPreview, setMathPreview] = useState<MathPreview | null>(null)
@@ -135,13 +145,14 @@ export function useLatexEditorState({
                 }),
               ]
             : []),
-          ...(canEdit ? [] : [EditorState.readOnly.of(true), EV.editable.of(false)]),
+          editableComp.of(isEditableRef.current ? [] : [EditorState.readOnly.of(true), EV.editable.of(false)]),
           EditorView.theme({
             '&': { height: '100%' },
             '.cm-scroller': { overflow: 'auto' },
           }),
           EV.updateListener.of((u) => {
             if (u.docChanged) {
+              if (!isEditableRef.current || !ctrl.getPath()) return
               ctrl.edit(u.state.doc.toString())
               setDocRev((cur) => ({ key: stateKey, rev: cur.key === stateKey ? cur.rev + 1 : 1 }))
             }
@@ -168,6 +179,14 @@ export function useLatexEditorState({
       : []
     view.dispatch({ effects: setDiagnosticsEffect.of(activeDiags) })
   }, [diagList, active, st])
+
+  useEffect(() => {
+    const view = viewRef.current
+    if (!view) return
+    view.dispatch({
+      effects: editableComp.reconfigure(isEditable ? [] : [EditorState.readOnly.of(true), EV.editable.of(false)]),
+    })
+  }, [editableComp, isEditable, st])
 
   useEffect(() => {
     setMathPreview(null)
@@ -202,7 +221,7 @@ export function useLatexEditorState({
   const insertAtCursor = useCallback(
     (text: string) => {
       const view = viewRef.current
-      if (!view || !canEdit) return
+      if (!view || !isEditable) return
       const sel = view.state.selection.main
       view.dispatch({
         changes: { from: sel.from, to: sel.to, insert: text },
@@ -211,14 +230,14 @@ export function useLatexEditorState({
       })
       view.focus()
     },
-    [canEdit],
+    [isEditable],
   )
 
   const insertCitations = useCallback(
     (entries: { citation_key: string }[], command: string) => {
       const keys = entries.map((e) => e.citation_key)
       const view = viewRef.current
-      if (!view || !active) return
+      if (!view || !isEditable) return
       const sel = view.state.selection.main
       const ins = `\\${command}{${keys.join(',')}}`
       view.dispatch({
@@ -229,7 +248,7 @@ export function useLatexEditorState({
       })
       view.focus()
     },
-    [active],
+    [isEditable],
   )
 
   const getSelection = useCallback(() => {
@@ -241,15 +260,50 @@ export function useLatexEditorState({
   }, [active])
 
   const doApplyProposal = useCallback(
-    (anchor: AnchorLike, suggested: string) =>
-      applyToView(viewRef.current, anchor, suggested, active, active ?? ''),
-    [active],
+    (anchor: AnchorLike, suggested: string, opts?: { forceCursor?: boolean }) => {
+      const view = viewRef.current
+      const activeFile = active ?? ''
+      // 跨文件提案由上层 applyFileProposal 走纯文本安全路径（不经过当前 CodeMirror 视图）
+      if (anchor.file && anchor.file !== activeFile) return { ok: false, reason: 'file_mismatch' as const }
+      return applyToView(view, anchor, suggested, active, activeFile, { ...opts, currentPid: pid })
+    },
+    [active, pid],
   )
 
   const doRevertProposal = useCallback(
-    (anchor: AnchorLike, appliedText: string) =>
-      revertInView(viewRef.current, anchor, appliedText, active, active ?? ''),
-    [active],
+    (anchor: AnchorLike, appliedText: string) => {
+      const view = viewRef.current
+      const activeFile = active ?? ''
+      if (anchor.file && anchor.file !== activeFile) return { ok: false, reason: 'file_mismatch' as const }
+      return revertInView(view, anchor, appliedText, active, activeFile, { currentPid: pid })
+    },
+    [active, pid],
+  )
+
+  const doApplyFileProposal = useCallback(
+    async (anchor: AnchorLike, suggested: string) => {
+      // 跨文件批量采纳：目标文件未在编辑器中打开——读服务器最新版本，纯文本定位后带 base SHA 保存，
+      // 绝不经过当前文件的 CodeMirror 视图（两个章节有相同句子时只改目标文件的目标位置）
+      if (!anchor.file) return { ok: false, reason: 'file_mismatch' as const }
+      const read = await latexApi.read(pid, anchor.file)
+      const res = applyToText(read.content, anchor, suggested, anchor.file, anchor.file, { currentPid: pid })
+      if (!res.outcome.ok || res.nextDoc === undefined) return res.outcome
+      await latexApi.save(pid, anchor.file, res.nextDoc, read.sha)
+      return res.outcome
+    },
+    [pid],
+  )
+
+  const doRevertFileProposal = useCallback(
+    async (anchor: AnchorLike, appliedText: string) => {
+      if (!anchor.file) return { ok: false, reason: 'file_mismatch' as const }
+      const read = await latexApi.read(pid, anchor.file)
+      const res = revertInText(read.content, anchor, appliedText, anchor.file, anchor.file, { currentPid: pid })
+      if (!res.outcome.ok || res.nextDoc === undefined) return res.outcome
+      await latexApi.save(pid, anchor.file, res.nextDoc, read.sha)
+      return res.outcome
+    },
+    [pid],
   )
 
   const locateProposal = useCallback(
@@ -267,7 +321,9 @@ export function useLatexEditorState({
           onLocateFlashRef.current(
             loc.reason === 'ambiguous'
               ? tr('定位：原文出现多处且无法消歧', 'Locate: multiple matches found, cannot disambiguate')
-              : tr('定位：原文已变化（找不到该段）', 'Locate: source text has changed (segment not found)'),
+              : loc.reason === 'missing_anchor'
+                ? tr('定位：该历史提案缺少插入锚点，请手动定位光标', 'Locate: legacy proposal lacks an insertion anchor; place cursor manually')
+                : tr('定位：原文已变化（找不到该段）', 'Locate: source text has changed (segment not found)'),
           )
         }
       }
@@ -280,6 +336,7 @@ export function useLatexEditorState({
   const activeRev = docRev.key === stateKey ? docRev.rev : 0
 
   const docStats = useMemo(() => {
+    if (!active) return null
     const doc = activeRev > 0 ? (viewRef.current?.state.doc ?? st?.doc) : st?.doc
     if (!doc) return null
     const text = doc.toString()
@@ -287,7 +344,7 @@ export function useLatexEditorState({
     const words = (text.match(/[A-Za-z0-9]+/g) ?? []).length
     return { cjk, words, lines: doc.lines }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [st, activeRev])
+  }, [st, active, activeRev])
 
   const wholeDocStats = useMemo(() => {
     const doc = activeRev > 0 ? (viewRef.current?.state.doc ?? st?.doc) : st?.doc
@@ -339,6 +396,8 @@ export function useLatexEditorState({
     selectionChars,
     doApplyProposal,
     doRevertProposal,
+    doApplyFileProposal,
+    doRevertFileProposal,
     locateProposal,
     docStats,
     wholeDocStats,

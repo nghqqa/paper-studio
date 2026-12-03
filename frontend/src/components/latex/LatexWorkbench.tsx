@@ -93,6 +93,7 @@ export function LatexWorkbench({ pid }: { pid: string }) {
     pid,
     ctrl: session.ctrl,
     active: session.active,
+    fileLoading: session.fileLoading,
     reloadTick: session.reloadTick,
     canEdit,
     main,
@@ -112,6 +113,7 @@ export function LatexWorkbench({ pid }: { pid: string }) {
   const savedSha = session.snap?.savedSha ?? null
   const saving = session.snap?.saving ?? false
   const building = session.snap?.building ?? false
+  const canceling = session.snap?.canceling ?? false
   const conflict = session.snap?.conflict ?? false
   const permLost = session.snap?.permLost ?? false
   const notice = session.snap?.notice ?? null
@@ -188,15 +190,18 @@ export function LatexWorkbench({ pid }: { pid: string }) {
             : 'current'
 
   return (
-    <div className="latex-workspace flex h-full min-h-0 flex-col bg-app text-fg" data-testid="latex-workbench">
+    <div className="latex-workspace flex h-full min-h-0 w-full min-w-0 flex-col bg-app text-fg" data-testid="latex-workbench">
       <LatexTopBar
         title={title}
         engine={engine}
         main={main}
         canEdit={canEdit}
+        hasActiveFile={Boolean(session.active)}
+        fileLoading={session.fileLoading}
         dirty={dirty}
         saving={saving}
         building={building}
+        canceling={canceling}
         permLost={permLost}
         autoBuild={session.autoBuild}
         sideTab={sideTab}
@@ -234,7 +239,7 @@ export function LatexWorkbench({ pid }: { pid: string }) {
         onOpenConflictMerge={() => setConflictMergeOpen(true)}
       />
 
-      <div className="flex min-h-0 flex-1">
+      <div className="flex min-h-0 min-w-0 flex-1">
         <LatexLeftSidebar
           pid={pid}
           sideView={sideView}
@@ -278,6 +283,7 @@ export function LatexWorkbench({ pid }: { pid: string }) {
               <LatexEditorPane
                 pid={pid}
                 active={session.active}
+                fileLoading={session.fileLoading}
                 openTabs={session.openTabs}
                 files={session.files}
                 docStats={editor.docStats}
@@ -314,6 +320,7 @@ export function LatexWorkbench({ pid }: { pid: string }) {
                 title={title}
                 engine={engine}
                 building={building}
+                canceling={canceling}
                 dirty={dirty}
                 outcome={session.outcome}
                 latest={latest}
@@ -364,6 +371,8 @@ export function LatexWorkbench({ pid }: { pid: string }) {
             selectionChars={editor.selectionChars}
             applyProposal={editor.doApplyProposal}
             revertProposal={editor.doRevertProposal}
+            applyFileProposal={canEdit ? editor.doApplyFileProposal : undefined}
+            revertFileProposal={canEdit ? editor.doRevertFileProposal : undefined}
             locateProposal={editor.locateProposal}
             verifyProposalFix={canEdit ? review.verifyProposalFix : undefined}
           />
@@ -412,8 +421,10 @@ export function LatexWorkbench({ pid }: { pid: string }) {
       <CrossFileSearch index={session.contentIndex} openSignal={searchSignal} onPick={editor.jumpToSearchHit} />
       <LatexStatusBar
         active={session.active}
+        fileLoading={session.fileLoading}
         dirty={dirty}
         building={building}
+        canceling={canceling}
         latest={latest}
         staleNow={staleNow}
         onJumpToLine={(n) => {

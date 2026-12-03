@@ -221,7 +221,7 @@ describe('publicShare · 匿名审阅页', () => {
     const confirmation: Confirmation = { version: 3, sha: 'abc123', name: '张客户', note: null, confirmed_at: 1_757_002_000 }
     const confirm = vi.spyOn(api, 'publicConfirm').mockResolvedValue(confirmation)
     expect(await useStudio.getState().confirmPublic()).toBe(true)
-    expect(confirm).toHaveBeenCalledWith('tok-pub-1', { name: '张客户', note: undefined })
+    expect(confirm).toHaveBeenCalledWith('tok-pub-1', { name: '张客户', note: undefined, version: 3, sha: 'abc123' })
     expect(useStudio.getState().publicMeta?.confirmation).toEqual(confirmation)
 
     vi.spyOn(api, 'publicConfirm').mockRejectedValue(kindError(410, 'share.expired', '审阅链接已过期'))

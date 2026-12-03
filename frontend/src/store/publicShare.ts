@@ -165,14 +165,37 @@ export const publicShareSlice: Slice<PublicShareSlice> = (set, get) => {
     },
 
     confirmPublic: async (note) => {
-      const { publicToken, guestName } = get()
+      const { publicToken, guestName, publicMeta } = get()
       if (!publicToken) return false
       try {
-        const confirmation = await api.publicConfirm(publicToken, { name: guestName, note })
-        set((s) => ({ publicMeta: s.publicMeta ? { ...s.publicMeta, confirmation } : s.publicMeta }))
+        const body: Parameters<typeof api.publicConfirm>[1] = { name: guestName, note }
+        if (publicMeta) {
+          body.version = publicMeta.version
+          body.sha = publicMeta.sha
+          if (publicMeta.build_id) body.build_id = publicMeta.build_id
+          if (publicMeta.source_digest) body.source_digest = publicMeta.source_digest
+        }
+        const confirmation = await api.publicConfirm(publicToken, body)
+        set((s) => ({ publicError: null, publicMeta: s.publicMeta ? { ...s.publicMeta, confirmation } : s.publicMeta }))
         return true
       } catch (e) {
-        return fail(e, 'publicUnavailable')
+        const isStale =
+          (e as { status?: number; detail?: { kind?: string } })?.status === 409 ||
+          (e as { detail?: { kind?: string } })?.detail?.kind === 'stale'
+        if (!isStale) {
+          return fail(e, 'publicUnavailable')
+        }
+        const msg = e instanceof Error ? e.message : String(e)
+        set({ publicError: msg })
+        try {
+          const { meta, comments } = await loadPublic(publicToken)
+          if (get().publicToken === publicToken) {
+            set({ publicMeta: meta, publicComments: comments, publicError: msg })
+          }
+        } catch {
+          /* 刷新失败保留原错误提示 */
+        }
+        return false
       }
     },
 
