@@ -1029,7 +1029,7 @@ def run_phase_p1(base: str, ds_url: str | None) -> dict:
         stamp("pass" if ok else "fail", f"P1-4 {label} 匿名 meta（仅 PDF 审阅）",
               f"layout={meta.get('layout_supported') if isinstance(meta, dict) else '?'} pdf={meta.get('pdf_ready') if isinstance(meta, dict) else '?'}")
         st, _ast = anon.req("GET", f"/api/public/{token}/layout-ast")
-        stamp("pass" if st == 422 else "fail", f"P1-4 {label} layout-ast 422（版面不可用）", f"HTTP {st}")
+        stamp("pass" if st == 404 else "fail", f"P1-4 {label} PDF 审阅未公开 layout-ast 路由", f"HTTP {st}")
         st, pdf = anon.req("GET", f"/api/public/{token}/pdf")
         ok = st == 200 and isinstance(pdf, bytes) and pdf[:4] == b"%PDF"
         stamp("pass" if ok else "fail", f"P1-4 {label} 匿名下载 PDF", f"{len(pdf) if isinstance(pdf, bytes) else 0}B")

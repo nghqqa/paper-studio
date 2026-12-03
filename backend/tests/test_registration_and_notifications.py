@@ -176,7 +176,33 @@ def test_in_app_notifications_lifecycle(tmp_path, monkeypatch, request):
         f"/api/public/{token}/comments",
         json={"name": "外审专家", "anchor": {"block_id": "pdf:page-1", "line": 1, "quote": "第 1 页"}, "body": "请补充实验对比"},
     ).status_code == 201
-    assert anon.post(f"/api/public/{token}/confirm", json={"name": "外审专家", "note": "同意定稿"}).status_code == 200
+    confirm = {"name": "外审专家", "note": "同意定稿"}
+    confirm_url = f"/api/public/{token}/confirm"
+    assert anon.post(confirm_url, json=confirm).status_code == 409
+    assert owner.get("/api/notifications").json()["unread_count"] == 2
+
+    # 通知只在成功确认后发出。准备与当前源码对应的 PDF，不依赖 CI 安装 TeX。
+    from pathlib import Path
+
+    from pypdf import PdfWriter
+
+    from app.domain import latex_build
+
+    project = app.state.store.get("demo-paper")
+    build_id = "20261203-100000-000000001"
+    build_dir = Path(latex_build.builds_dir(project)) / build_id
+    build_dir.mkdir(parents=True)
+    writer = PdfWriter()
+    writer.add_blank_page(width=595, height=842)
+    writer.write(str(build_dir / "main.pdf"))
+    (build_dir / "manifest.json").write_text(json.dumps({
+        "build_id": build_id, "status": "ok", "main": "main.tex",
+        "digest": latex_build.digest_source(project),
+    }), encoding="utf-8")
+    reviewed = anon.get(f"/api/public/{token}/meta").json()
+    assert reviewed["pdf_ready"] and reviewed["build_id"] == build_id
+    binding = {key: reviewed[key] for key in ("version", "sha", "build_id", "source_digest")}
+    assert anon.post(confirm_url, json={**confirm, **binding}).status_code == 200
 
     owner_notes2 = owner.get("/api/notifications").json()
     assert owner_notes2["unread_count"] == 3
