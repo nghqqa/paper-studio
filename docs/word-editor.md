@@ -1,48 +1,29 @@
 # Word 编辑器与 LaTeX 公式插件
 
-中文论文默认使用原生 DOCX。ONLYOFFICE 负责页面排版、正文编辑和协作，研稿负责项目、权限、文件回传和保存版本。
+启用 Word 模式后，研稿可以直接编辑原生 DOCX。ONLYOFFICE 负责页面排版、正文编辑和协作，研稿负责项目、权限、文件回传和保存版本。
 LaTeX 工程保持原有工作流；历史结构化稿件可创建 Word 副本继续写作。
 
 ## 部署
 
-在 `deploy/paper/.env` 中配置：
+先按[个人自托管指南](deploy.md#本机或局域网-word)配置仓库根目录的 `.env`。Word 使用独立的 `ONLYOFFICE_JWT_SECRET`。在 `.env` 中启用 `COMPOSE_PROFILES=word` 后，运行 `docker compose up -d`，等待 `app` 和 `onlyoffice` 显示 `healthy`。
 
-```dotenv
-COMPOSE_PROFILES=word
-PATENT_STUDIO_WORD_EDITOR=on
-PATENT_STUDIO_ONLYOFFICE_URL=http://你的主机地址:9980
-ONLYOFFICE_JWT_SECRET=替换为至少32字符的独立随机密钥
-ONLYOFFICE_IMAGE_TAG=10.0.0
-```
+| 通信方向 | 根目录配置 | 本机 Compose 示例 |
+| --- | --- | --- |
+| 作者浏览器 → 研稿 | `PAPER_STUDIO_PUBLIC_ORIGIN` | `http://127.0.0.1:8000` |
+| 作者浏览器 → Word 编辑器 | `PAPER_STUDIO_ONLYOFFICE_URL` | `http://127.0.0.1:9980` |
+| 研稿 → ONLYOFFICE | `PAPER_STUDIO_ONLYOFFICE_INTERNAL_URL` | 默认 `http://onlyoffice` |
+| ONLYOFFICE → 研稿取文件、回传保存 | `PAPER_STUDIO_ONLYOFFICE_PUBLIC_URL` | 默认 `http://app:8000` |
 
-`ONLYOFFICE_JWT_SECRET` 同时传给研稿和 Document Server，不应与登录会话密钥复用，也不应提交到版本库。
-浏览器地址必须能被每位作者访问；使用 HTTPS 的研稿页面也需给 Document Server 配置 HTTPS。
-Compose 中应用通过 `http://onlyoffice` 访问编辑器，编辑器通过 `http://app:8000` 获取签名文档。
-本机分开运行时，分别设置以下应用环境变量：
+局域网作者的浏览器需要部署主机的实际地址；单域名 HTTPS 示例将编辑器放在同域的 `/ds`。先查看研稿 `/api/meta` 的 `word_editor_ready`，再用实际作者的浏览器新建 Word 文档，输入一句话、保存并重开，验证回传后的正文。[HTTPS 配置与验收](deploy.md#公网单域名-https)
 
-| 变量 | 用途 |
-| --- | --- |
-| `PATENT_STUDIO_ONLYOFFICE_URL` | 作者浏览器访问 Document Server 的地址 |
-| `PATENT_STUDIO_ONLYOFFICE_INTERNAL_URL` | 研稿后端访问 Document Server 的地址 |
-| `PATENT_STUDIO_ONLYOFFICE_PUBLIC_URL` | Document Server 获取研稿文件和回调的地址 |
-| `PATENT_STUDIO_ONLYOFFICE_JWT_SECRET` | 与 Document Server 相同的 JWT 密钥 |
-
-例如 Windows 本机后端端口 8000、Document Server Docker 映射端口 9980：外部和内部地址均为
-`http://127.0.0.1:9980`，回调地址为 `http://host.docker.internal:8000`。
-
-在 `deploy/paper` 运行 `./paper.sh up`。ONLYOFFICE 有独立资源预算，默认 4 GB 内存、2 CPU；
-首次启动需等 `/healthcheck` 就绪。密钥未配置时，新建窗口会显示服务未就绪，不创建假成功的 Word 项目。
-
-期刊模板指定的字体也需安装到 Document Server；开源回退字体与原模板字体的字宽可能不同。
-可将已获使用授权的字体挂载到 `/usr/share/fonts/truetype/custom/`，再在文档服务内运行
-`documentserver-generate-allfonts.sh` 并重新打开文档。本项目不附带宋体、黑体或方正等商业字体。
+有授权的期刊字体可放入根目录 `fonts/`，或通过 `ONLYOFFICE_FONTS_DIR` 指向字体目录。添加字体后运行 `docker compose restart onlyoffice`；更改挂载目录时运行 `docker compose up -d onlyoffice`。等待服务就绪后重新打开文档，检查分页。
 
 ONLYOFFICE 社区版采用 AGPLv3；按实际固定版本核对源码提供、告知和品牌条款。
 插件通过社区版 Plugin API 调用 Office API，不依赖 Developer 版 `createConnector()`。
 
 ## 使用
 
-1. 新建项目默认选「Word 论文」，上传 `.docx` 稿件/模板，或选择空白文档、已导入的《中文信息学报投稿模板》。
+1. 在已启用 Word 的实例中新建项目，选择「Word 论文」，上传 `.docx` 稿件/模板，或选择空白文档、已导入的《中文信息学报投稿模板》。
 2. 期刊模板保留完整原件的正文、节、页眉、样式与图片；平台项目名不替换已排版的论文标题。原件实际为旧版 DOC，已转成标准 DOCX，四页渲染对比一致；具体来源与字体条件见 [模板说明](paper-projects-and-templates.md)。
 3. 正文空白段落按 `Alt+=` 插入原生公式。在公式末尾输入 `#(2)` 或 `#（2）`，在公式最右端按回车，生成居中公式和右侧手动编号，光标进入下一段正文。
    支持 `(2-1)`、`(2.1a)` 等编号；Shift/Ctrl/Alt+Enter 保留编辑器原有操作。正文中含其他文字的行内公式不会自动改排。

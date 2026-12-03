@@ -63,60 +63,47 @@
 
 ## 快速开始
 
-> **环境要求**：Docker + Docker Compose v2。
+首次安装建议先在本机编译一篇论文，再按需要开启 Word 或公网访问。[个人自托管指南](docs/deploy.md) 提供 Bash、Windows PowerShell、局域网与 HTTPS 配置，以及备份和恢复步骤。
 
-### 方式一：轻量快速启动（纯 LaTeX + AI + 文献 + 图表 + Rebuttal）
+1. 安装 Git、Docker 和 Docker Compose。v1.4.9 发布镜像支持 `linux/amd64`；在 Windows 上使用 Docker Desktop 的 Linux 容器模式。首次启动需要下载包含 TeX Live 的镜像。
 
-默认仅启动单个应用容器，**无需启动 ONLYOFFICE，也无需配置 `ONLYOFFICE_JWT_SECRET`**（省略或留空即可），1 分钟即可体验：
+   ```sh
+   git clone --branch v1.4.9 --depth 1 https://github.com/nghqqa/paper-studio.git
+   cd paper-studio
+   cp .env.example .env
+   ```
 
-```bash
-git clone https://github.com/nghqqa/paper-studio.git
-cd paper-studio
-cp .env.example .env
-# 编辑 .env，仅设置至少 32 位随机密钥 PAPER_STUDIO_SECRET（可用 `openssl rand -hex 32` 生成）
-# 轻量模式下 ONLYOFFICE_JWT_SECRET 保持注释或留空即可
-docker compose up -d
-```
+2. 打开根目录 `.env`，将 `PAPER_STUDIO_SECRET` 的占位值替换为自己生成的随机密钥（Bash 可运行 `openssl rand -hex 32`；[PowerShell 命令](docs/deploy.md#下载指定版本)）。修改以下已有行，使版本固定、首次注册仅对本机开放：
 
-浏览器打开 `http://localhost:8000`，**首个注册账号自动成为平台管理员**。在轻量模式（未运行 Document Server）下，新建项目会自动默认进入 **LaTeX**，并明确提示 Word 编辑当前不可用。
+   ```dotenv
+   PAPER_STUDIO_IMAGE=ghcr.io/nghqqa/paper-studio:1.4.9
+   PAPER_PORT=127.0.0.1:8000
+   PAPER_STUDIO_PUBLIC_ORIGIN=http://127.0.0.1:8000
+   ```
 
-### 方式二：完整双模启动（LaTeX + 原生 Word 编辑）
+3. 启动应用，等 `app` 显示 `healthy`：
 
-```bash
-# 在 .env 中取消注释并显式设置随机 ONLYOFFICE_JWT_SECRET（至少 16 位，推荐 `openssl rand -hex 32`；
-# 启用 `--profile word` 时若留空或仍为占位字符串将在启动时直接拦截报错），
-# 并将 PAPER_STUDIO_PUBLIC_ORIGIN 与 PAPER_STUDIO_ONLYOFFICE_URL 改为浏览器可访问的地址（局域网 IP 或 HTTPS 域名）
-docker compose --profile word up -d
-```
+   ```sh
+   docker compose pull app
+   docker compose up -d app
+   docker compose ps
+   ```
 
-如需**单域名同源反代**（自动将 `/ds/` 转发至 ONLYOFFICE，无需额外暴露多端口），直接使用内置扩展编排即可：
+打开 [本机研稿](http://127.0.0.1:8000)，首个注册账号会成为管理员。新建 LaTeX 项目，选择 IEEE 模板，编译后下载 PDF，即可验证编辑环境。个人 AI 在「账户 → AI 接入」配置接口地址、API Key 和模型名。
 
-```bash
-docker compose -f docker-compose.yml -f docker-compose.proxy.yml --profile word up -d
-```
-
-更多 Caddy / Nginx 独立域名反代配置见 [`deploy/reverse-proxy/`](deploy/reverse-proxy/)。
-
-> **Word 模式挂载学术字体**：为严格遵守字体版权合规，开源镜像不包含宋体、黑体、楷体、仿宋、Times New Roman、Cambria Math 等商业字体。部署方只需将已获授权的 `.ttf`/`.ttc`/`.otf` 字体文件放入 `./fonts` 目录（或在 `.env` 中配置 `ONLYOFFICE_FONTS_DIR`），重启 `onlyoffice` 容器即可由 `GENERATE_FONTS=true` 自动加载。建议精挑 10–20 个高频论文/公式字体，避免塞入过多冷门字体拖慢首屏。
-
-### 方式三：本地从源码构建（支持国内镜像加速）
-
-```bash
-docker compose build \
-  --build-arg APT_MIRROR=mirrors.cloud.tencent.com \
-  --build-arg PYPI_MIRROR=https://mirrors.cloud.tencent.com/pypi/simple \
-  --build-arg NPM_MIRROR=https://registry.npmmirror.com
-docker compose up -d
-```
-
-> 兼容说明：环境变量优先读取 `PAPER_STUDIO_*`，同时完全向后兼容早期 `PATENT_STUDIO_*` 前缀。
+| 接下来想做什么 | 操作入口 |
+| --- | --- |
+| 在线编辑 Word，或让同一局域网的同事访问 | [设置独立 Word 密钥、浏览器地址并验证保存](docs/deploy.md#本机或局域网-word) |
+| 用一个 HTTPS 域名开放给合作者 | [配置 Caddy、域名和回环绑定](docs/deploy.md#公网单域名-https) |
+| 备份论文、换服务器或升级 | [停机备份并在新卷验证恢复](docs/deploy.md#备份恢复和升级) |
+| 从源码构建或更换下载源 | [启动排障与本地构建](docs/deploy.md#常见启动问题) |
 
 ## 架构概览
 
 - **后端**：FastAPI + SQLite (WAL) + `latexmk`（`-norc -no-shell-escape` + POSIX rlimit 沙箱）+ `pandoc` + `poppler-utils` + 项目级 Git 历史。
 - **前端**：React 19 + Zustand + CodeMirror 6 + `pdf.js` + KaTeX + Excalidraw（按需懒加载）+ ONLYOFFICE 插件桥。
 - **Word 服务（可选）**：独立 `onlyoffice/documentserver:10.0.0` 容器，通过短期 JWT 与签名回调交互。
-- **数据备份**：全部数据持久化在单一卷 `paper-data`（`/data`），停机打包卷即可完成一致性备份。
+- **数据备份**：论文、账号和 SQLite 保存在 `paper-data`（`/data`）。备份时同时保管 `.env` 和自定义配置。
 
 ## 已知边界
 

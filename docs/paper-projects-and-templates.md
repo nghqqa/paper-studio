@@ -1,6 +1,6 @@
 # 论文项目首页与模板
 
-本文记录 2026-10-21 的模板与首页交付。后续能力及验收边界以 [团队交接](team-handoff.md) 和根目录 [README](../README.md) 为准；以下测试数字和环境描述属于当时的验证结果。
+本文记录 2026-10-21 的模板与首页交付。当前建项和写作流程见[用户手册](user-manual.md)，自托管配置见[部署指南](deploy.md)；以下测试数字和环境描述属于当时的验证结果。
 
 论文部署使用独立 `PaperDashboard`，不读取旧专利看板、状态或案件筛选偏好。项目列表按所有项目、我的项目、与我共享、归档、回收站组织；列表显示文档类型、真实所有者、投稿目标、截止日期与修改时间。
 搜索覆盖名称、投稿目标、学科；Word/LaTeX 类型筛选独立于旧专利筛选。论文所有者来自项目 ACL，不使用专利案件责任人字段。
@@ -18,7 +18,7 @@
 这证明了本次转换和创建链路未新增版式漂移，不等同于所有 Office 版本和字体环境下完全一致。
 
 当前文档服务的 PDF 字体包括 WenQuanYi Zen Hei Mono、Droid Sans Fallback 等替代字体，未复现原件所需的全部方正/宋体系列。
-DOCX 保留原字体名称。部署增加 `ONLYOFFICE_FONTS_DIR` 和自动字体清单生成；字体目录说明见 `deploy/paper/fonts/README.md`。
+DOCX 保留原字体名称。部署方可通过 `ONLYOFFICE_FONTS_DIR` 挂载授权字体，重建或重启文档服务后检查分页。见 [Word 部署与字体说明](word-editor.md#部署)。
 完整复现需服务器及最终打开稿件的电脑具备相同字体。参见 [ONLYOFFICE 字体说明](https://helpcenter.onlyoffice.com/docs/installation/docs-install-fonts-docker.aspx)。
 
 截图中的“公式编号与 DOCX 兼容性验证”是早期公式功能样稿，与本次接入的期刊模板是不同文件。早期编号行使用无打印边框的标准 DOCX 表格。当前新增编号采用普通段落、居中/右对齐制表位和原生 OMML，不新增表格；旧稿中的表格不会被自动改写，需用户显式转换。编号仍是手工文本。
@@ -37,7 +37,7 @@ Windows 本地启动示例：`PATENT_STUDIO_LATEX_EXTRA_PATH=C:\Program Files\Gi
 
 ## 科研图表
 
-早期首页的科研图表入口仅展示规划，集成设计见 [scientific-figures.md](scientific-figures.md)。后续已实现项目级数据图预览、保存、PNG 下载和 LaTeX 引用片段；Word 插件内部也有数据图生成与插入实现。项目图表库插入 Word 光标、数据修改后同步正文图片等完整流程仍待建设，详见 [团队交接](team-handoff.md)。
+早期首页的科研图表入口仅展示规划，集成设计见 [scientific-figures.md](scientific-figures.md)。后续已实现项目级数据图预览、保存、PNG 下载和 LaTeX 引用片段；Word 插件内部也有数据图生成与插入实现。当前科研图表的使用方法见[用户手册](user-manual.md)。
 
 ## 本地验证
 

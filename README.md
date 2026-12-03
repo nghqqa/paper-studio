@@ -63,59 +63,49 @@
 
 ## Quick Start
 
-> **Requirements**: Linux/macOS/Windows with Docker and Docker Compose v2.
+### Run your first LaTeX project
 
-### 1. Quick Mode (LaTeX + AI + Zotero + Figures + Rebuttal)
+Use Git, Docker and Docker Compose with Linux containers. The v1.4.9 application image is published for `linux/amd64` and has been tested on x86-64 Windows with Docker Desktop. Native ARM images are unavailable for this release. Allow time to download the bundled TeX Live toolchain.
 
-Starts a single self-contained container in under a minute — **no ONLYOFFICE or `ONLYOFFICE_JWT_SECRET` required**:
+1. Start in a new directory. Keep the existing `.env` when upgrading an installed instance.
 
-```bash
-git clone https://github.com/nghqqa/paper-studio.git
-cd paper-studio
-cp .env.example .env
-# Edit .env and set ONLY PAPER_STUDIO_SECRET (>= 32 random chars, e.g. `openssl rand -hex 32`).
-# ONLYOFFICE_JWT_SECRET can remain omitted or empty in lightweight mode.
-docker compose up -d
-```
+   ```sh
+   git clone --branch v1.4.9 --depth 1 https://github.com/nghqqa/paper-studio.git
+   cd paper-studio
+   cp .env.example .env
+   ```
 
-Open `http://localhost:8000` in your browser. The **first registered account** automatically becomes the platform administrator. In lightweight mode (without Document Server), the New Project dialog automatically defaults to **LaTeX** and indicates that Word editing is currently unavailable.
+2. In `.env`, replace the `PAPER_STUDIO_SECRET` placeholder with a new random secret. Use `openssl rand -hex 32` in Bash or the [PowerShell equivalent](docs/deploy.md#下载指定版本). Edit these existing settings to pin the release and keep first-time registration local:
 
-### 2. Full Mode (LaTeX + Native Word Editing via ONLYOFFICE)
+   ```dotenv
+   PAPER_STUDIO_IMAGE=ghcr.io/nghqqa/paper-studio:1.4.9
+   PAPER_PORT=127.0.0.1:8000
+   PAPER_STUDIO_PUBLIC_ORIGIN=http://127.0.0.1:8000
+   ```
 
-```bash
-# In .env, uncomment and set an explicit random ONLYOFFICE_JWT_SECRET (>= 16 chars, recommended `openssl rand -hex 32`;
-# empty or placeholder values are rejected at startup when `--profile word` is enabled),
-# and set PAPER_STUDIO_PUBLIC_ORIGIN / PAPER_STUDIO_ONLYOFFICE_URL to browser-reachable addresses.
-docker compose --profile word up -d
-```
+3. Start the application and wait for `app` to show `healthy`.
 
-For single-domain HTTPS deployments (exposing both Paper Studio at `/` and ONLYOFFICE at `/ds/` through one Caddy reverse proxy), use the included override:
+   ```sh
+   docker compose pull app
+   docker compose up -d app
+   docker compose ps
+   ```
 
-```bash
-docker compose -f docker-compose.yml -f docker-compose.proxy.yml --profile word up -d
-```
+Open [your local workspace](http://127.0.0.1:8000) and register the first account to become the administrator. Create an IEEE LaTeX project, compile it and download the PDF. To use the AI assistant, enter your provider's base URL, API key and model ID in **Account → AI provider**.
 
-Additional Caddy & Nginx templates are provided in [`deploy/reverse-proxy/`](deploy/reverse-proxy/).
+### Add Word or share your instance
 
-> **Academic Fonts for Word Mode**: Commercial journal fonts (such as SimSun, SimHei, KaiTi, FangSong, Times New Roman, or Cambria Math) are intentionally excluded from the open-source image for licensing compliance. To match your journal's exact typography in ONLYOFFICE, place your licensed `.ttf`/`.ttc`/`.otf` font files into `./fonts` (or set `ONLYOFFICE_FONTS_DIR` in `.env`) and restart the `onlyoffice` container (`GENERATE_FONTS=true` rebuilds the font index automatically). Keep the folder lean (10–20 frequently used academic fonts) for fast editor startup.
-
-### 3. Build Locally (Optional)
-
-```bash
-# Mainland China mirror acceleration build args are supported:
-# docker compose build --build-arg APT_MIRROR=mirrors.cloud.tencent.com \
-#   --build-arg PYPI_MIRROR=https://mirrors.cloud.tencent.com/pypi/simple \
-#   --build-arg NPM_MIRROR=https://registry.npmmirror.com
-docker compose build
-docker compose up -d
-```
+- **Local Word editing.** Generate a second random secret for `ONLYOFFICE_JWT_SECRET`. In `.env`, uncomment `COMPOSE_PROFILES=word`, set `ONLYOFFICE_BIND=127.0.0.1` and run `docker compose up -d`. Wait for both services to become healthy. Open [the application metadata](http://127.0.0.1:8000/api/meta), check that `word_editor_ready` is true, then save and reopen a Word document. [LAN addresses and fonts](docs/deploy.md#本机或局域网-word)
+- **Public HTTPS.** Register your administrator before opening the site. Set the public origin, browser-facing Word URL and secure cookie setting, keep the application and Word ports bound to loopback, and add the Caddy Compose file. [Single-domain configuration](docs/deploy.md#公网单域名-https)
+- **Upgrades and migration.** Preserve `.env` alongside a stopped backup of the application volume. Verify the backup by signing in to a separate restored instance and downloading a previous PDF. [Backup, restore and upgrade commands](docs/deploy.md#备份恢复和升级)
+- **Local builds.** Set a local image name in `.env`, run `docker compose build app`, then `docker compose up -d --no-build --pull never app`. [Build mirrors and troubleshooting](docs/deploy.md#常见启动问题)
 
 ## Architecture
 
 - **Backend**: FastAPI + SQLite (WAL) + `latexmk` (sandboxed with `-norc -no-shell-escape` and POSIX rlimits) + `pandoc` + `poppler-utils` + per-project Git history.
 - **Frontend**: React 19 + Zustand + CodeMirror 6 + `pdf.js` + KaTeX + Excalidraw (lazy-loaded) + ONLYOFFICE Docs JS bridge.
 - **Word Engine (Optional)**: Separate `onlyoffice/documentserver:10.0.0` container authenticated with short-lived JWTs.
-- **Persistence**: Single Docker volume (`paper-data` mounted at `/data`) holds all projects, templates, SQLite database, and backups.
+- **Persistence**: The `paper-data` volume mounted at `/data` holds projects, templates and SQLite. Store backups separately with the matching `.env` and deployment configuration.
 
 ## Honest Boundaries
 
