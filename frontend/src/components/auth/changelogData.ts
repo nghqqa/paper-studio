@@ -27,12 +27,40 @@ export const CHANGE_CATEGORY_META: Record<ChangeCategory, { label: string; label
   fix: { label: '问题修复', labelEn: 'Fix', tone: 'ok' },
 }
 
-export const LATEST_RELEASE_VERSION = 'v1.4.9'
+export const LATEST_RELEASE_VERSION = 'v1.4.10'
 
 /**
  * 面向科研用户的版本演进记录（按发布时间倒序）。
  */
 export const CHANGELOG_RELEASES: ReleaseEntry[] = [
+  {
+    id: 'v1.4.10',
+    version: 'v1.4.10',
+    date: '2026-12-04',
+    title: 'Word 服务恢复后可继续建稿，自托管升级前可检查会话密钥',
+    titleEn: 'Word project creation recovers automatically, with a session key check for self-hosted upgrades',
+    summary: '文档服务短暂离线时，新建项目窗口会自动重试。管理员可以在升级前检查会话密钥，保留已有登录会话。',
+    summaryEn: 'The new-project dialog retries when the document server goes offline. Administrators can check their session signing key before upgrading and keep existing sign-ins.',
+    badge: '最新',
+    badgeEn: 'Latest',
+    changes: [
+      {
+        category: 'fix',
+        text: '短暂的探测失败会参考最近 30 秒内的成功记录。持续离线时，打开的新建窗口每 3 秒重试。即使 Word 恢复，也会保留你手动选择的 LaTeX。',
+        textEn: 'A brief probe failure can reuse a successful check from the last 30 seconds. During an outage the open dialog checks every three seconds and keeps your LaTeX selection when Word returns.',
+      },
+      {
+        category: 'improvement',
+        text: '新建窗口分别说明 Word 编辑开关关闭、文档服务配置不完整和暂时离线时该怎么做。管理员可通过 /api/meta 查看最近的探测结果。',
+        textEn: 'The dialog gives separate instructions for disabled Word editing, incomplete configuration and a temporary outage. Administrators can inspect the latest probe result at /api/meta.',
+      },
+      {
+        category: 'fix',
+        text: '自托管账号模式会拒绝示例密钥、少于 32 个字符的密钥和错误的账号开关值。已有合格旧密钥可原样沿用；更换密钥后成员需要重新登录。',
+        textEn: 'Self-hosted account mode rejects example keys, keys shorter than 32 characters and invalid authentication settings. Existing valid legacy keys still work. Rotating a key signs members out.',
+      },
+    ],
+  },
   {
     id: 'v1.4.9',
     version: 'v1.4.9',
@@ -41,8 +69,6 @@ export const CHANGELOG_RELEASES: ReleaseEntry[] = [
     titleEn: 'Safer coauthor saves, version-bound approvals and inline AI drafting in Word',
     summary: '两人同时保存同一章节时保留冲突方的草稿。导师确认的版本与看过的 PDF 对应。Word 写作建议可以插回起草时的光标位置，LaTeX 提案也能按所属文件采纳和撤销。',
     summaryEn: 'Conflicting LaTeX saves preserve the local draft. Review approvals identify the PDF that was reviewed. Word suggestions return to the original caret, and LaTeX proposals target the correct file.',
-    badge: '最新',
-    badgeEn: 'Latest',
     changes: [
       {
         category: 'fix',

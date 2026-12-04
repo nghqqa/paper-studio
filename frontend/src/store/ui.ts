@@ -7,6 +7,20 @@ export type Density = 'compact' | 'comfortable'
 export type DialogId = 'create' | 'shortcuts' | 'palette'
 export type ProductMode = 'unknown' | 'paper'
 
+/** Word 服务探测状态。`checking` 表示后端尚无结论（首次探测未完成）；`down` 表示已超过宽限仍失败。 */
+export type WordEditorHealthStatus = 'ok' | 'down' | 'checking' | 'unconfigured' | 'disabled'
+export interface WordEditorHealth {
+  status: WordEditorHealthStatus
+  checked_ms?: number | null
+  error?: string | null
+  consecutive_failures?: number
+  age_s?: number | null
+  grace?: boolean
+}
+
+const healthStatus = (h: { status?: string } | undefined): WordEditorHealthStatus =>
+  h?.status === 'ok' || h?.status === 'down' || h?.status === 'unconfigured' || h?.status === 'disabled' ? h.status : 'checking'
+
 export const DESKTOP_QUERY = '(min-width: 1024px)'
 export const isDesktopViewport = () => typeof window !== 'undefined' && window.matchMedia(DESKTOP_QUERY).matches
 
@@ -29,6 +43,8 @@ export interface UiSlice extends UiPersisted {
   docxExportEnabled: boolean | null
   wordEditorEnabled: boolean | null
   wordEditorReady: boolean | null
+  /** ONLYOFFICE 探测诊断（后端 word_editor_health）：ok / down / unknown / unconfigured / disabled */
+  wordEditorHealth: WordEditorHealth | null
   demoMode: boolean
   oidc: { enabled: boolean; label: string }
   registrationPolicy: {
@@ -60,6 +76,7 @@ export const uiSlice: Slice<UiSlice> = (set, get) => ({
   docxExportEnabled: null,
   wordEditorEnabled: null,
   wordEditorReady: null,
+  wordEditorHealth: null,
   demoMode: false,
   oidc: { enabled: false, label: '机构单点登录 (SSO)' },
   registrationPolicy: { mode: 'open', inviteCodeRequired: false, allowedDomains: [] },
@@ -81,6 +98,7 @@ export const uiSlice: Slice<UiSlice> = (set, get) => ({
         docx_export: boolean
         word_editor?: boolean
         word_editor_ready?: boolean
+        word_editor_health?: { status?: string; checked_ms?: number | null; error?: string | null; consecutive_failures?: number; age_s?: number | null; grace?: boolean }
         demo_mode?: boolean
         oidc?: { enabled?: boolean; label?: string }
         registration?: {
@@ -98,6 +116,9 @@ export const uiSlice: Slice<UiSlice> = (set, get) => ({
         docxExportEnabled: Boolean(m.docx_export),
         wordEditorEnabled: Boolean(m.word_editor),
         wordEditorReady: Boolean(m.word_editor_ready),
+        wordEditorHealth: m.word_editor_health
+          ? { ...m.word_editor_health, status: healthStatus(m.word_editor_health) }
+          : null,
         demoMode: Boolean(m.demo_mode),
         oidc: {
           enabled: Boolean(m.oidc?.enabled),

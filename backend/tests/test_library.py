@@ -26,7 +26,7 @@ def env(tmp_path_factory):
     base = tmp_path_factory.mktemp("library")
     env = {
         "PATENT_STUDIO_AUTH": "on",
-        "PATENT_STUDIO_SECRET": "lib-secret",
+        "PATENT_STUDIO_SECRET": "lib-secret-tests-only-secret-padding-0123456789abcdef",
         "PATENT_PROJECTS_DIR": str(base / "projects"),
         "PATENT_STUDIO_LEGACY_DATABASE_URL": f"sqlite:///{base}/studio.db",
     }

@@ -8,6 +8,9 @@ import os
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
+from app import auth_settings
+from app.auth_settings import validate_auth_mode as validate_auth_mode
+
 
 def _env(paper_key: str, legacy_key: str, default: str = "") -> str:
     val = os.environ.get(paper_key)
@@ -24,8 +27,9 @@ PROJECTS_DIR = os.path.abspath(
 )
 STATIC_DIR = _env("PAPER_STUDIO_STATIC_DIR", "PATENT_STATIC_DIR", os.path.join(REPO_ROOT, "frontend", "dist"))
 KEEP_BUILDS = int(_env("PAPER_STUDIO_KEEP_BUILDS", "PATENT_KEEP_BUILDS", "3"))
-# 账号开关只在启动时读一次；off 时不建 DB、不 import fastapi-users
-AUTH_ON = _env("PAPER_STUDIO_AUTH", "PATENT_STUDIO_AUTH", "off").strip().lower() == "on"
+# 账号开关只在启动时读一次；off 时不建 DB、不 import fastapi-users。
+# 只有显式 on 才开启；未设置为 off。非法取值（yes / true / 1）在应用入口由 validate_auth_mode 报错。
+AUTH_ON = auth_settings.resolve_auth_mode()[0] == "on"
 # 旧应用 SQLite 与平台 PG 命名隔离；接受 sqlite:////abs/path 或裸路径。
 _LEGACY_DB = _env("PAPER_STUDIO_LEGACY_DATABASE_URL", "PATENT_STUDIO_LEGACY_DATABASE_URL", "").strip()
 if _LEGACY_DB:
@@ -36,7 +40,14 @@ if _LEGACY_DB:
     DB_PATH = os.path.abspath(_LEGACY_DB)
 else:
     DB_PATH = os.path.join(os.path.dirname(PROJECTS_DIR), "studio.db")
-AUTH_SECRET = _env("PAPER_STUDIO_SECRET", "PATENT_STUDIO_SECRET", "")
+AUTH_SECRET, AUTH_SECRET_SOURCE = auth_settings.resolve_auth_secret()
+
+
+def validate_auth_secret(env: dict[str, str] | None = None) -> None:
+    if env is not None or AUTH_ON:
+        auth_settings.validate_auth_secret(os.environ if env is None else env)
+
+
 COOKIE_SECURE = _env("PAPER_STUDIO_COOKIE_SECURE", "PATENT_STUDIO_COOKIE_SECURE", "off").strip().lower() == "on"
 # AI 中转站 key 只从这一个变量读；provider=mock 时不出站
 AI_KEY = _env("PAPER_STUDIO_AI_KEY", "PATENT_STUDIO_AI_KEY", "").strip()

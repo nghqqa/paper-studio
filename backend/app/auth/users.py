@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """fastapi-users 接线：cookie+JWT 后端、从请求 cookie 解出用户（07 §1/§3）。
 
-缺 PATENT_STUDIO_SECRET 时 import 即 RuntimeError（AUTH=on 启动失败）。
+AUTH=on 时会话签名密钥在 import 即校验（config.validate_auth_secret）：空值、纯空白、少于 32 个字符
+或仓库自带占位值都直接 RuntimeError 阻止启动，避免实例带着示例会话密钥对外提供服务。
 """
 
 import uuid
@@ -19,8 +20,7 @@ from app.auth.models import User
 COOKIE_NAME = "studio_session"
 SESSION_SECONDS = 7 * 24 * 3600
 
-if not config.AUTH_SECRET:
-    raise RuntimeError("PATENT_STUDIO_AUTH=on 需要设置 PATENT_STUDIO_SECRET（JWT 签名密钥）")
+config.validate_auth_secret()
 
 
 cookie_transport = CookieTransport(

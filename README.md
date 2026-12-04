@@ -65,20 +65,20 @@
 
 ### Run your first LaTeX project
 
-Use Git, Docker and Docker Compose with Linux containers. The v1.4.9 application image is published for `linux/amd64` and has been tested on x86-64 Windows with Docker Desktop. Native ARM images are unavailable for this release. Allow time to download the bundled TeX Live toolchain.
+Use Git, Docker and Docker Compose with Linux containers. The v1.4.10 application image is published for `linux/amd64` and has been tested on x86-64 Windows with Docker Desktop. Native ARM images are unavailable for this release. Allow time to download the bundled TeX Live toolchain.
 
 1. Start in a new directory. Keep the existing `.env` when upgrading an installed instance.
 
    ```sh
-   git clone --branch v1.4.9 --depth 1 https://github.com/nghqqa/paper-studio.git
+   git clone --branch v1.4.10 --depth 1 https://github.com/nghqqa/paper-studio.git
    cd paper-studio
    cp .env.example .env
    ```
 
-2. In `.env`, replace the `PAPER_STUDIO_SECRET` placeholder with a new random secret. Use `openssl rand -hex 32` in Bash or the [PowerShell equivalent](docs/deploy.md#下载指定版本). Edit these existing settings to pin the release and keep first-time registration local:
+2. In `.env`, replace the `PAPER_STUDIO_SECRET` placeholder with a new random secret. Use `openssl rand -hex 32` in Bash or the [PowerShell equivalent](docs/deploy.md#下载指定版本). Accounts are on by default, and the app **refuses to start** with an empty, whitespace-only, under-32-character or placeholder secret, so this step cannot be skipped. *These startup checks take effect in v1.4.10; the v1.4.9 image itself does not validate the secret. The public Compose file in that patch accepts the legacy `PATENT_STUDIO_SECRET` name on its own, and lets `PAPER_STUDIO_AUTH=off` start a single-user instance without any secret (trusted local machines only).* Edit these existing settings to pin the release and keep first-time registration local:
 
    ```dotenv
-   PAPER_STUDIO_IMAGE=ghcr.io/nghqqa/paper-studio:1.4.9
+   PAPER_STUDIO_IMAGE=ghcr.io/nghqqa/paper-studio:1.4.10
    PAPER_PORT=127.0.0.1:8000
    PAPER_STUDIO_PUBLIC_ORIGIN=http://127.0.0.1:8000
    ```
@@ -95,9 +95,9 @@ Open [your local workspace](http://127.0.0.1:8000) and register the first accoun
 
 ### Add Word or share your instance
 
-- **Local Word editing.** Generate a second random secret for `ONLYOFFICE_JWT_SECRET`. In `.env`, uncomment `COMPOSE_PROFILES=word`, set `ONLYOFFICE_BIND=127.0.0.1` and run `docker compose up -d`. Wait for both services to become healthy. Open [the application metadata](http://127.0.0.1:8000/api/meta), check that `word_editor_ready` is true, then save and reopen a Word document. [LAN addresses and fonts](docs/deploy.md#本机或局域网-word)
+- **Local Word editing.** Generate a second random secret for `ONLYOFFICE_JWT_SECRET`. In `.env`, uncomment `COMPOSE_PROFILES=word`, set `ONLYOFFICE_BIND=127.0.0.1` and run `docker compose up -d`. Wait for both services to become healthy. Open [the application metadata](http://127.0.0.1:8000/api/meta), check that `word_editor_ready` is true, then save and reopen a Word document. If the new-project window shows Word as *temporarily unavailable*, the service is configured but not reachable yet: the window retries on its own and LaTeX stays available. For *not configured*, check the JWT secret and service URLs. For *turned off*, set `PAPER_STUDIO_WORD_EDITOR=on` and recreate the app container. [LAN addresses and fonts](docs/deploy.md#本机或局域网-word) · [Troubleshooting by the configured probe address](docs/deploy.md#按应用实际配置的地址排查)
 - **Public HTTPS.** Register your administrator before opening the site. Set the public origin, browser-facing Word URL and secure cookie setting, keep the application and Word ports bound to loopback, and add the Caddy Compose file. [Single-domain configuration](docs/deploy.md#公网单域名-https)
-- **Upgrades and migration.** Preserve `.env` alongside a stopped backup of the application volume. Verify the backup by signing in to a separate restored instance and downloading a previous PDF. [Backup, restore and upgrade commands](docs/deploy.md#备份恢复和升级)
+- **Upgrades and migration.** Preserve `.env` alongside a stopped backup of the application volume. Verify the backup by signing in to a separate restored instance and downloading a previous PDF. Before upgrading an instance that still uses the example secret, replace it first: from v1.4.10 the app refuses to start with a placeholder or weak secret, and **rotating the secret signs everyone out**. [Check your secret and the upgrade steps](docs/deploy.md#会话密钥启动校验v1410) · [Backup, restore and upgrade commands](docs/deploy.md#备份恢复和升级)
 - **Local builds.** Set a local image name in `.env`, run `docker compose build app`, then `docker compose up -d --no-build --pull never app`. [Build mirrors and troubleshooting](docs/deploy.md#常见启动问题)
 
 ## Architecture

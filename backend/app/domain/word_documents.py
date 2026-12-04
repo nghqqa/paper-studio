@@ -5,12 +5,14 @@ performed. A session key is shared by all collaborators, survives force-save,
 and is replaced after the last editor's final-save callback.
 """
 
+import asyncio
 import base64
 import difflib
 import hashlib
 import hmac
 import io
 import json
+import logging
 import os
 import re
 import secrets
@@ -35,9 +37,49 @@ REFS_GUID = "asc.{B7E1F4C2-8D3A-4E5F-9A6B-1C2D3E4F5A6B}"  # v0.4 文献引用桥
 
 
 _PLACEHOLDER_SECRET_PREFIXES = ("change-me", "replace-with", "your-", "example")
-_HEALTH_CACHE: dict[tuple[str, str, bool], tuple[float, bool]] = {}
+# 就绪探测状态机（2026-12 Word 偶发「未就绪」修复）。全部时间参数见下方常量：
+# - 任何「可用」结论只在距最近一次【真实探测成功】不足 GRACE_S 时有效；缓存命中、并发等待超时都不能延长它；
+# - 成功结论在 OK_TTL_S 内直接复用；失败 / 宽限沿用后按 FAIL_RETRY_S 重探；
+# - 单个请求等待探测的总上限是 WAIT_S（首个请求与后续等待者相同），绝不阻塞 /api/meta；
+# - 同一配置同一时刻只有一个在途探测（single-flight）；探测是独立任务，发起它的请求被取消不影响其他等待者；
+# - 在途探测超过 INFLIGHT_MAX_S 视为卡死，解除并替换，保证之后的探测能恢复。
+_HEALTH_CACHE: dict[str, "_HealthState"] = {}
 _HEALTH_OK_TTL_S = 10.0
 _HEALTH_FAIL_TTL_S = 3.0
+_HEALTH_GRACE_S = 30.0
+_HEALTH_WAIT_S = 2.0
+_PROBE_TIMEOUT_S = 1.5
+_HEALTH_INFLIGHT_MAX_S = 2 * _HEALTH_WAIT_S
+
+
+def _monotonic() -> float:
+    """单调时钟间接层：生产用 time.monotonic()；测试替换此函数驱动假时钟，不触碰全局 time 模块。"""
+    return time.monotonic()
+
+
+log = logging.getLogger("paper_studio.word")
+
+
+class _HealthState:
+    """单个 ONLYOFFICE 配置的就绪探测状态。"""
+
+    __slots__ = (
+        "ready", "in_grace", "checked_at", "last_ok_at", "inflight", "inflight_started", "inflight_task",
+        "consecutive_failures", "last_error", "last_ms", "served_stale",
+    )
+
+    def __init__(self) -> None:
+        self.ready: bool | None = None  # 最近一次探测得出的结论；None = 尚未完成过探测
+        self.in_grace = False  # True = 当前结论是「宽限沿用」（探测失败但仍在最近成功后的宽限期内）
+        self.checked_at: float | None = None  # 最近一次得出结论（含宽限沿用）的单调时刻
+        self.last_ok_at: float | None = None  # 最近一次真实探测成功的单调时刻（宽限的唯一起点）
+        self.inflight: asyncio.Future | None = None  # 在途探测的结论；由探测任务负责 set_result，绝不被取消
+        self.inflight_started: float | None = None
+        self.inflight_task: asyncio.Task | None = None
+        self.consecutive_failures = 0
+        self.last_error: str | None = None  # timeout / connect / http_5xx / bad_body
+        self.last_ms: int | None = None
+        self.served_stale = 0  # 当前宽限期内沿用历史成功的次数（诊断用）
 
 
 def is_placeholder_secret(secret: str) -> bool:
@@ -47,6 +89,12 @@ def is_placeholder_secret(secret: str) -> bool:
 
 def reset_health_cache() -> None:
     _HEALTH_CACHE.clear()
+
+
+def _health_key() -> tuple[str, str, bool]:
+    # 密钥只取摘要：缓存键会进入诊断日志上下文，不得出现密钥原文
+    digest = hashlib.sha256(config.ONLYOFFICE_JWT_SECRET.encode()).hexdigest()[:12] if config.ONLYOFFICE_JWT_SECRET else ""
+    return (config.ONLYOFFICE_INTERNAL_URL, digest, config.WORD_EDITOR_ON)
 
 
 def ready() -> bool:
@@ -59,30 +107,264 @@ def ready() -> bool:
     )
 
 
-async def probe_document_server(timeout_s: float = 1.5) -> bool:
-    """Live healthcheck against the configured ONLYOFFICE Document Server."""
+def _config_status() -> dict | None:
+    """未开启 / 未配置时直接返回对应的 health 状态；已配置返回 None。"""
+    if not config.WORD_EDITOR_ON:
+        return {"status": "disabled"}
+    if not ready():
+        return {"status": "unconfigured"}
+    return None
+
+
+def classify_probe_failure(exc: BaseException | None, status: int | None, body_ok: bool) -> str:
+    """把探测失败归一成稳定的类别名（不包含 URL 查询串、响应体等可能敏感的内容）。
+
+    注意顺序：httpx 的超时（ConnectTimeout / ReadTimeout / WriteTimeout / PoolTimeout）都继承自
+    httpx.TimeoutException，且同时是 HTTPError 子类——必须先判超时，否则 1.5s 探测超时会被归成 readtimeout。
+    """
+    if exc is None:
+        if status != 200:
+            return f"http_{status}"
+        return "bad_body" if not body_ok else ""
+    if isinstance(exc, (TimeoutError, httpx.TimeoutException)):
+        return "timeout"
+    if isinstance(exc, httpx.ConnectError):
+        return "connect"
+    if isinstance(exc, httpx.HTTPError):
+        return exc.__class__.__name__.lower()
+    return "error"
+
+
+async def _probe_once() -> tuple[bool, int, str]:
+    """执行一次探测，返回 (是否就绪, 耗时毫秒, 失败类别)。"""
     url = f"{config.ONLYOFFICE_INTERNAL_URL}/healthcheck"
+    started = time.perf_counter()
+    status: int | None = None
+    body_ok = False
     try:
-        async with httpx.AsyncClient(timeout=timeout_s, follow_redirects=False, trust_env=False) as client:
+        async with httpx.AsyncClient(timeout=_PROBE_TIMEOUT_S, follow_redirects=False, trust_env=False) as client:
             resp = await client.get(url)
-        return resp.status_code == 200 and resp.text.strip().lower() == "true"
-    except Exception:
+        status = resp.status_code
+        body_ok = resp.text.strip().lower() == "true"
+        ok = status == 200 and body_ok
+        return ok, int((time.perf_counter() - started) * 1000), classify_probe_failure(None, status, body_ok)
+    except Exception as e:  # noqa: BLE001 — 探测失败一律归类，不向上抛
+        return False, int((time.perf_counter() - started) * 1000), classify_probe_failure(e, status, body_ok)
+
+
+def _log_transition(state: _HealthState, outcome: str) -> None:
+    """记录一次就绪状态转移，仅含诊断所需字段：结论、失败类别、探测耗时、缓存状态。
+
+    级别用 WARNING 而非 INFO：uvicorn 的默认日志配置只给自己的 logger 设级别，根 logger 仍是 WARNING，
+    应用 logger 的 INFO 会被静默丢弃（真实容器验收时发现「日志一条都没有」）。这里只在状态转移时打印
+    （首次成功 / 进入宽限 / 宽限到期下线 / 恢复），常规缓存命中不打日志，量很小。
+    绝不记录密钥、内部地址、URL 查询串与响应体。
+    """
+    log.warning(
+        "word_health probe outcome=%s ready=%s error=%s ms=%s fails=%s grace_used=%s since_ok=%.1fs",
+        outcome,
+        state.ready,
+        state.last_error,
+        state.last_ms,
+        state.consecutive_failures,
+        state.served_stale,
+        (_monotonic() - state.last_ok_at) if state.last_ok_at else -1.0,
+    )
+
+
+def _conclusion(state: _HealthState, now: float) -> bool | None:
+    """此刻有效的就绪结论（不含配置检查）。None = 尚未完成过探测。
+
+    「可用」只在距最近一次真实成功不足 GRACE_S 时成立——无论是成功缓存、宽限沿用还是等待超时后的兜底，
+    都不能把一个过期已久的成功继续当作可用。
+    """
+    if state.ready is None:
+        return None
+    if state.ready and (state.last_ok_at is None or now - state.last_ok_at >= _HEALTH_GRACE_S):
         return False
+    return state.ready
+
+
+def _snapshot(state: _HealthState, now: float) -> dict:
+    """/api/meta 的诊断字段，与 _conclusion 出自同一时刻：status == "ok" 当且仅当对外结论为可用。"""
+    conclusion = _conclusion(state, now)
+    if conclusion is None or (conclusion is False and state.ready is True and not state.in_grace):
+        # 尚无结论，或「只有一次过期已久的成功、当前探测尚未完成、没有失败证据」：如实报告未知
+        return {"status": "unknown"}
+    return {
+        "status": "ok" if conclusion else "down",
+        "checked_ms": state.last_ms,
+        "error": state.last_error or None,
+        "consecutive_failures": state.consecutive_failures,
+        "age_s": round(now - state.checked_at, 1) if state.checked_at is not None else None,
+        "grace": bool(conclusion and state.in_grace),
+    }
+
+
+def _record(state: _HealthState, ok: bool, ms: int, err: str, checked: float) -> bool:
+    """把一次真实探测的结果写入状态并返回对外结论。只有探测任务调用它。"""
+    state.last_ms = ms
+    state.last_error = err
+    if ok:
+        was_down = state.ready is False
+        was_first = state.ready is None
+        was_stale = state.in_grace or state.served_stale > 0
+        state.ready = True
+        state.checked_at = checked
+        state.last_ok_at = checked
+        state.consecutive_failures = 0
+        state.in_grace = False
+        state.served_stale = 0
+        if was_first:
+            _log_transition(state, "first_ok")
+        elif was_down:
+            _log_transition(state, "recovered")
+        elif was_stale:
+            _log_transition(state, "confirmed")  # 宽限期内的复核探测成功
+        return True
+    state.consecutive_failures += 1
+    if state.last_ok_at is not None and (checked - state.last_ok_at) < _HEALTH_GRACE_S:
+        # 宽限自最近一次真实成功起算，以探测完成时刻判断：期内失败沿用成功结论，按失败间隔复核
+        state.checked_at = checked
+        state.ready = True
+        state.in_grace = True
+        state.served_stale += 1
+        if state.consecutive_failures == 1:
+            _log_transition(state, "grace")
+        return True
+    was_ready = state.ready is not False  # 此前对外是可用（或尚无结论）-> 这次是翻转点
+    state.ready = False
+    state.checked_at = checked
+    state.in_grace = False
+    state.served_stale = 0
+    if was_ready:
+        # 只在结论翻转时打印（持续故障期间每 FAIL_TTL_S 重探一次，不得每次都刷同质日志）
+        _log_transition(state, "first_fail" if state.last_ok_at is None else "expired")
+    return False
+
+
+def _resolve(fut: asyncio.Future, value: bool) -> None:
+    if not fut.done():
+        fut.set_result(value)
+
+
+def _task_done(task: asyncio.Task) -> None:
+    """取回探测任务的异常，避免「exception was never retrieved」；只记录异常类型名。"""
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc is not None:  # pragma: no cover — _probe_and_record 已兜住异常，这里只是保险
+        log.warning("word_health probe task crashed error=%s", type(exc).__name__)
+
+
+async def _probe_and_record(state: _HealthState, fut: asyncio.Future) -> bool:
+    """在途探测任务：唯一写入状态的地方。正常结束、被取消或内部出错都保证给等待者一个结论。"""
+    try:
+        ok, ms, err = await _probe_once()
+        conclusion = _record(state, ok, ms, err, _monotonic())
+    except asyncio.CancelledError:
+        # 探测被取消（在途卡死被替换，或事件循环关闭）：没有拿到结果，不当作失败记账，等待者沿用当前结论
+        conclusion = bool(_conclusion(state, _monotonic()))
+        raise
+    except Exception as e:  # noqa: BLE001 — 记账内部异常不能让等待者悬着
+        log.warning("word_health probe record failed error=%s", type(e).__name__)
+        conclusion = bool(_conclusion(state, _monotonic()))
+    finally:
+        # 先解除在途标记再唤醒等待者：等待者醒来时看到的是完整状态。
+        # 只有仍是「当前在途」时才解除——被判卡死并替换的旧探测不得清掉新探测的标记。
+        if state.inflight is fut:
+            state.inflight = None
+            state.inflight_started = None
+            state.inflight_task = None
+        _resolve(fut, conclusion)
+    return conclusion
+
+
+async def _wait(fut: asyncio.Future, state: _HealthState) -> tuple[bool, dict]:
+    """等待在途探测，总时长不超过 WAIT_S；超时沿用此刻仍然有效的结论（过期成功不算）。"""
+    try:
+        await asyncio.wait_for(asyncio.shield(fut), _HEALTH_WAIT_S)
+    except TimeoutError:
+        pass  # 在途探测继续运行，完成后仍会更新状态
+    # 不捕获 CancelledError：本请求被取消时探测任务独立继续，其他等待者不受影响
+    snap = _snapshot(state, _monotonic())
+    return snap["status"] == "ok", snap
+
+
+async def service_state(*, force_refresh: bool = False) -> tuple[bool, dict]:
+    """返回（是否就绪，health 诊断字段），两者出自同一次评估，表达同一结论。
+
+    供 /api/meta 使用。规则见文件上方状态机说明。
+    """
+    config_status = _config_status()
+    if config_status is not None:
+        return False, config_status
+    now = _monotonic()
+    state = _HEALTH_CACHE.get(_health_key())
+    if state is None:
+        state = _HealthState()
+        _HEALTH_CACHE[_health_key()] = state
+
+    if not force_refresh and state.checked_at is not None:
+        age = now - state.checked_at
+        if state.in_grace:
+            # 宽限沿用只能在复核间隔内、且宽限尚未到期时复用
+            fresh = age < _HEALTH_FAIL_TTL_S and _conclusion(state, now) is True
+        elif state.ready is True:
+            fresh = age < _HEALTH_OK_TTL_S
+        else:
+            fresh = age < _HEALTH_FAIL_TTL_S
+        if fresh:
+            snap = _snapshot(state, now)
+            return snap["status"] == "ok", snap
+
+    fut = state.inflight
+    if fut is not None:
+        stalled = (
+            state.inflight_started is not None
+            and now - state.inflight_started > _HEALTH_INFLIGHT_MAX_S
+            and not fut.done()
+        )
+        if stalled:
+            # 卡死的在途探测：解除标记、让它的等待者立刻拿到当前结论并取消它，随后正常发起新探测
+            stale_task = state.inflight_task
+            state.inflight = None
+            state.inflight_started = None
+            state.inflight_task = None
+            _resolve(fut, bool(_conclusion(state, now)))
+            if stale_task is not None and not stale_task.done():
+                stale_task.cancel()
+            log.warning("word_health probe stalled after %.1fs and was replaced", _HEALTH_INFLIGHT_MAX_S)
+        else:
+            return await _wait(fut, state)
+
+    # 发起一次新的探测。探测是独立任务：即使本请求随后被取消（客户端断开），探测与其他等待者都不受影响。
+    fut = asyncio.get_running_loop().create_future()
+    state.inflight = fut
+    state.inflight_started = _monotonic()
+    task = asyncio.create_task(_probe_and_record(state, fut))
+    state.inflight_task = task
+    task.add_done_callback(_task_done)
+    return await _wait(fut, state)
 
 
 async def service_ready(*, force_refresh: bool = False) -> bool:
-    """True only when Word mode is configured AND ONLYOFFICE Document Server is reachable."""
-    if not ready():
-        return False
-    key = (config.ONLYOFFICE_INTERNAL_URL, config.ONLYOFFICE_JWT_SECRET, config.WORD_EDITOR_ON)
-    now = time.monotonic()
-    if not force_refresh:
-        cached = _HEALTH_CACHE.get(key)
-        if cached and now < cached[0]:
-            return cached[1]
-    ok = await probe_document_server()
-    _HEALTH_CACHE[key] = (now + (_HEALTH_OK_TTL_S if ok else _HEALTH_FAIL_TTL_S), ok)
-    return ok
+    """Word 模式已配置且 ONLYOFFICE Document Server 可达（结论规则见 service_state）。"""
+    return (await service_state(force_refresh=force_refresh))[0]
+
+
+def health_snapshot() -> dict:
+    """当前 health 诊断字段的只读快照（探测耗时、失败类型、缓存状态；不含地址与密钥）。
+
+    /api/meta 请用 service_state —— 那里的 ready 与 health 出自同一次评估。
+    """
+    config_status = _config_status()
+    if config_status is not None:
+        return config_status
+    state = _HEALTH_CACHE.get(_health_key())
+    if state is None:
+        return {"status": "unknown"}
+    return _snapshot(state, _monotonic())
 
 
 def _valid_base(url: str) -> bool:

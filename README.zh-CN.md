@@ -65,18 +65,18 @@
 
 首次安装建议先在本机编译一篇论文，再按需要开启 Word 或公网访问。[个人自托管指南](docs/deploy.md) 提供 Bash、Windows PowerShell、局域网与 HTTPS 配置，以及备份和恢复步骤。
 
-1. 安装 Git、Docker 和 Docker Compose。v1.4.9 发布镜像支持 `linux/amd64`；在 Windows 上使用 Docker Desktop 的 Linux 容器模式。首次启动需要下载包含 TeX Live 的镜像。
+1. 安装 Git、Docker 和 Docker Compose。v1.4.10 发布镜像支持 `linux/amd64`；在 Windows 上使用 Docker Desktop 的 Linux 容器模式。首次启动需要下载包含 TeX Live 的镜像。
 
    ```sh
-   git clone --branch v1.4.9 --depth 1 https://github.com/nghqqa/paper-studio.git
+   git clone --branch v1.4.10 --depth 1 https://github.com/nghqqa/paper-studio.git
    cd paper-studio
    cp .env.example .env
    ```
 
-2. 打开根目录 `.env`，将 `PAPER_STUDIO_SECRET` 的占位值替换为自己生成的随机密钥（Bash 可运行 `openssl rand -hex 32`；[PowerShell 命令](docs/deploy.md#下载指定版本)）。修改以下已有行，使版本固定、首次注册仅对本机开放：
+2. 打开根目录 `.env`，将 `PAPER_STUDIO_SECRET` 的占位值替换为自己生成的随机密钥（Bash 可运行 `openssl rand -hex 32`；[PowerShell 命令](docs/deploy.md#下载指定版本)）。密钥为空、纯空白、少于 32 个字符或仍是占位值时，应用会**拒绝启动**，这一步不能省略。**这些校验从 v1.4.10 开始生效，v1.4.9 镜像本身不校验。** 同一补丁起，公开版 Compose 可以只填旧变量名 `PATENT_STUDIO_SECRET`；公开版显式设置 `PAPER_STUDIO_AUTH=off` 可在无密钥的情况下单人使用（仅限可信本机）。修改以下已有行，使版本固定、首次注册仅对本机开放：
 
    ```dotenv
-   PAPER_STUDIO_IMAGE=ghcr.io/nghqqa/paper-studio:1.4.9
+   PAPER_STUDIO_IMAGE=ghcr.io/nghqqa/paper-studio:1.4.10
    PAPER_PORT=127.0.0.1:8000
    PAPER_STUDIO_PUBLIC_ORIGIN=http://127.0.0.1:8000
    ```
@@ -94,8 +94,10 @@
 | 接下来想做什么 | 操作入口 |
 | --- | --- |
 | 在线编辑 Word，或让同一局域网的同事访问 | [设置独立 Word 密钥、浏览器地址并验证保存](docs/deploy.md#本机或局域网-word) |
+| Word 选项显示「暂不可用」或「检查中」 | [按应用实际配置的地址排查 ONLYOFFICE](docs/deploy.md#按应用实际配置的地址排查)。已配置但暂时离线时会自动重试，期间可先用 LaTeX |
 | 用一个 HTTPS 域名开放给合作者 | [配置 Caddy、域名和回环绑定](docs/deploy.md#公网单域名-https) |
 | 备份论文、换服务器或升级 | [停机备份并在新卷验证恢复](docs/deploy.md#备份恢复和升级) |
+| 升级前确认会话密钥合格（校验从 v1.4.10 起生效；仍在用示例密钥的实例会拒绝启动；更换密钥后所有人需重新登录） | [自查命令与变量优先级](docs/deploy.md#会话密钥启动校验v1410) |
 | 从源码构建或更换下载源 | [启动排障与本地构建](docs/deploy.md#常见启动问题) |
 
 ## 架构概览

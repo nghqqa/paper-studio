@@ -114,13 +114,14 @@ def test_meta_project_and_native_content_guard(matrix, monkeypatch):
     from app.domain import word_documents as w
 
     async def _healthy(*_args, **_kwargs):
-        return True
+        return True, 5, ""
 
     w.reset_health_cache()
-    monkeypatch.setattr(w, "probe_document_server", _healthy)
+    monkeypatch.setattr(w, "_probe_once", _healthy)
     owner, pid = matrix["users"]["owner"], matrix["pid"]
     meta = owner.get("/api/meta").json()
     assert meta["word_editor"] and meta["word_editor_ready"]
+    assert meta["word_editor_health"]["status"] == "ok"
     body = owner.get(f"/api/projects/{pid}").json()
     assert body["settings"]["source_format"] == "docx"
     assert body["content"] == ""
@@ -303,26 +304,31 @@ def test_meta_word_readiness_probes_ds_and_rejects_placeholder_secret(matrix, mo
 
     async def _down(*_args, **_kwargs):
         probed.append("down")
-        return False
+        return False, 1500, "timeout"
 
     async def _up(*_args, **_kwargs):
         probed.append("up")
-        return True
+        return True, 8, ""
 
     # 1. 配置了非占位密钥但未运行 Document Server（轻量模式）：/api/meta 必须报告 word_editor_ready=False
     w.reset_health_cache()
-    monkeypatch.setattr(w, "probe_document_server", _down)
+    monkeypatch.setattr(w, "_probe_once", _down)
     meta_down = owner.get("/api/meta").json()
     assert meta_down["word_editor"] is True
     assert meta_down["word_editor_ready"] is False
     assert probed == ["down"]
+    assert meta_down["word_editor_health"] == {
+        "status": "down", "checked_ms": 1500, "error": "timeout",
+        "consecutive_failures": 1, "age_s": 0.0, "grace": False,
+    }
 
     # 2. Document Server 探活通过：/api/meta 报告 word_editor_ready=True
     w.reset_health_cache()
-    monkeypatch.setattr(w, "probe_document_server", _up)
+    monkeypatch.setattr(w, "_probe_once", _up)
     meta_up = owner.get("/api/meta").json()
     assert meta_up["word_editor_ready"] is True
     assert probed == ["down", "up"]
+    assert meta_up["word_editor_health"]["status"] == "ok"
 
     # 3. 占位密钥（如 .env.example 默认占位符）：不触发探活，直接判定未就绪并拒绝建案
     w.reset_health_cache()
@@ -738,3 +744,49 @@ def test_upload_version_persists_versions_rotates_key_and_rejects_old_callback(m
     assert r.status_code == 200, r.text
     assert r.json()["unchanged"] is True and r.json()["version"] == body["version"]
     assert owner.get(f"/api/projects/{pid}/word/state").json()["version"] == body["version"]
+
+
+def test_meta_word_ready_and_health_always_express_one_conclusion(matrix, monkeypatch):
+    """/api/meta 的 word_editor_ready 与 word_editor_health.status 出自同一次评估：
+    任何状态下都不得出现「ready=true 但 status!=ok」或「ready=false 但 status=ok」的错位。"""
+    from app import config
+    from app.domain import word_documents as w
+
+    owner = matrix["users"]["owner"]
+
+    async def _fail():
+        return False, 1500, "timeout"
+
+    async def _ok():
+        return True, 8, ""
+
+    def check(expected_ready, expected_status):
+        m = owner.get("/api/meta").json()
+        ready, health = m["word_editor_ready"], m["word_editor_health"]
+        assert ready is (health["status"] == "ok"), (ready, health)  # 不变量
+        assert (ready, health["status"]) == (expected_ready, expected_status), (ready, health)
+        return health
+
+    w.reset_health_cache()
+    monkeypatch.setattr(w, "_probe_once", _fail)
+    check(False, "down")  # 首次探测失败：未就绪
+    w.reset_health_cache()
+    monkeypatch.setattr(w, "_probe_once", _ok)
+    check(True, "ok")  # 探测成功：就绪
+
+    # 宽限沿用：上次成功还在宽限期内、这次探测失败 -> 两者都仍说可用，并标明 grace
+    monkeypatch.setattr(w, "_probe_once", _fail)
+    state = w._HEALTH_CACHE[w._health_key()]
+    state.checked_at -= w._HEALTH_OK_TTL_S + 1  # 让成功缓存过期，触发重探
+    assert check(True, "ok")["grace"] is True
+
+    # 宽限已到期、沿用结论还在复核间隔内 -> 两者都立即转为未就绪
+    state.last_ok_at -= w._HEALTH_GRACE_S
+    assert check(False, "down")["grace"] is False
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(config, "ONLYOFFICE_JWT_SECRET", "")
+        check(False, "unconfigured")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(config, "WORD_EDITOR_ON", False)
+        check(False, "disabled")

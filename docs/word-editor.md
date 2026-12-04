@@ -14,7 +14,7 @@ LaTeX 工程保持原有工作流；历史结构化稿件可创建 Word 副本�
 | 研稿 → ONLYOFFICE | `PAPER_STUDIO_ONLYOFFICE_INTERNAL_URL` | 默认 `http://onlyoffice` |
 | ONLYOFFICE → 研稿取文件、回传保存 | `PAPER_STUDIO_ONLYOFFICE_PUBLIC_URL` | 默认 `http://app:8000` |
 
-局域网作者的浏览器需要部署主机的实际地址；单域名 HTTPS 示例将编辑器放在同域的 `/ds`。先查看研稿 `/api/meta` 的 `word_editor_ready`，再用实际作者的浏览器新建 Word 文档，输入一句话、保存并重开，验证回传后的正文。[HTTPS 配置与验收](deploy.md#公网单域名-https)
+局域网作者的浏览器需要部署主机的实际地址；单域名 HTTPS 示例将编辑器放在同域的 `/ds`。先查看研稿 `/api/meta` 的 `word_editor_ready`，再用实际作者的浏览器新建 Word 文档，输入一句话、保存并重开，验证回传后的正文。`word_editor_ready` 为 `false` 而 `word_editor_health.status` 不是 `unconfigured` 时，表示 Word 已配置但服务暂时不可达：新建项目窗口会提示正在自动重试，期间可先创建 LaTeX 论文，服务恢复后自动重新启用。[HTTPS 配置与验收](deploy.md#公网单域名-https) · [未就绪的排查步骤](deploy.md#按应用实际配置的地址排查)
 
 有授权的期刊字体可放入根目录 `fonts/`，或通过 `ONLYOFFICE_FONTS_DIR` 指向字体目录。添加字体后运行 `docker compose restart onlyoffice`；更改挂载目录时运行 `docker compose up -d onlyoffice`。等待服务就绪后重新打开文档，检查分页。
 

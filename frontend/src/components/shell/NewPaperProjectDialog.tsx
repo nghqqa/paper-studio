@@ -37,6 +37,7 @@ export function NewPaperProjectDialog({ open, onOpenChange, onZipImport }: {
   const closeDialog = useStudio((s) => s.closeDialog)
   const wordEditorEnabled = useStudio((s) => s.wordEditorEnabled)
   const wordEditorReady = useStudio((s) => s.wordEditorReady)
+  const wordEditorHealth = useStudio((s) => s.wordEditorHealth)
   const toast = useStudio((s) => s.toast)
   const userPickedMode = useRef(false)
   const [mode, setMode] = useState<'latex' | 'word'>(() =>
@@ -79,6 +80,37 @@ export function NewPaperProjectDialog({ open, onOpenChange, onZipImport }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
 
+  // 未开启与配置不完整需要管理员采取不同的操作；
+  // 已配置但暂时离线（超过宽限仍失败）或尚无结论时提示「正在自动重试，可先使用 LaTeX」。
+  // 旧版本后端不返回诊断字段（wordEditorHealth 为 null）时无法判定是否配置，一律按暂时离线处理，不猜是配置问题。
+  const wordNotice: 'disabled' | 'unconfigured' | 'offline' | 'checking' | null =
+    wordEditorEnabled === false
+      ? 'disabled'
+      : wordEditorEnabled === null
+        ? 'checking' // /api/meta 尚未返回
+        : wordEditorReady === true
+          ? null
+          : wordEditorHealth?.status === 'unconfigured'
+            ? 'unconfigured'
+            : wordEditorHealth?.status === 'checking'
+              ? 'checking'
+              : 'offline'
+  const wordRetrying = wordNotice === 'offline' || wordNotice === 'checking'
+  // 明确未配置 / 未开启：改配置并重启才会变化，轮询没有意义
+  const wordSettled = wordNotice === 'disabled' || wordNotice === 'unconfigured'
+
+  // 暂时离线 / 检查中：每 3 秒重查一次，恢复后 Word 选项自动重新启用；可用时每 30 秒复核一次，
+  // 服务在窗口打开期间掉线也能及时转为「自动重试」，不会停留在过期的「可用」上。
+  // 后端对并发探测做了合并与缓存，多个同时打开的窗口不会放大探测次数；明确未配置或窗口关闭后停止。
+  useEffect(() => {
+    if (!open || wordSettled) return
+    const timer = window.setInterval(() => {
+      void useStudio.getState().fetchMeta({ silent: true })
+    }, wordRetrying ? 3000 : 30_000)
+    return () => window.clearInterval(timer)
+  }, [open, wordRetrying, wordSettled])
+
+  // 仅当用户尚未主动选择模式时跟随服务状态：恢复后回到 Word；用户已选 LaTeX 则保持不变。
   useEffect(() => {
     if (!open || userPickedMode.current) return
     if (wordEditorEnabled === false || wordEditorReady === false) setMode('latex')
@@ -87,7 +119,18 @@ export function NewPaperProjectDialog({ open, onOpenChange, onZipImport }: {
 
   const activeMode = mode
   const wordAvailable = wordEditorEnabled === true && wordEditorReady === true
-  const wordKnownUnavailable = wordEditorEnabled === false || wordEditorReady === false
+  let wordSetupHint: string | null = null
+  if (wordNotice === 'disabled') {
+    wordSetupHint = tr(
+      'Word 编辑未开启。请管理员在 .env 设置 PAPER_STUDIO_WORD_EDITOR=on（实验室模板用 PATENT_STUDIO_WORD_EDITOR=on），重建应用容器后刷新页面。',
+      'Word editing is turned off. Ask an administrator to set PAPER_STUDIO_WORD_EDITOR=on in .env (PATENT_STUDIO_WORD_EDITOR=on in the lab template), recreate the app container, then refresh this page.',
+    )
+  } else if (wordNotice === 'unconfigured') {
+    wordSetupHint = tr(
+      'Word 编辑服务尚未配置完整。请管理员核对 ONLYOFFICE_JWT_SECRET、浏览器和应用访问文档服务的地址，以及文档服务回传应用的地址。',
+      'Word editing needs configuration. Ask an administrator to check ONLYOFFICE_JWT_SECRET, the document server URLs used by the browser and app, and the callback URL used by the document server.',
+    )
+  }
 
   async function create() {
     setBusy(true)
@@ -99,7 +142,11 @@ export function NewPaperProjectDialog({ open, onOpenChange, onZipImport }: {
         toast(tr(`已创建「${p.title || p.id}」`, `Created "${p.title || p.id}"`), 'success')
         pid = p.id
       } else {
-        if (!wordAvailable) throw new Error(tr('Word 编辑服务尚未就绪，请联系管理员配置 ONLYOFFICE 文档服务。', 'Word editor service is not ready. Ask an administrator to configure ONLYOFFICE Document Server.'))
+        if (!wordAvailable) {
+          throw new Error(
+            wordSetupHint ?? tr('Word 编辑服务暂时不可用，正在自动重试；可先创建 LaTeX 论文。', 'The Word editor service is temporarily unavailable and retrying automatically; you can create a LaTeX paper now.'),
+          )
+        }
         const p = wordFile
           ? await wordApi.import(wordFile, title.trim() || undefined)
           : await wordApi.create({ title: title.trim() || tr('未命名论文', 'Untitled Paper'), template: wordTemplate, venue, field, rank })
@@ -129,7 +176,14 @@ export function NewPaperProjectDialog({ open, onOpenChange, onZipImport }: {
           options={[
             {
               value: 'word',
-              label: wordKnownUnavailable ? tr('Word 论文（不可用）', 'Word Paper (Unavailable)') : tr('Word 论文', 'Word Paper'),
+              label:
+                wordNotice === 'checking'
+                  ? tr('Word 论文（检查中…）', 'Word Paper (Checking…)')
+                  : wordNotice === 'offline'
+                    ? tr('Word 论文（暂不可用）', 'Word Paper (Temporarily Unavailable)')
+                    : wordNotice !== null
+                      ? tr('Word 论文（不可用）', 'Word Paper (Unavailable)')
+                      : tr('Word 论文', 'Word Paper'),
             },
             { value: 'latex', label: tr('LaTeX 论文', 'LaTeX Paper') },
           ]}
@@ -143,21 +197,24 @@ export function NewPaperProjectDialog({ open, onOpenChange, onZipImport }: {
           data-testid="np-mode"
         />
 
-        {wordKnownUnavailable ? (
-          <p className="rounded-md border border-border bg-sunken px-3 py-2 text-xs text-fg-muted" role="status" data-testid="np-word-unavailable">
-            {activeMode === 'latex'
-              ? tr(
-                  '当前未检测到可用的 ONLYOFFICE 文档服务，Word 论文当前不可用，已默认进入 LaTeX 论文。如需启用 Word 编辑，请配置 ONLYOFFICE_JWT_SECRET 并使用 --profile word 启动服务。',
-                  'Word editing is currently unavailable (ONLYOFFICE Document Server is not configured or unreachable). Defaulted to LaTeX Paper. To enable Word mode, set ONLYOFFICE_JWT_SECRET and start with --profile word.',
-                )
-              : tr(
-                  'Word 编辑服务当前不可用。请配置 ONLYOFFICE_JWT_SECRET 并以 --profile word 启动 ONLYOFFICE 文档服务，然后重新打开此窗口。',
-                  'Word editor service is currently unavailable. Configure ONLYOFFICE_JWT_SECRET and start ONLYOFFICE Document Server with --profile word, then reopen this dialog.',
-                )}
+        {wordNotice === 'offline' ? (
+          // 已配置但暂时离线：不是配置问题，不提示管理员配置 JWT；自动重试直到恢复
+          <p className="rounded-md border border-border bg-sunken px-3 py-2 text-xs text-fg-muted" role="status" data-testid="np-word-unavailable" data-state="offline">
+            {tr(
+              'Word 服务暂时不可用，正在自动重试；可先创建 LaTeX 论文，恢复后 Word 选项会自动重新启用。',
+              'The Word service is temporarily unavailable and retrying automatically. You can create a LaTeX paper now; Word will be re-enabled once it recovers.',
+            )}
           </p>
-        ) : activeMode === 'word' && wordEditorEnabled === null ? (
-          <p className="rounded-md border border-border bg-sunken px-3 py-2 text-xs text-fg-muted" role="status" data-testid="np-word-unavailable">
-            {tr('正在检查 Word 编辑服务…', 'Checking Word editor service…')}
+        ) : wordSetupHint ? (
+          <p className="break-words rounded-md border border-border bg-sunken px-3 py-2 text-xs text-fg-muted" role="status" data-testid="np-word-unavailable" data-state={wordNotice}>
+            {wordSetupHint}
+          </p>
+        ) : wordNotice === 'checking' ? (
+          <p className="rounded-md border border-border bg-sunken px-3 py-2 text-xs text-fg-muted" role="status" data-testid="np-word-pending" data-state="checking">
+            {tr(
+              '正在检查 Word 编辑服务，恢复后会自动启用，无需重新打开此窗口。可以先创建 LaTeX 论文。',
+              'Checking the Word editor service; it will be enabled automatically once it is ready. You can create a LaTeX paper in the meantime.',
+            )}
           </p>
         ) : null}
 

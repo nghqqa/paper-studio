@@ -60,6 +60,10 @@ from app.routes.word_editor import router as word_editor_router
 from app.routes.word_preflight import router as word_preflight_router
 from app.routes.zotero_account import router as zotero_account_router
 
+# 自托管启动校验（Compose 与直接启动后端两条路径都经过这里）：账号开关取值非法时 AUTH_ON 为 False、
+# 认证模块不会被导入，所以必须在此无条件校验；签名密钥的校验在认证模块导入时执行（config.validate_auth_secret）。
+config.validate_auth_mode()
+
 
 @asynccontextmanager
 async def _lifespan(_: FastAPI):
@@ -330,11 +334,15 @@ def _project_out(p):
 
 @app.get("/api/meta")
 async def meta():
+    # word_editor_ready 与 word_editor_health 必须出自同一次评估，表达同一结论
+    word_ready, word_health = await word_documents.service_state()
     return {
         "product": "paper",
         "docx_export": config.DOCX_EXPORT_ON,
         "word_editor": config.WORD_EDITOR_ON,
-        "word_editor_ready": await word_documents.service_ready(),
+        "word_editor_ready": word_ready,
+        # 诊断字段：探测耗时 / 失败类型 / 缓存状态（不含内部地址与密钥）
+        "word_editor_health": word_health,
         "demo_mode": config.DEMO_MODE,
         "oidc": {"enabled": config.OIDC_ENABLED, "label": config.OIDC_LABEL},
         "registration": org.registration_public_info(),

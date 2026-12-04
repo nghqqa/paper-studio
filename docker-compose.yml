@@ -1,8 +1,10 @@
 # Paper Studio (研稿) — Self-hosted deployment
 #
 # Quick start (LaTeX + AI + Zotero + Figures + Rebuttal):
-#   cp .env.example .env   # set PAPER_STUDIO_SECRET (ONLYOFFICE_JWT_SECRET not required)
+#   cp .env.example .env   # set PAPER_STUDIO_SECRET (or the legacy PATENT_STUDIO_SECRET); ONLYOFFICE_JWT_SECRET not required
 #   docker compose up -d
+# Authentication is ON by default and the app refuses to start without a valid secret.
+# For an explicit single-user setup on a trusted machine set PAPER_STUDIO_AUTH=off (no secret needed).
 #
 # Full mode (adds native Word editing via ONLYOFFICE Docs CE, AGPLv3):
 #   # also set a random ONLYOFFICE_JWT_SECRET (>=16 chars) and browser-reachable URLs in .env
@@ -24,9 +26,16 @@ services:
     volumes:
       - paper-data:/data
     environment:
-      PAPER_STUDIO_AUTH: ${PAPER_STUDIO_AUTH:-on}
+      # Public image: accounts are ON unless explicitly switched off. The legacy variable name is honoured too.
+      PAPER_STUDIO_AUTH: ${PAPER_STUDIO_AUTH:-${PATENT_STUDIO_AUTH:-on}}
       PAPER_STUDIO_PRODUCT: paper
-      PAPER_STUDIO_SECRET: ${PAPER_STUDIO_SECRET:?Please set PAPER_STUDIO_SECRET in .env (>=32 random chars)}
+      # Session signing secret. Both names are passed through untouched and resolved by the app (single source of truth):
+      #   PAPER_STUDIO_SECRET unset/empty -> falls back to PATENT_STUDIO_SECRET;
+      #   if both have a value the new one wins, even when the old one is valid.
+      # A weak/placeholder secret with auth on makes the app exit before serving with a clear error.
+      # Neither variable is required here so that PAPER_STUDIO_AUTH=off can run without any secret.
+      PAPER_STUDIO_SECRET: ${PAPER_STUDIO_SECRET:-}
+      PATENT_STUDIO_SECRET: ${PATENT_STUDIO_SECRET:-}
       PAPER_STUDIO_COOKIE_SECURE: ${PAPER_STUDIO_COOKIE_SECURE:-off}
       PAPER_STUDIO_TEMPLATE_AUTO_ACCEPT: ${PAPER_STUDIO_TEMPLATE_AUTO_ACCEPT:-on}
       PAPER_STUDIO_DOCX_EXPORT: ${PAPER_STUDIO_DOCX_EXPORT:-on}
