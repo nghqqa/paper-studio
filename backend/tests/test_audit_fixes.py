@@ -10,7 +10,6 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app import config
-from app.auth import current_user
 from app.domain import word_documents as word
 from app.routes import office_refs, word_editor
 
@@ -19,11 +18,19 @@ def _user(uid: str):
     return types.SimpleNamespace(id=uuid.UUID(uid), email=f"{uid[:8]}@t.example", is_superuser=False, is_active=True)
 
 
-def _make_client(user_holder: dict) -> TestClient:
+def _make_client(monkeypatch, user_holder: dict) -> TestClient:
     app = FastAPI()
     app.include_router(office_refs.router)
     app.include_router(word_editor.router)
-    app.dependency_overrides[current_user] = lambda: user_holder["user"]
+
+    async def _fake_resolve(_request):
+        return user_holder["user"]
+
+    # 其他测试会 reload(app.auth)，替换掉 current_user 函数对象；
+    # 直接 patch 模块字典内的 _resolve_user，对新旧 current_user 闭包均生效，且兼容新版 FastAPI _IncludedRouter。
+    monkeypatch.setattr(office_refs.auth, "_resolve_user", _fake_resolve)
+    if word_editor.auth is not office_refs.auth:
+        monkeypatch.setattr(word_editor.auth, "_resolve_user", _fake_resolve)
     return TestClient(app)
 
 
@@ -35,7 +42,7 @@ def test_bridge_debug_isolated_per_user(monkeypatch):
     user_a = _user("11111111-1111-1111-1111-111111111111")
     user_b = _user("22222222-2222-2222-2222-222222222222")
     holder = {"user": user_a}
-    client = _make_client(holder)
+    client = _make_client(monkeypatch, holder)
 
     assert client.post("/api/office-plugin-refs/debug", json={"step": "refs-secret-a"}).status_code == 200
     assert client.post("/api/office-plugin-ai/debug", json={"step": "ai-secret-a"}).status_code == 200
