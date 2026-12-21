@@ -22,7 +22,7 @@ from app.auth.router import router as auth_router
 from app.auth.routes_access import router as access_router
 from app.auth.routes_admin import router as admin_router
 from app.auth.users_me import router as users_me_router
-from app.domain import cases, events, org, org_audit, word_documents
+from app.domain import cases, events, history, org, org_audit, word_documents
 from app.domain import notifications as notifications_domain
 from app.domain.projects import ProjectError, ProjectStore
 from app.errors import error_detail
@@ -68,6 +68,11 @@ config.validate_auth_mode()
 @asynccontextmanager
 async def _lifespan(_: FastAPI):
     yield
+    await ai_client.close_pooled_clients()
+    word_doc_mod = sys.modules.get("app.domain.word_documents")
+    if word_doc_mod is not None:
+        await word_doc_mod.aclose_clients()
+        word_doc_mod.close_clients()
     auth_db = sys.modules.get("app.auth.db")
     if auth_db is not None:
         await auth_db.engine.dispose()
@@ -302,18 +307,50 @@ class SettingsIn(BaseModel):
     preflight: dict | None = None
 
 
+def _max_latex_mtime(p) -> float:
+    from app.domain.latex_build import _is_source_rel, source_root
+    from app.domain.projects import LATEX_SOURCE_EXCLUDE_DIRS
+
+    root = source_root(p)
+    best = 0.0
+    try:
+        best = os.stat(os.path.join(p.dir, "studio.json")).st_mtime
+    except OSError:
+        pass
+    stack = [(root, "")]
+    while stack:
+        cur_dir, rel_prefix = stack.pop()
+        try:
+            with os.scandir(cur_dir) as it:
+                for entry in it:
+                    name = entry.name
+                    if entry.is_symlink():
+                        continue
+                    rel = name if not rel_prefix else f"{rel_prefix}/{name}"
+                    if entry.is_dir(follow_symlinks=False):
+                        if name not in LATEX_SOURCE_EXCLUDE_DIRS:
+                            stack.append((entry.path, rel))
+                    elif entry.is_file(follow_symlinks=False) and _is_source_rel(rel):
+                        try:
+                            mt = entry.stat(follow_symlinks=False).st_mtime
+                            if mt > best:
+                                best = mt
+                        except OSError:
+                            pass
+        except OSError:
+            pass
+    return best
+
+
 def _mtime(p):
     try:
         fmt = p.settings.get("source_format")
         if fmt == "docx":
-            paths = [os.path.join(p.dir, "document.docx")]
+            paths = [os.path.join(p.dir, "document.docx"), os.path.join(p.dir, "studio.json")]
         elif fmt == "latex":
-            from app.domain.latex_build import list_source_files
-
-            paths = [os.path.join(p.dir, item["path"]) for item in list_source_files(p)]
+            return _max_latex_mtime(p)
         else:
-            paths = [p.content_path]
-        paths.append(os.path.join(p.dir, "studio.json"))
+            paths = [p.content_path, os.path.join(p.dir, "studio.json")]
         return max((os.path.getmtime(path) for path in paths if os.path.isfile(path)), default=0.0)
     except OSError:
         return 0.0
@@ -366,19 +403,41 @@ async def health():
     return {"ok": True}
 
 
+def _collect_local_project_snapshots(pids: list[str]) -> list[tuple]:
+    """把目录扫描、mtime、case.json 与 git last_author 批量放到工作线程，绝不阻塞主事件循环。"""
+    snapshots = []
+    for pid in pids:
+        p = store.get(pid)
+        case = cases.ensure_case(p.dir)
+        snapshots.append((p, _mtime(p), case, cases.summary(case), history.last_author(p.dir)))
+    return snapshots
+
+
 @app.get("/api/projects")
 async def list_projects(user: auth.CurrentUser):
     out = []
-    states = cases.list_states(cases.user_key(user))
+    states, all_pids = await asyncio.gather(
+        asyncio.to_thread(cases.list_states, cases.user_key(user)),
+        asyncio.to_thread(store.list_ids),
+    )
     owners: dict[str, dict | None] = {}
-    pids = await auth.visible_pids(user, store.list_ids())
+    pids = await auth.visible_pids(user, all_pids)
     if config.AUTH_ON and user is not None:
         from app.auth import access, acl
 
         su = user.is_superuser
-        roles_map = {} if su else await acl.roles_map_for(user.id)
-        members_map = await acl.members_map_for_pids(pids)
-        seen_map = await access.last_seen_for_pids(pids)
+        if su:
+            members_map, seen_map = await asyncio.gather(
+                acl.members_map_for_pids(pids),
+                access.last_seen_for_pids(pids),
+            )
+            roles_map: dict[str, str] = {}
+        else:
+            roles_map, members_map, seen_map = await asyncio.gather(
+                acl.roles_map_for(user.id),
+                acl.members_map_for_pids(pids),
+                access.last_seen_for_pids(pids),
+            )
 
         def role_of(pid: str) -> str | None:
             return "owner" if su else roles_map.get(pid)
@@ -393,28 +452,33 @@ async def list_projects(user: auth.CurrentUser):
         def collab_of(pid: str) -> list[dict]:  # noqa: ARG001
             return []
 
-    for pid in pids:
-        p = store.get(pid)
-        extra = await cases.list_extra(
-            p.dir, pid, user, states, owners=owners, my_role=role_of(pid), collab=collab_of(pid)
-        )
+    snapshots = await asyncio.to_thread(_collect_local_project_snapshots, pids)
+    for p, mt, case, case_sum, mod_by in snapshots:
+        collab = collab_of(p.id)
         if p.settings.get("document_type") == "paper":
-            extra["owner"] = next(
+            owner = next(
                 (
                     {k: member.get(k) for k in ("user_id", "email", "display_name", "avatar_color")}
-                    for member in extra["collaborators"]
+                    for member in collab
                     if member.get("role") == "owner"
                 ),
                 None,
             )
+        else:
+            owner = await cases.owner_brief(case, owners)
         out.append(
             {
                 "id": p.id,
                 "title": p.title,
-                "mtime": _mtime(p),
+                "mtime": mt,
                 "source_format": p.settings.get("source_format", "markdown"),
                 "submission": p.settings.get("submission") or {},
-                **extra,
+                "case": case_sum,
+                "owner": owner,
+                "collaborators": collab,
+                "last_modified_by": mod_by,
+                "my_role": role_of(p.id),
+                "list_state": states.get(p.id, "active"),
             }
         )
     return out
@@ -455,10 +519,9 @@ async def create_project(body: ProjectIn, request: Request, user: auth.CurrentUs
 
 
 @app.get("/api/projects/{pid}")
-async def get_project(pid: str, user: auth.CurrentUser):
-    p = store.get(pid)
-    d = _project_out(p)
-    d["role"] = await auth.my_role(pid, user)
+async def get_project(pid: str, request: Request, user: auth.CurrentUser):
+    d = await asyncio.to_thread(lambda: _project_out(store.get(pid)))
+    d["role"] = await auth.my_role(pid, user, request=request)
     d["content"] = ""
     d["backups"] = []
     await auth.access_touch(pid, user)

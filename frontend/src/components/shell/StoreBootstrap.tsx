@@ -102,11 +102,17 @@ export function StoreBootstrap() {
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing) return
-      if (useStudio.getState().project?.settings?.source_format === 'docx') {
-        if (matchHotkey(e, 'save')) {
-          e.preventDefault()
-          window.dispatchEvent(new Event('paper-word-save'))
-        }
+      const st = useStudio.getState()
+      const route = parseHash(window.location.hash)
+      const inDocxWorkbench =
+        route.kind === 'project' &&
+        st.project?.settings?.source_format === 'docx' &&
+        Boolean(st.pid) &&
+        st.project?.id === st.pid &&
+        !st.dialog
+      if (inDocxWorkbench && matchHotkey(e, 'save')) {
+        e.preventDefault()
+        window.dispatchEvent(new Event('paper-word-save'))
         return
       }
       const target = e.target as Element | null

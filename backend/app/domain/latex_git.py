@@ -271,7 +271,7 @@ def pull(project, force: bool = False) -> dict:
     cnt = _run_git(project.dir, "rev-list", "--left-right", "--count", f"HEAD...{remote_ref}")
     if cnt.returncode != 0:
         # 远端分支还没有任何提交（空仓库首推前的 pull）：按「远端无新提交」处理，不报错
-        chk = _run_git(project.dir, "rev-parse", "--verify", "-q", remote_ref, check=False)
+        chk = _run_git(project.dir, "rev-parse", "--verify", "-q", remote_ref)
         if chk.returncode != 0:
             return {"ok": True, "changed": False, "ahead": 0, "behind": 0, "note": "remote_empty"}
         raise ProjectError(f"版本比较失败：{_clean(cnt.stderr, row)}", 502)

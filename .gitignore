@@ -69,3 +69,6 @@ deploy/e2e/debug-docx.py
 
 # E2E 状态输出文件（本地脚本运行产物，不入库）
 e2e*-state.json
+
+# 本地宣传与演示交付物（已排除出开源导出）
+deliverables/

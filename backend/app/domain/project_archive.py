@@ -29,6 +29,7 @@ _FORBIDDEN_SEGMENTS = frozenset({".git", "__pycache__"})
 _ALLOWED_STUDIO_FILES = frozenset({
     ".studio/glossary.json",
     ".studio/comments.json",
+    ".studio/issues.jsonl",
     ".studio/latex-issues.json",
 })
 _ALLOWED_STUDIO_PREFIXES = (

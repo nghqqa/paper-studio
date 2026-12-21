@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import contextlib
 import io
 import os
 import zipfile
@@ -116,13 +117,14 @@ def merge_zip(project, payload: bytes) -> dict:
     # 校验全部通过 → 统一写入（resolve_source_path 在此再做一次穿越兜底）
     for norm, data in staged:
         p = latex_build.resolve_source_path(project, norm)
-        if os.path.exists(p):
-            skipped_existing.append(norm)
-            continue
-        os.makedirs(os.path.dirname(p) or p, exist_ok=True)
-        with open(p, "wb") as f:
-            f.write(data)
-        added.append(norm)
+        lock_name = latex_build._source_file_lock_name(project, p)
+        with atomic.studio_lock(project.dir, lock_name):
+            if os.path.exists(p):
+                skipped_existing.append(norm)
+                continue
+            os.makedirs(os.path.dirname(p) or p, exist_ok=True)
+            atomic.write_bytes(p, data)
+            added.append(norm)
     return {"added": added, "skipped_existing": skipped_existing, "skipped_rejected": skipped_rejected}
 
 
@@ -152,22 +154,33 @@ def rename_file(project, old_rel: str, new_rel: str) -> str:
     if old_ext not in LATEX_TEXT_EXTS:
         raise ProjectError("仅支持重命名文本源文件（图片/PDF 暂不支持改名）", 415)
     new_p = latex_build.resolve_source_path(project, new_rel)
-    if os.path.exists(new_p):
-        raise ProjectError(f"目标已存在：{new_rel}", 409)
     new_ext = os.path.splitext(new_p)[1].lower()
     if new_ext not in LATEX_TEXT_EXTS:
         raise ProjectError(f"新扩展名不在可编辑白名单（{', '.join(LATEX_TEXT_EXTS)}）", 415)
-    os.makedirs(os.path.dirname(new_p) or new_p, exist_ok=True)
-    os.rename(old_p, new_p)
+    locks = sorted({
+        latex_build._source_file_lock_name(project, old_p),
+        latex_build._source_file_lock_name(project, new_p),
+    })
+    with contextlib.ExitStack() as stack:
+        for ln in locks:
+            stack.enter_context(atomic.studio_lock(project.dir, ln))
+        if not os.path.isfile(old_p):
+            raise ProjectError(f"文件不存在：{old_rel}", 404)
+        if os.path.exists(new_p):
+            raise ProjectError(f"目标已存在：{new_rel}", 409)
+        os.makedirs(os.path.dirname(new_p) or new_p, exist_ok=True)
+        os.replace(old_p, new_p)
     return new_rel
 
 
 def delete_file(project, rel: str) -> None:
     """删除源文件（不可恢复；主文件删除由路由层拒绝并提示先换主文件）。"""
     p = latex_build.resolve_source_path(project, rel)
-    if not os.path.isfile(p):
-        raise ProjectError(f"文件不存在：{rel}", 404)
-    ext = os.path.splitext(p)[1].lower()
-    if ext not in LATEX_TEXT_EXTS:
-        raise ProjectError("仅支持删除文本源文件（图片/PDF 暂不支持删除）", 415)
-    os.remove(p)
+    lock_name = latex_build._source_file_lock_name(project, p)
+    with atomic.studio_lock(project.dir, lock_name):
+        if not os.path.isfile(p):
+            raise ProjectError(f"文件不存在：{rel}", 404)
+        ext = os.path.splitext(p)[1].lower()
+        if ext not in LATEX_TEXT_EXTS:
+            raise ProjectError("仅支持删除文本源文件（图片/PDF 暂不支持删除）", 415)
+        os.remove(p)

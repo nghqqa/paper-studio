@@ -22,6 +22,7 @@ from app.domain import latex_build, latex_diff, rebuttal
 from app.domain.projects import ProjectError
 
 MEDIA_EXTS = frozenset({".png", ".jpg", ".jpeg", ".pdf", ".eps", ".svg"})
+_PRECOMPRESSED_EXTS = frozenset({".png", ".jpg", ".jpeg", ".pdf", ".eps"})
 ARXIV_WARN_BYTES = 50 * 1024 * 1024
 
 _BEGIN_VERBATIM_RE = re.compile(
@@ -116,8 +117,8 @@ def find_referenced_media_in_texts(tex_map: dict[str, str], all_rels: set[str]) 
     return referenced
 
 
-def latest_build_bbl(project) -> tuple[str, bytes] | None:
-    """从最近一次编译产物中提取主文件对应的 .bbl；若不存在则返回 None。"""
+def latest_build_bbl(project, *, read_bytes: bool = True) -> tuple[str, bytes, int] | None:
+    """从最近一次编译产物中提取主文件对应的 .bbl；若不存在则返回 None。read_bytes=False 仅取路径体积。"""
     build = latex_build.latest_build(project, ok_only=True) or latex_build.latest_build(project, ok_only=False)
     if not build:
         return None
@@ -126,9 +127,14 @@ def latest_build_bbl(project) -> tuple[str, bytes] | None:
     build_dir = os.path.join(latex_build.builds_dir(project), build["build_id"])
     for cand_rel in (f"{stem}.bbl", f"{os.path.basename(stem)}.bbl"):
         p = os.path.join(build_dir, *cand_rel.split("/"))
-        if os.path.isfile(p) and os.path.getsize(p) > 0:
-            with open(p, "rb") as f:
-                return f"{stem}.bbl", f.read()
+        if os.path.isfile(p):
+            size = os.path.getsize(p)
+            if size > 0:
+                if not read_bytes:
+                    return f"{stem}.bbl", b"", size
+                with open(p, "rb") as f:
+                    data = f.read()
+                return f"{stem}.bbl", data, len(data)
     return None
 
 
@@ -143,54 +149,78 @@ def build_submission_package(
     strip_comments: bool = True,
     include_bbl: bool = True,
     prune_unused_media: bool = True,
+    create_zip: bool = True,
 ) -> dict:
-    """构造干净投稿 ZIP 包与完整清单报告。"""
+    """构造干净投稿 ZIP 包与完整清单报告（create_zip=False 时跳过二进制全读与 ZIP 压缩，大幅加速预览）。"""
     _require_latex(project)
     source_entries = latex_build.list_source_files(project)
     if not source_entries:
         raise ProjectError("当前 LaTeX 工程没有任何源文件", 404)
 
-    raw_files: dict[str, bytes] = {}
+    all_rels: set[str] = set()
+    sizes_by_rel: dict[str, int] = {}
+    tex_raw: dict[str, bytes] = {}
+    other_files: dict[str, bytes] = {}
     for item in source_entries:
         rel = item["path"]
-        real = latex_build.resolve_source_path(project, rel)
-        with open(real, "rb") as f:
-            raw_files[rel] = f.read()
+        all_rels.add(rel)
+        sizes_by_rel[rel] = int(item.get("size") or 0)
+        if rel.lower().endswith(".tex"):
+            real = latex_build.resolve_source_path(project, rel)
+            with open(real, "rb") as f:
+                tex_raw[rel] = f.read()
+        elif create_zip:
+            real = latex_build.resolve_source_path(project, rel)
+            with open(real, "rb") as f:
+                other_files[rel] = f.read()
 
     tex_clean_map = {
         rel: strip_tex_comments(data.decode("utf-8", errors="replace"))
-        for rel, data in raw_files.items()
-        if rel.lower().endswith(".tex")
+        for rel, data in tex_raw.items()
     }
-    all_rels = set(raw_files.keys())
     media_rels = {rel for rel in all_rels if os.path.splitext(rel)[1].lower() in MEDIA_EXTS}
     referenced_media = find_referenced_media_in_texts(tex_clean_map, all_rels) if prune_unused_media else set(media_rels)
 
     out_files: dict[str, bytes] = {}
+    out_sizes: dict[str, int] = {}
     pruned_media: list[str] = []
     kept_media: list[str] = []
     stripped_tex_count = 0
 
-    for rel in sorted(raw_files.keys()):
+    for rel in sorted(all_rels):
         if rel in media_rels:
             if prune_unused_media and rel not in referenced_media:
                 pruned_media.append(rel)
                 continue
             kept_media.append(rel)
-            out_files[rel] = raw_files[rel]
-        elif rel.lower().endswith(".tex") and strip_comments:
-            out_files[rel] = tex_clean_map[rel].encode("utf-8")
-            stripped_tex_count += 1
+            if create_zip:
+                out_files[rel] = other_files[rel]
+                out_sizes[rel] = len(out_files[rel])
+            else:
+                out_sizes[rel] = sizes_by_rel[rel]
+        elif rel in tex_raw:
+            payload = tex_clean_map[rel].encode("utf-8") if strip_comments else tex_raw[rel]
+            if strip_comments:
+                stripped_tex_count += 1
+            if create_zip:
+                out_files[rel] = payload
+            out_sizes[rel] = len(payload)
         else:
-            out_files[rel] = raw_files[rel]
+            if create_zip:
+                out_files[rel] = other_files[rel]
+                out_sizes[rel] = len(out_files[rel])
+            else:
+                out_sizes[rel] = sizes_by_rel[rel]
 
     warnings: list[str] = []
     bbl_file: str | None = None
     if include_bbl:
-        bbl = latest_build_bbl(project)
+        bbl = latest_build_bbl(project, read_bytes=create_zip)
         if bbl is not None:
-            bbl_rel, bbl_bytes = bbl
-            out_files[bbl_rel] = bbl_bytes
+            bbl_rel, bbl_bytes, bbl_size = bbl
+            if create_zip:
+                out_files[bbl_rel] = bbl_bytes
+            out_sizes[bbl_rel] = bbl_size
             bbl_file = bbl_rel
         else:
             has_bib_ref = any(
@@ -200,15 +230,21 @@ def build_submission_package(
             if has_bib_ref:
                 warnings.append("未找到最新编译生成的 .bbl；若提交至 arXiv，建议先编译一次再打包")
 
-    buf = io.BytesIO()
-    total_bytes = 0
-    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for rel in sorted(out_files.keys()):
-            payload = out_files[rel]
-            total_bytes += len(payload)
-            zf.writestr(rel, payload)
-    zip_bytes = buf.getvalue()
-    exceeds = len(zip_bytes) > ARXIV_WARN_BYTES or total_bytes > ARXIV_WARN_BYTES
+    total_bytes = sum(out_sizes.values())
+    if create_zip:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for rel in sorted(out_files.keys()):
+                ext = os.path.splitext(rel)[1].lower()
+                comp = zipfile.ZIP_STORED if ext in _PRECOMPRESSED_EXTS else zipfile.ZIP_DEFLATED
+                zf.writestr(rel, out_files[rel], compress_type=comp)
+        zip_bytes = buf.getvalue()
+        zip_size_bytes = len(zip_bytes)
+    else:
+        zip_bytes = b""
+        # 未落盘预览按文件尺寸与 ZIP 条目头估算体积，避免为丢弃结果全量读写媒体与压缩
+        zip_size_bytes = sum(sz + 96 + len(rel.encode("utf-8")) for rel, sz in out_sizes.items()) + 22
+    exceeds = zip_size_bytes > ARXIV_WARN_BYTES or total_bytes > ARXIV_WARN_BYTES
     if exceeds:
         warnings.append("打包体积超过 50 MB（arXiv 常见上限），建议压缩高分辨率位图后重新打包")
 
@@ -216,13 +252,13 @@ def build_submission_package(
     return {
         "zip_bytes": zip_bytes,
         "filename": f"{base}-submission.zip",
-        "included_files": sorted(out_files.keys()),
+        "included_files": sorted(out_sizes.keys()),
         "pruned_media": sorted(pruned_media),
         "kept_media": sorted(kept_media),
         "stripped_tex_count": stripped_tex_count,
         "bbl_file": bbl_file,
         "total_bytes": total_bytes,
-        "zip_size_bytes": len(zip_bytes),
+        "zip_size_bytes": zip_size_bytes,
         "exceeds_arxiv_limit": exceeds,
         "warnings": warnings,
     }

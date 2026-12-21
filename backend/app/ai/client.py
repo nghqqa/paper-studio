@@ -11,10 +11,13 @@
 """
 
 import asyncio
+import hashlib
 import json
 import os
 import re
 import time
+import weakref
+from collections import OrderedDict
 from collections.abc import AsyncIterator
 from dataclasses import asdict, dataclass
 from typing import Literal, Protocol
@@ -201,6 +204,64 @@ def _http_error(e: httpx.HTTPError) -> AiError:
     return AiError("upstream", f"无法连接 AI 中转站：{e}", 502, retryable=True)
 
 
+_ORIG_HTTPX_ASYNC_CLIENT = httpx.AsyncClient
+_ASYNC_CLIENT_POOL: weakref.WeakKeyDictionary[
+    asyncio.AbstractEventLoop, OrderedDict[tuple[str, str], httpx.AsyncClient]
+] = weakref.WeakKeyDictionary()
+_MAX_POOLED_CLIENTS_PER_LOOP = 32
+
+
+async def _safe_aclose(client: httpx.AsyncClient) -> None:
+    try:
+        if not client.is_closed:
+            await client.aclose()
+    except Exception:  # noqa: BLE001 — 淘汰/关闭连接池不抛异常阻断业务
+        pass
+
+
+def _get_pooled_async_client(base_url: str, key: str) -> httpx.AsyncClient | None:
+    """按事件循环与 (base_url, key_sha256) 复用有限容量的 httpx.AsyncClient 连接池。"""
+    if httpx.AsyncClient is not _ORIG_HTTPX_ASYNC_CLIENT:
+        return None
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return None
+    cache = _ASYNC_CLIENT_POOL.get(loop)
+    if cache is None:
+        cache = OrderedDict()
+        _ASYNC_CLIENT_POOL[loop] = cache
+    key_hash = hashlib.sha256(key.encode("utf-8", errors="ignore")).hexdigest()
+    ck = (base_url, key_hash)
+    client = cache.get(ck)
+    if client is not None and not client.is_closed:
+        cache.move_to_end(ck)
+        return client
+    client = httpx.AsyncClient(
+        base_url=base_url + "/",
+        headers={"Authorization": f"Bearer {key}"},
+        limits=httpx.Limits(max_connections=64, max_keepalive_connections=16),
+    )
+    cache[ck] = client
+    while len(cache) > _MAX_POOLED_CLIENTS_PER_LOOP:
+        _, evicted = cache.popitem(last=False)
+        loop.create_task(_safe_aclose(evicted))
+    return client
+
+
+async def close_pooled_clients() -> None:
+    """应用关闭时释放当前事件循环下全部复用的 OpenAI 兼容 httpx 客户端。"""
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    cache = _ASYNC_CLIENT_POOL.pop(loop, None)
+    if not cache:
+        return
+    for client in list(cache.values()):
+        await _safe_aclose(client)
+
+
 class OpenAICompatProvider:
     """httpx 实现：POST {v1_base}/chat/completions、GET {v1_base}/models，Authorization: Bearer。"""
 
@@ -209,7 +270,24 @@ class OpenAICompatProvider:
     def __init__(self, key: str, base_url: str = BASE_URL):
         self.key = key
         self.base_url = normalize_openai_base_url(base_url)
-        self._client = httpx.AsyncClient(base_url=self.base_url + "/", headers={"Authorization": f"Bearer {key}"})
+        self._fallback_client: httpx.AsyncClient | None = None
+
+    @property
+    def _client(self) -> httpx.AsyncClient:
+        pooled = _get_pooled_async_client(self.base_url, self.key)
+        if pooled is not None:
+            return pooled
+        if self._fallback_client is None or self._fallback_client.is_closed:
+            self._fallback_client = httpx.AsyncClient(
+                base_url=self.base_url + "/",
+                headers={"Authorization": f"Bearer {self.key}"},
+            )
+        return self._fallback_client
+
+    async def aclose(self) -> None:
+        if self._fallback_client is not None and not self._fallback_client.is_closed:
+            await self._fallback_client.aclose()
+            self._fallback_client = None
 
     def _body(self, model, messages, *, max_tokens, temperature, stream, tools=None, tool_choice=None):
         body = {"model": model, "messages": messages, "temperature": temperature, "stream": stream}

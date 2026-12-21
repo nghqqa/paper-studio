@@ -23,6 +23,7 @@ import shutil
 import subprocess
 import threading
 import time
+from collections import OrderedDict
 
 from app import atomic, config
 from app.domain import latex_history, task_runner
@@ -294,13 +295,34 @@ def source_file_sha(project, rel: str) -> str | None:
         return hashlib.sha256(f.read()).hexdigest()
 
 
+_FILE_SHA_LOCK = threading.Lock()
+_FILE_SHA_CACHE: OrderedDict[str, tuple[int, int, int, str]] = OrderedDict()
+_FILE_SHA_MAX = 4096
+
+
 def digest_source(project) -> dict[str, str]:
-    """全部源文件 sha256（构建输入指纹；状态端点据此给出 stale 判定）。"""
+    """全部源文件 sha256（构建输入指纹；按 (mtime_ns, size, ino) LRU 缓存，避免状态轮询重算大图/PDF）。"""
     out = {}
+    root = source_root(project)
     for item in list_source_files(project):
-        p = os.path.join(source_root(project), item["path"])
+        p = os.path.join(root, item["path"])
+        rp = os.path.realpath(p)
+        st = os.stat(p)
+        sig = (st.st_mtime_ns, st.st_size, st.st_ino)
+        with _FILE_SHA_LOCK:
+            cached = _FILE_SHA_CACHE.get(rp)
+            if cached is not None and cached[:3] == sig:
+                _FILE_SHA_CACHE.move_to_end(rp)
+                out[item["path"]] = cached[3]
+                continue
         with open(p, "rb") as f:
-            out[item["path"]] = hashlib.sha256(f.read()).hexdigest()
+            digest = hashlib.sha256(f.read()).hexdigest()
+        with _FILE_SHA_LOCK:
+            _FILE_SHA_CACHE[rp] = (sig[0], sig[1], sig[2], digest)
+            _FILE_SHA_CACHE.move_to_end(rp)
+            while len(_FILE_SHA_CACHE) > _FILE_SHA_MAX:
+                _FILE_SHA_CACHE.popitem(last=False)
+        out[item["path"]] = digest
     return out
 
 

@@ -15,6 +15,8 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
+from collections import OrderedDict
 
 try:
     import fcntl
@@ -38,6 +40,53 @@ DEFAULT_AUTHOR = "studio"
 WORK = "work"
 _SHA_RE = re.compile(r"^[0-9a-f]{4,40}$")
 _BAK_RE = re.compile(r"^content\.md\.bak-(\d{8})-(\d{6})(?:-\d+)?$")
+_AUTHOR_CACHE_LOCK = threading.Lock()
+_AUTHOR_CACHE: OrderedDict[tuple[str, str], str | None] = OrderedDict()
+_AUTHOR_CACHE_MAX = 1024
+_FULL_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+
+
+_UNBORN_HEAD = object()
+
+
+def _fast_head(project_dir: str) -> str | None | object:
+    """直接读取 .studio/history/HEAD 及分支/packed-refs 引用，避免列表页逐案 spawn git 子进程。"""
+    gd = git_dir(project_dir)
+    try:
+        with open(os.path.join(gd, "HEAD"), encoding="utf-8") as f:
+            val = f.read().strip()
+    except OSError:
+        return None
+    if _FULL_SHA_RE.match(val):
+        return val
+    if val.startswith("ref:"):
+        ref_rel = val[4:].strip()
+        if not ref_rel or ".." in ref_rel.split("/"):
+            return None
+        ref_path = os.path.join(gd, *ref_rel.split("/"))
+        if os.path.isfile(ref_path):
+            try:
+                with open(ref_path, encoding="utf-8") as f:
+                    sha = f.read().strip()
+                if _FULL_SHA_RE.match(sha):
+                    return sha
+            except OSError:
+                return None
+        packed_path = os.path.join(gd, "packed-refs")
+        if not os.path.isfile(packed_path):
+            return _UNBORN_HEAD
+        try:
+            with open(packed_path, encoding="utf-8") as f:
+                for line in f:
+                    if not line or line[0] in ("#", "^"):
+                        continue
+                    parts = line.strip().split(" ", 1)
+                    if len(parts) == 2 and parts[1] == ref_rel and _FULL_SHA_RE.match(parts[0]):
+                        return parts[0]
+            return _UNBORN_HEAD
+        except OSError:
+            return None
+    return None
 
 logger = logging.getLogger(__name__)
 _warned_missing = False
@@ -239,10 +288,27 @@ def commit_case(project_dir: str, message: str, author: str | None = None) -> st
 
 
 def last_author(project_dir: str) -> str | None:
-    """最近一次提交的作者（面板「最近修改人」）；无库 / git 缺失 ⇒ None。"""
-    if _git_bin() is None or head(project_dir) is None:
+    """最近一次提交的作者（面板「最近修改人」）；按 (git_dir, head_sha) LRU 缓存，无库 / git 缺失 ⇒ None。"""
+    gd = git_dir(project_dir)
+    if not os.path.isdir(gd):
         return None
-    return _run(project_dir, "log", "-1", "--format=%an").stdout.strip() or None
+    sha = head(project_dir)
+    if sha is None:
+        return None
+    ck = (os.path.realpath(gd), sha)
+    with _AUTHOR_CACHE_LOCK:
+        if ck in _AUTHOR_CACHE:
+            _AUTHOR_CACHE.move_to_end(ck)
+            return _AUTHOR_CACHE[ck]
+    if _git_bin() is None:
+        return None
+    author = _run(project_dir, "log", "-1", "--format=%an").stdout.strip() or None
+    with _AUTHOR_CACHE_LOCK:
+        _AUTHOR_CACHE[ck] = author
+        _AUTHOR_CACHE.move_to_end(ck)
+        while len(_AUTHOR_CACHE) > _AUTHOR_CACHE_MAX:
+            _AUTHOR_CACHE.popitem(last=False)
+    return author
 
 
 def commit_draft(project_dir: str, content: str, message: str, author: str | None = None) -> str | None:
@@ -289,6 +355,15 @@ def _commit_draft_locked(project_dir: str, content: str, message: str, author: s
 
 
 def head(project_dir: str) -> str | None:
+    if not os.path.isdir(git_dir(project_dir)):
+        return None
+    fast = _fast_head(project_dir)
+    if fast is _UNBORN_HEAD:
+        return None
+    if fast is not None:
+        return fast
+    if _git_bin() is None:
+        return None
     r = _run(project_dir, "rev-parse", "--verify", "-q", "HEAD", check=False)
     return r.stdout.strip() or None
 

@@ -74,6 +74,14 @@ export class ProjectContentIndex {
     this.loading = null
   }
 
+  /** 保存后按路径增量更新内存快照（0 HTTP 请求，避免重拉整库文件）。 */
+  updateFile(path: string, content: string): boolean {
+    if (this.contents.size === 0) return false
+    if (!this.contents.has(path)) this.order.push(path)
+    this.contents.set(path, content)
+    return true
+  }
+
   /** 确保有快照（并发去重）。失败向上抛——调用方决定是否提示重试。 */
   async ensure(): Promise<void> {
     if (this.contents.size > 0) return

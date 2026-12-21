@@ -22,6 +22,7 @@ import contextlib
 import json
 import os
 import sqlite3
+import threading
 import uuid
 from datetime import date, datetime
 from typing import Literal
@@ -516,13 +517,14 @@ async def list_extra(
     owners: dict[str, dict | None] | None = None,
     my_role: str | None | object = _UNSET,
     collab: list[dict] | None = None,
+    include_owner_brief: bool = True,
 ) -> dict:
     """GET /api/projects 每行在 {id,title,mtime} 之外的新字段（旧字段不动，前端现有调用不破）。
     my_role/collab 预取版传入可跳库（聚合列表调用方批量算好，见 main.list_projects 的 R82-02）。"""
     case = ensure_case(project_dir)
     return {
         "case": summary(case, today),
-        "owner": await owner_brief(case, owners),
+        "owner": await owner_brief(case, owners) if include_owner_brief else None,
         "collaborators": collab if collab is not None else await collaborators(pid),
         "last_modified_by": history.last_author(project_dir),
         "my_role": my_role if my_role is not _UNSET else await auth.my_role(pid, user),
@@ -566,14 +568,33 @@ def _db_path() -> str:
     return config.DB_PATH
 
 
+_DB_INIT_LOCK = threading.Lock()
+_DB_INITIALIZED: set[tuple[str, int]] = set()
+
+
 def _connect(path: str | None = None) -> sqlite3.Connection:
-    con = sqlite3.connect(path or _db_path(), timeout=15)
-    con.execute(
-        "CREATE TABLE IF NOT EXISTS project_list_state ("
-        " user_id TEXT NOT NULL, project_id TEXT NOT NULL, state TEXT NOT NULL,"
-        " updated_at TEXT NOT NULL DEFAULT (datetime('now')),"
-        " PRIMARY KEY (user_id, project_id))"
-    )
+    target = os.path.abspath(path or _db_path())
+    con = sqlite3.connect(target, timeout=15)
+    try:
+        ino = os.stat(target).st_ino
+    except OSError:
+        ino = 0
+    key = (target, ino)
+    with _DB_INIT_LOCK:
+        needs_init = key not in _DB_INITIALIZED
+    if needs_init:
+        con.execute(
+            "CREATE TABLE IF NOT EXISTS project_list_state ("
+            " user_id TEXT NOT NULL, project_id TEXT NOT NULL, state TEXT NOT NULL,"
+            " updated_at TEXT NOT NULL DEFAULT (datetime('now')),"
+            " PRIMARY KEY (user_id, project_id))"
+        )
+        try:
+            ino2 = os.stat(target).st_ino
+        except OSError:
+            ino2 = ino
+        with _DB_INIT_LOCK:
+            _DB_INITIALIZED.add((target, ino2))
     return con
 
 

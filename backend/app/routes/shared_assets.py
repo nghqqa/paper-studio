@@ -127,7 +127,7 @@ def _append_non_latex_library(project_dir: str, picked: list[dict]) -> tuple[lis
         for ent in new_entries:
             ent.origin = "import"
             index.entries.append(ent)
-        library.save_index(project_dir, index)
+        library.save_index_unlocked(project_dir, index)
         return [e.reference_id for e in new_entries], len(index.entries)
 
 

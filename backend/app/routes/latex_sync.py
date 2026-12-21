@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import asyncio
-import threading
+import weakref
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -26,7 +26,16 @@ from .latex_exports import _out
 router = APIRouter(prefix="/api/projects/{pid}", tags=["latex"])
 demo_router = APIRouter(tags=["latex"])
 
-_import_lock = threading.Lock()
+_import_locks: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = weakref.WeakKeyDictionary()
+
+
+def _get_import_lock() -> asyncio.Lock:
+    loop = asyncio.get_running_loop()
+    lock = _import_locks.get(loop)
+    if lock is None:
+        lock = asyncio.Lock()
+        _import_locks[loop] = lock
+    return lock
 
 
 class GitRemoteIn(BaseModel):
@@ -122,7 +131,7 @@ async def latex_import_docx_upload(request: Request, user: auth.CurrentUser = No
     filename, payload = await latex_import_service.read_multipart_upload(request, label=".docx")
     from app.domain import latex_import, latex_import_docx
 
-    with _import_lock:
+    async with _get_import_lock():
         try:
             meta = await asyncio.to_thread(latex_import_docx.stage_docx, filename, payload)
         except latex_import.ImportRejected as e:
@@ -143,9 +152,9 @@ async def latex_import_docx_create(request: Request, user: auth.CurrentUser = No
     title = str(body.get("title") or "").strip()
     from app.domain import latex_import
 
-    with _import_lock:
+    async with _get_import_lock():
         try:
-            stage, meta = latex_import.load_stage(token)
+            stage, meta = await asyncio.to_thread(latex_import.load_stage, token)
             if meta.get("filename", "").lower().endswith(".docx") is False:
                 raise HTTPException(422, {"kind": "content", "message": "令牌不是 Word 导入暂存"})
             if not engine:
@@ -180,7 +189,7 @@ async def latex_import_upload(request: Request, user: auth.CurrentUser = None):
     filename, payload = await latex_import_service.read_multipart_upload(request, label=".zip")
     from app.domain import latex_import
 
-    with _import_lock:
+    async with _get_import_lock():
         try:
             meta = await asyncio.to_thread(latex_import.stage_zip, filename, payload)
         except latex_import.ImportRejected as e:
@@ -212,9 +221,9 @@ async def latex_import_create(request: Request, user: auth.CurrentUser = None):
         )
     from app.domain import latex_import
 
-    with _import_lock:
+    async with _get_import_lock():
         try:
-            stage, meta = latex_import.load_stage(token)
+            stage, meta = await asyncio.to_thread(latex_import.load_stage, token)
             if main not in meta["main_candidates"]:
                 cand_str = ", ".join(meta["main_candidates"][:8])
                 raise HTTPException(

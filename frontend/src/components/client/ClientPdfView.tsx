@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Document, Page } from 'react-pdf'
+import type { PDFDocumentProxy } from 'pdfjs-dist'
 import { pdfDocumentOptions } from '@/lib/pdfjs'
 import 'react-pdf/dist/Page/TextLayer.css'
 import { CircleAlert, FileText } from 'lucide-react'
@@ -33,6 +34,7 @@ interface Props {
 export function ClientPdfView({ url, ready, className, onPage }: Props) {
   const { tr } = useI18n()
   const scroller = useRef<HTMLDivElement>(null)
+  const docRef = useRef<PDFDocumentProxy | null>(null)
   const [box, setBox] = useState(600)
   const [loaded, setLoaded] = useState<{ url: string; data: Uint8Array | null } | null>(null)
   const [numPages, setNumPages] = useState(0)
@@ -57,6 +59,8 @@ export function ClientPdfView({ url, ready, className, onPage }: Props) {
 
   useEffect(() => {
     if (!ready) return
+    void Promise.resolve(docRef.current?.destroy?.()).catch(() => undefined)
+    docRef.current = null
     const ctrl = new AbortController()
     void (async () => {
       try {
@@ -93,6 +97,11 @@ export function ClientPdfView({ url, ready, className, onPage }: Props) {
   }, [onPage, current, numPages])
 
   const raf = useRef(0)
+  useEffect(() => () => {
+    if (raf.current && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(raf.current)
+    void Promise.resolve(docRef.current?.destroy?.()).catch(() => undefined)
+    docRef.current = null
+  }, [])
   const onScroll = useCallback(() => {
     if (raf.current) return
     raf.current = requestAnimationFrame(() => {
@@ -142,7 +151,13 @@ export function ClientPdfView({ url, ready, className, onPage }: Props) {
             options={options}
             loading={null}
             error={<div className="p-6 text-sm text-danger-fg">{tr('PDF 加载失败', 'Failed to load PDF')}</div>}
-            onLoadSuccess={(doc) => setNumPages(doc.numPages)}
+            onLoadSuccess={(doc) => {
+              if (docRef.current && docRef.current !== doc) {
+                void Promise.resolve(docRef.current.destroy?.()).catch(() => undefined)
+              }
+              docRef.current = doc
+              setNumPages(doc.numPages)
+            }}
             onLoadError={() => setRenderFailed(url)}
             className="flex flex-col items-center"
           >

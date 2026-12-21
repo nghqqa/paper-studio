@@ -226,7 +226,7 @@ class ProjectStore:
 
     def get(self, pid):
         d = self._dir(pid)
-        s = self.load_settings(pid)
+        s = normalize_settings(self._read_settings_file(d))
         title = str(s.get("title") or "").strip()
         if not title and os.path.isfile(os.path.join(d, "content.md")):
             with open(os.path.join(d, "content.md"), encoding="utf-8") as f:

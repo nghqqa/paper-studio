@@ -7,6 +7,7 @@ and is replaced after the last editor's final-save callback.
 
 import asyncio
 import base64
+import contextlib
 import difflib
 import hashlib
 import hmac
@@ -16,7 +17,9 @@ import logging
 import os
 import re
 import secrets
+import threading
 import time
+import weakref
 import zipfile
 from datetime import UTC, datetime
 from urllib.parse import quote, urlsplit, urlunsplit
@@ -48,8 +51,77 @@ _HEALTH_OK_TTL_S = 10.0
 _HEALTH_FAIL_TTL_S = 3.0
 _HEALTH_GRACE_S = 30.0
 _HEALTH_WAIT_S = 2.0
-_PROBE_TIMEOUT_S = 1.5
+_PROBE_TIMEOUT_S = 1.9
 _HEALTH_INFLIGHT_MAX_S = 2 * _HEALTH_WAIT_S
+_ORIG_HTTPX_CLIENT = httpx.Client
+_ORIG_HTTPX_ASYNC_CLIENT = httpx.AsyncClient
+_PROBE_CLIENTS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient] = weakref.WeakKeyDictionary()
+_SYNC_CLIENT_LOCK = threading.Lock()
+_SHARED_SYNC_CLIENT: httpx.Client | None = None
+_CLOSING_LOCK = threading.Lock()
+_CLOSING_EVENTS: dict[str, threading.Event] = {}
+
+
+@contextlib.contextmanager
+def _sync_http_client():
+    """复用底层 ONLYOFFICE 同步连接池；若测试对 httpx.Client 打桩则按次构建以保留测试行为。"""
+    global _SHARED_SYNC_CLIENT
+    if httpx.Client is not _ORIG_HTTPX_CLIENT:
+        with httpx.Client(timeout=config.WORD_NETWORK_TIMEOUT_S, follow_redirects=False, trust_env=False) as client:
+            yield client
+        return
+    with _SYNC_CLIENT_LOCK:
+        client = _SHARED_SYNC_CLIENT
+        if client is None or client.is_closed:
+            client = httpx.Client(
+                timeout=config.WORD_NETWORK_TIMEOUT_S,
+                follow_redirects=False,
+                trust_env=False,
+                limits=httpx.Limits(max_connections=32, max_keepalive_connections=16),
+            )
+            _SHARED_SYNC_CLIENT = client
+    yield client
+
+
+def close_clients() -> None:
+    """应用关闭时释放复用的 ONLYOFFICE 同步 HTTP 连接池。"""
+    global _SHARED_SYNC_CLIENT
+    with _SYNC_CLIENT_LOCK:
+        client = _SHARED_SYNC_CLIENT
+        _SHARED_SYNC_CLIENT = None
+    if client is not None and not client.is_closed:
+        client.close()
+
+
+async def aclose_clients() -> None:
+    """应用关闭时释放当前事件循环下复用的 ONLYOFFICE 异步健康探测客户端。"""
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    client = _PROBE_CLIENTS.pop(loop, None)
+    if client is not None and not client.is_closed:
+        await client.aclose()
+
+
+def _get_probe_client() -> httpx.AsyncClient | None:
+    """复用健康探测异步连接池，避免冷态探测重复建连；测试打桩 httpx.AsyncClient 时返回 None。"""
+    if httpx.AsyncClient is not _ORIG_HTTPX_ASYNC_CLIENT:
+        return None
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return None
+    client = _PROBE_CLIENTS.get(loop)
+    if client is None or client.is_closed:
+        client = httpx.AsyncClient(
+            timeout=_PROBE_TIMEOUT_S,
+            follow_redirects=False,
+            trust_env=False,
+            limits=httpx.Limits(max_connections=4, max_keepalive_connections=2),
+        )
+        _PROBE_CLIENTS[loop] = client
+    return client
 
 
 def _monotonic() -> float:
@@ -142,8 +214,12 @@ async def _probe_once() -> tuple[bool, int, str]:
     status: int | None = None
     body_ok = False
     try:
-        async with httpx.AsyncClient(timeout=_PROBE_TIMEOUT_S, follow_redirects=False, trust_env=False) as client:
-            resp = await client.get(url)
+        pooled = _get_probe_client()
+        if pooled is not None:
+            resp = await pooled.get(url, timeout=_PROBE_TIMEOUT_S)
+        else:
+            async with httpx.AsyncClient(timeout=_PROBE_TIMEOUT_S, follow_redirects=False, trust_env=False) as client:
+                resp = await client.get(url)
         status = resp.status_code
         body_ok = resp.text.strip().lower() == "true"
         ok = status == 200 and body_ok
@@ -551,6 +627,32 @@ def create(store, title: str, data: bytes, submission=None, source="import"):
     return store.get(pid)
 
 
+def _prune_versions(d: str, state: dict) -> None:
+    """按保留上限清理早年未加标签且非当前版本的历史 DOCX 副本，防 versions/ 无限膨胀。"""
+    keep = config.WORD_VERSION_KEEP
+    versions = state.get("versions") or []
+    if keep <= 0 or len(versions) <= keep:
+        return
+    cur_sha = state.get("sha")
+    keep_indices = set(range(max(0, len(versions) - keep), len(versions)))
+    kept: list[dict] = []
+    removed_ids: list[str] = []
+    for idx, entry in enumerate(versions):
+        if idx in keep_indices or entry.get("label") or entry.get("sha") == cur_sha:
+            kept.append(entry)
+        else:
+            removed_ids.append(entry["id"])
+    if not removed_ids:
+        return
+    state["versions"] = kept
+    for vid in removed_ids:
+        vpath = os.path.join(_base(d), "versions", vid + ".docx")
+        try:
+            os.remove(vpath)
+        except OSError:
+            pass
+
+
 def _persist(d: str, state: dict, data: bytes, source: str, complete_save=True) -> dict:
     sha = hashlib.sha256(data).hexdigest()
     if sha != state.get("sha"):
@@ -561,6 +663,7 @@ def _persist(d: str, state: dict, data: bytes, source: str, complete_save=True) 
         atomic.write_bytes(document_path(d), data)
         state.update(sha=sha, version=version, updated_at=created)
         state["versions"].append({"id": vid, "sha": sha, "created_at": created, "source": source})
+        _prune_versions(d, state)
     if complete_save:
         state["saving"] = False
     state["updated_at"] = _now()
@@ -639,6 +742,12 @@ def renumber_citations(d: str, *, expected_sha: str = "", transform_fn) -> dict:
 def session(d: str, rotate_if_closed: bool = True) -> dict:
     """当前 DS 会话状态。rotate_if_closed=False 为只读读取（任务箱校验/页面自愈用，
     不产生轮换副作用——v0.4.1 实测：查询路径 rotate 会让插件 iframe 的固定 key 永不匹配）。"""
+    if rotate_if_closed:
+        norm_d = os.path.realpath(d)
+        with _CLOSING_LOCK:
+            closing_ev = _CLOSING_EVENTS.get(norm_d)
+        if closing_ev is not None:
+            closing_ev.wait(timeout=5.0)
     with atomic.studio_lock(d, "word"):
         s = _load(d)
         if s.get("closed") and rotate_if_closed:
@@ -704,7 +813,7 @@ def server_download_url(url: str) -> str:
 def fetch_document(url: str, pdf=False) -> bytes:
     target = server_download_url(url)
     try:
-        with httpx.Client(timeout=config.WORD_NETWORK_TIMEOUT_S, follow_redirects=False, trust_env=False) as c:
+        with _sync_http_client() as c:
             with c.stream("GET", target) as r:
                 if r.status_code != 200:
                     raise ProjectError(f"ONLYOFFICE 文件下载失败（HTTP {r.status_code}）", 502)
@@ -729,7 +838,7 @@ def server_request(path: str, body: dict) -> dict:
     operation = "converter" if path.split("?", 1)[0] == "/converter" else "command"
     payload["token"] = sign({**body, "operation": operation})
     try:
-        with httpx.Client(timeout=config.WORD_NETWORK_TIMEOUT_S, follow_redirects=False, trust_env=False) as client:
+        with _sync_http_client() as client:
             r = client.post(config.ONLYOFFICE_INTERNAL_URL + path, json=payload,
                             headers={"Accept": "application/json",
                                      "Authorization": "Bearer " + sign({"payload": body, "operation": operation})})
@@ -794,6 +903,8 @@ def callback(d: str, key: str, payload: dict) -> dict:
         raise ProjectError("Word 回调文档标识不匹配", 403)
     status = payload.get("status")
     receipt = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    norm_d = os.path.realpath(d)
+    closing_ev: threading.Event | None = None
     with atomic.studio_lock(d, "word"):
         s = _load(d)
         if receipt in s.get("receipts", []):
@@ -817,54 +928,65 @@ def callback(d: str, key: str, payload: dict) -> dict:
         # must never finish a newer explicit save request.
         if status == 6 and payload.get("userdata") and payload["userdata"] != s.get("save_nonce"):
             raise ProjectError("已拒绝过期 Word 保存请求", 409)
+        if status == 2:
+            closing_ev = threading.Event()
+            with _CLOSING_LOCK:
+                _CLOSING_EVENTS[norm_d] = closing_ev
     try:
-        data = fetch_document(payload.get("url", ""))
-    except ProjectError:
+        try:
+            data = fetch_document(payload.get("url", ""))
+        except ProjectError:
+            with atomic.studio_lock(d, "word"):
+                s = _load(d)
+                if key == s["key"] and (status == 2 or not s.get("saving")
+                                        or payload.get("userdata") == s.get("save_nonce")):
+                    s.update(saving=False, last_error="Word 保存文件接收失败，原稿保持上次保存版本，请重试保存")
+                    atomic.write_json(_state_path(d), s)
+            raise
         with atomic.studio_lock(d, "word"):
             s = _load(d)
-            if key == s["key"] and (status == 2 or not s.get("saving")
-                                    or payload.get("userdata") == s.get("save_nonce")):
-                s.update(saving=False, last_error="Word 保存文件接收失败，原稿保持上次保存版本，请重试保存")
+            if receipt in s.get("receipts", []):
+                return {"error": 0}
+            if key != s["key"] or s.get("closed"):
+                raise ProjectError("已拒绝过期 Word 会话保存", 409)
+            if status == 6 and payload.get("userdata") and payload["userdata"] != s.get("save_nonce"):
+                raise ProjectError("已拒绝过期 Word 保存请求", 409)
+            s["receipts"] = (s.get("receipts", []) + [receipt])[-100:]
+            if status == 2:
+                s["closed"] = True
+            manual_ack = status == 6 and bool(payload.get("userdata")) and payload["userdata"] == s.get("save_nonce")
+            if manual_ack:
+                s["last_saved_request_id"] = payload["userdata"]
+            def saved_time(value):
+                try:
+                    return datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
+                except (ValueError, TypeError):
+                    return None
+            previous_time = saved_time(s.get("ds_lastsave"))
+            incoming_time = saved_time(payload.get("lastsave"))
+            older = (previous_time is not None and incoming_time is not None and incoming_time < previous_time)
+            # DS lastsave may have second precision. At an equal timestamp retain
+            # an already acknowledged manual snapshot over a delayed auto-save.
+            older_auto = (status == 6 and not payload.get("userdata") and s.get("ds_last_save_was_manual")
+                          and (incoming_time is None or (previous_time is not None and incoming_time <= previous_time)))
+            if older or older_auto:
+                if status == 2 or manual_ack:
+                    s["saving"] = False
                 atomic.write_json(_state_path(d), s)
-        raise
-    with atomic.studio_lock(d, "word"):
-        s = _load(d)
-        if receipt in s.get("receipts", []):
-            return {"error": 0}
-        if key != s["key"] or s.get("closed"):
-            raise ProjectError("已拒绝过期 Word 会话保存", 409)
-        if status == 6 and payload.get("userdata") and payload["userdata"] != s.get("save_nonce"):
-            raise ProjectError("已拒绝过期 Word 保存请求", 409)
-        s["receipts"] = (s.get("receipts", []) + [receipt])[-100:]
-        if status == 2:
-            s["closed"] = True
-        manual_ack = status == 6 and bool(payload.get("userdata")) and payload["userdata"] == s.get("save_nonce")
-        if manual_ack:
-            s["last_saved_request_id"] = payload["userdata"]
-        def saved_time(value):
-            try:
-                return datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
-            except (ValueError, TypeError):
-                return None
-        previous_time = saved_time(s.get("ds_lastsave"))
-        incoming_time = saved_time(payload.get("lastsave"))
-        older = (previous_time is not None and incoming_time is not None and incoming_time < previous_time)
-        # DS lastsave may have second precision. At an equal timestamp retain
-        # an already acknowledged manual snapshot over a delayed auto-save.
-        older_auto = (status == 6 and not payload.get("userdata") and s.get("ds_last_save_was_manual")
-                      and (incoming_time is None or (previous_time is not None and incoming_time <= previous_time)))
-        if older or older_auto:
-            if status == 2 or manual_ack:
-                s["saving"] = False
-            atomic.write_json(_state_path(d), s)
-            return {"error": 0}
-        if incoming_time is not None:
-            s["ds_lastsave"] = payload["lastsave"]
-        s["ds_last_save_was_manual"] = manual_ack
-        # An earlier auto-save snapshot can update versions while a newer
-        # manual save is pending, but must never acknowledge that request.
-        _persist(d, s, data, "onlyoffice-final" if status == 2 else "onlyoffice-forcesave",
-                 complete_save=status == 2 or manual_ack or not s.get("saving"))
+                return {"error": 0}
+            if incoming_time is not None:
+                s["ds_lastsave"] = payload["lastsave"]
+            s["ds_last_save_was_manual"] = manual_ack
+            # An earlier auto-save snapshot can update versions while a newer
+            # manual save is pending, but must never acknowledge that request.
+            _persist(d, s, data, "onlyoffice-final" if status == 2 else "onlyoffice-forcesave",
+                     complete_save=status == 2 or manual_ack or not s.get("saving"))
+    finally:
+        if closing_ev is not None:
+            with _CLOSING_LOCK:
+                if _CLOSING_EVENTS.get(norm_d) is closing_ev:
+                    _CLOSING_EVENTS.pop(norm_d, None)
+            closing_ev.set()
     return {"error": 0}
 
 

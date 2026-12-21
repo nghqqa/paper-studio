@@ -149,10 +149,15 @@ def load_index(project_dir: str) -> LibraryIndex:
         return LibraryIndex()
 
 
-def save_index(project_dir: str, index: LibraryIndex) -> None:
+def save_index_unlocked(project_dir: str, index: LibraryIndex) -> None:
+    """调用方已持有 studio_lock(project_dir, 'library') 时使用（atomic.studio_lock 不可重入）。"""
     index.updated_at = time.time()
+    atomic.write_json(index_path(project_dir), index.model_dump(mode="json"))
+
+
+def save_index(project_dir: str, index: LibraryIndex) -> None:
     with atomic.studio_lock(project_dir, "library"):
-        atomic.write_json(index_path(project_dir), index.model_dump(mode="json"))
+        save_index_unlocked(project_dir, index)
 
 
 def new_reference_id() -> str:
@@ -218,6 +223,35 @@ def split_bib_blocks(text: str) -> list[tuple[str, int, str]]:
 _BLOCK_HEADER_RE = re.compile(r"^@[A-Za-z]+\s*[{(]\s*[^,\s{}()]+\s*,", re.DOTALL)
 
 
+_BLOCK_KEY_RE = re.compile(r"^@[A-Za-z]+\s*[{(]\s*([^,\s{}()]+)\s*,", re.DOTALL)
+
+
+def _entry_from_parsed(raw: dict[str, Any], block: str) -> LibraryEntry:
+    fields = {k.lower(): str(v) for k, v in raw.items() if k not in ("ID", "ENTRYTYPE") and v is not None}
+    key = str(raw.get("ID", "")).strip()
+    return LibraryEntry(
+        reference_id=new_reference_id(),
+        citation_key=key,
+        entry_type=str(raw.get("ENTRYTYPE", "article")).lower(),
+        title=fields.get("title", "").strip("{} "),
+        authors=split_authors(fields.get("author", "")),
+        year=_clean_year(fields.get("year")),
+        venue=fields.get("journal") or fields.get("booktitle") or None,
+        volume=fields.get("volume"),
+        number=fields.get("number"),
+        pages=fields.get("pages"),
+        publisher=fields.get("publisher"),
+        doi=normalize_doi(fields.get("doi")),
+        arxiv_id=normalize_arxiv(fields.get("eprint") or fields.get("arxiv") or fields.get("arxivid")),
+        url=fields.get("url"),
+        abstract=fields.get("abstract"),
+        keywords=fields.get("keywords"),
+        fields=fields,
+        raw_bibtex=block.strip("\n"),
+        field_provenance={"bib": FieldProvenance(source="bib")},
+    )
+
+
 def _block_to_entry(block: str, line_no: int, btype: str) -> tuple[LibraryEntry | None, BibParseError | None]:
     import bibtexparser
     from bibtexparser.bparser import BibTexParser
@@ -240,46 +274,74 @@ def _block_to_entry(block: str, line_no: int, btype: str) -> tuple[LibraryEntry 
     if not db.entries:
         return None, BibParseError(line=line_no, raw=block[:400], error="无法解析的条目（语法损坏或结构不完整）")
     raw = db.entries[0]
-    fields = {k.lower(): str(v) for k, v in raw.items() if k not in ("ID", "ENTRYTYPE") and v is not None}
     key = str(raw.get("ID", "")).strip()
     if not key:
         return None, BibParseError(line=line_no, raw=block[:400], error="条目缺少 citation key")
-    entry = LibraryEntry(
-        reference_id=new_reference_id(),
-        citation_key=key,
-        entry_type=str(raw.get("ENTRYTYPE", "article")).lower(),
-        title=fields.get("title", "").strip("{} "),
-        authors=split_authors(fields.get("author", "")),
-        year=_clean_year(fields.get("year")),
-        venue=fields.get("journal") or fields.get("booktitle") or None,
-        volume=fields.get("volume"),
-        number=fields.get("number"),
-        pages=fields.get("pages"),
-        publisher=fields.get("publisher"),
-        doi=normalize_doi(fields.get("doi")),
-        arxiv_id=normalize_arxiv(fields.get("eprint") or fields.get("arxiv") or fields.get("arxivid")),
-        url=fields.get("url"),
-        abstract=fields.get("abstract"),
-        keywords=fields.get("keywords"),
-        fields=fields,
-        raw_bibtex=block.strip("\n"),
-        field_provenance={"bib": FieldProvenance(source="bib")},
-    )
-    return entry, None
+    return _entry_from_parsed(raw, block), None
+
+
+def _try_batch_parse_blocks(
+    candidates: list[tuple[str, int, str, str]],
+    string_blocks: list[str],
+) -> list[LibraryEntry] | None:
+    """尝试一次性解析全部结构合规且 key 唯一的条目块（避免 N 次重构 BibTexParser）；任何异常/不一致回退逐块。"""
+    import bibtexparser
+    from bibtexparser.bparser import BibTexParser
+
+    if len(candidates) < 2:
+        return None
+    expected_keys: list[str] = []
+    for block, _line_no, _btype, _macro_prefix in candidates:
+        km = _BLOCK_KEY_RE.match(block)
+        if not km:
+            return None
+        expected_keys.append(km.group(1).strip())
+    if len(set(expected_keys)) != len(expected_keys):
+        return None
+    payload = ("\n".join(string_blocks) + "\n" if string_blocks else "") + "\n\n".join(c[0] for c in candidates)
+    try:
+        db = bibtexparser.loads(
+            payload,
+            parser=BibTexParser(common_strings=True, ignore_nonstandard_types=False, interpolate_strings=True),
+        )
+    except Exception:  # noqa: BLE001 — 批解析遇异常立刻回退逐块定位坏条目
+        return None
+    if len(db.entries) != len(candidates):
+        return None
+    actual_keys = [str(r.get("ID", "")).strip() for r in db.entries]
+    if actual_keys != expected_keys:
+        return None
+    return [_entry_from_parsed(raw, block) for raw, (block, _ln, _bt, _mp) in zip(db.entries, candidates)]
 
 
 def parse_bibtex_text(text: str, *, offset_line: int = 0) -> BibParseResult:
     """整段 BibTeX 文本 → 逐块解析结果（坏块逐条报错，不吞整库）。@string 块前置共享给后续条目。"""
     out = BibParseResult()
     string_blocks: list[str] = []
+    candidates: list[tuple[str, int, str, str]] = []
+    seen_entry = False
+    macro_after_entry = False
     for block, line_no, btype in split_bib_blocks(text):
         if btype == "string":
+            if seen_entry:
+                macro_after_entry = True
             string_blocks.append(block)
             continue
         if btype in ("comment", "preamble"):
             continue
+        seen_entry = True
+        prefix = ("\n".join(string_blocks) + "\n") if string_blocks else ""
+        candidates.append((block, line_no, btype, prefix))
+
+    if not macro_after_entry:
+        fast = _try_batch_parse_blocks(candidates, string_blocks)
+        if fast is not None:
+            out.entries.extend(fast)
+            return out
+
+    for block, line_no, btype, prefix in candidates:
         # 宏块前置：条目内 `conf # {NIPS}` 一类引用可解析
-        payload = ("\n".join(string_blocks) + "\n" + block) if string_blocks else block
+        payload = (prefix + block) if prefix else block
         entry, err = _block_to_entry(payload, line_no + offset_line, btype)
         if err is not None:
             out.errors.append(err)
@@ -487,11 +549,12 @@ def arxiv_of(e: LibraryEntry) -> str | None:
 # ---------------------------------------------------------------- 重建（bib 模式） ----
 
 
-def bib_files(project) -> list[str]:
+def bib_files(project, *, files: list[dict] | None = None) -> list[str]:
     """工程内全部 .bib（相对路径升序）。"""
     from app.domain.latex_build import list_source_files
 
-    return [f["path"] for f in list_source_files(project) if f["path"].lower().endswith(".bib")]
+    source_list = files if files is not None else list_source_files(project)
+    return [f["path"] for f in source_list if f["path"].lower().endswith(".bib")]
 
 
 def rebuild_from_bib(
@@ -695,12 +758,12 @@ CITE_CMD_RE = re.compile(
 )
 
 
-def scan_tex_citations(project) -> dict[str, Any]:
+def scan_tex_citations(project, *, files: list[dict] | None = None) -> dict[str, Any]:
     """全部 .tex 的引用键使用图：{usage: {key: [{file, count}]}, cited_files: {file: [keys]}}。"""
     from app.domain.latex_build import list_source_files, read_source_file
 
     per_file: dict[str, list[str]] = {}
-    for f in list_source_files(project):
+    for f in (files if files is not None else list_source_files(project)):
         if not f["path"].lower().endswith(".tex"):
             continue
         try:
@@ -724,7 +787,7 @@ def scan_tex_citations(project) -> dict[str, Any]:
     return {"usage": usage, "cited_files": {f: sorted(set(ks)) for f, ks in per_file.items()}}
 
 
-def detect_cite_style(project) -> dict[str, str]:
+def detect_cite_style(project, *, files: list[dict] | None = None) -> dict[str, str]:
     """按工程实际宏包判断插入命令：natbib→citep（textcite→citet）；biblatex→autocite（textcite）；否则 cite。
     只读检测——绝不改宏包/引文风格。"""
     from app.domain.latex_build import list_source_files, read_source_file
@@ -733,7 +796,8 @@ def detect_cite_style(project) -> dict[str, str]:
     textcommand = "cite"
     source = "default"
     try:
-        files = [f["path"] for f in list_source_files(project) if f["path"].lower().endswith(".tex")]
+        source_list = files if files is not None else list_source_files(project)
+        files = [f["path"] for f in source_list if f["path"].lower().endswith(".tex")]
         # 先看主文件，再看其他
         main = (project.settings or {}).get("latex", {}).get("main")
         ordered = ([main] if main in files else []) + [f for f in files if f != main]
@@ -769,23 +833,44 @@ def index_exists(project_dir: str) -> bool:
     return os.path.isfile(index_path(project_dir))
 
 
-def sources_digest(project) -> str:
+def sources_digest(
+    project,
+    *,
+    files: list[dict] | None = None,
+    cited: dict[str, Any] | None = None,
+) -> str:
     """文献源摘要：对齐诊断的输入粒度（.bib 全文 + .tex 引用使用图），不含正文散文。"""
-    from app.domain.latex_build import read_source_file
+    from app.domain.latex_build import list_source_files, read_source_file
 
+    source_list = files if files is not None else list_source_files(project)
     h = hashlib.sha256()
     h.update(f"v{INDEX_SCHEMA_VERSION};".encode())
-    for rel in bib_files(project):
+    for rel in bib_files(project, files=source_list):
         try:
             text = read_source_file(project, rel)
         except Exception:  # noqa: BLE001 — 读不了的文件按内容变化点处理
             h.update(f"{rel}:READ-FAIL;".encode())
             continue
         h.update(f"{rel}:{hashlib.sha256(text.encode()).hexdigest()};".encode())
-    usage = scan_tex_citations(project)
+    usage = cited if cited is not None else scan_tex_citations(project, files=source_list)
     h.update(hashlib.sha256(
         json.dumps(usage, sort_keys=True, ensure_ascii=False).encode()).hexdigest().encode())
     return h.hexdigest()
+
+
+def ensure_bib_index(project) -> LibraryIndex:
+    """bib 模式下优先复用重建缓存中的最新 index.json，未命中时再全量重建并写缓存。"""
+    from app.domain.latex_build import list_source_files
+
+    files = list_source_files(project)
+    cited = scan_tex_citations(project, files=files)
+    digest = sources_digest(project, files=files, cited=cited)
+    if load_rebuild_cache(project.dir, digest) is not None:
+        return load_index(project.dir)
+    idx, errors = rebuild_from_bib(project)
+    diag = diagnostics(idx, project, cited=cited)
+    save_rebuild_cache(project.dir, digest, diag, [e.model_dump() for e in errors])
+    return idx
 
 
 def load_rebuild_cache(project_dir: str, digest: str) -> dict | None:
@@ -819,7 +904,7 @@ def save_rebuild_cache(project_dir: str, digest: str, diagnostics: dict, parse_e
 # ---------------------------------------------------------------- 诊断 ----
 
 
-def diagnostics(index: LibraryIndex, project) -> dict[str, Any]:
+def diagnostics(index: LibraryIndex, project, *, cited: dict[str, Any] | None = None) -> dict[str, Any]:
     """可解释诊断：重复 key / 疑似重复 / 缺字段 / 正文引用缺条目。不做"未验证=不存在"的推断。"""
     entries = index.entries
     by_key: dict[str, list[LibraryEntry]] = {}
@@ -854,7 +939,7 @@ def diagnostics(index: LibraryIndex, project) -> dict[str, Any]:
     ]
     missing_fields = [m for m in missing_fields if m["missing"]]
 
-    cited = scan_tex_citations(project) if index.mode == "bib" else {"usage": {}, "cited_files": {}}
+    cited = cited if cited is not None else (scan_tex_citations(project) if index.mode == "bib" else {"usage": {}, "cited_files": {}})
     known_keys = set(by_key)
     undefined = sorted(set(cited["usage"]) - known_keys)
     uncited = sorted(known_keys - set(cited["usage"]))

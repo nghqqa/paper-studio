@@ -44,31 +44,29 @@ from .library_shared import (
 router = APIRouter(prefix="/api/projects/{pid}", tags=["library"])
 
 
-@router.get("/library")
-async def get_library(pid: str, request: Request):
-    project, _store = _project(request, pid)
-    _require_paperish(project)
-    mode = _library_mode(project)
+def _build_library_payload(project, mode: str) -> dict:
+    from app.domain.latex_build import list_source_files
+
+    files = list_source_files(project) if mode == "bib" else None
     if mode == "bib":
-        digest = await asyncio.to_thread(library.sources_digest, project)
-        cached = await asyncio.to_thread(library.load_rebuild_cache, project.dir, digest)
+        cited = library.scan_tex_citations(project, files=files)
+        digest = library.sources_digest(project, files=files, cited=cited)
+        cached = library.load_rebuild_cache(project.dir, digest)
         if cached is not None:
-            index = await asyncio.to_thread(load_index, project.dir)
+            index = load_index(project.dir)
             diag = dict(cached["diagnostics"])
             diag["parse_errors"] = cached["parse_errors"]
         else:
-            index, errors = await asyncio.to_thread(library.rebuild_from_bib, project)
-            diag = diagnostics(index, project)
+            index, errors = library.rebuild_from_bib(project)
+            diag = diagnostics(index, project, cited=cited)
             parse_errors = [e.model_dump() for e in errors]
             diag["parse_errors"] = parse_errors
-            await asyncio.to_thread(
-                library.save_rebuild_cache, project.dir, digest, diag, parse_errors
-            )
+            library.save_rebuild_cache(project.dir, digest, diag, parse_errors)
     else:
-        index = await asyncio.to_thread(load_index, project.dir)
+        index = load_index(project.dir)
         diag = diagnostics(index, project)
         diag["parse_errors"] = []
-    pdfs = await asyncio.to_thread(library_pdf.attached_map, project.dir)
+    pdfs = library_pdf.attached_map(project.dir)
     entries_out = []
     for e in index.entries:
         d = e.model_dump(mode="json")
@@ -80,10 +78,18 @@ async def get_library(pid: str, request: Request):
         "schema_version": index.schema_version,
         "entries": entries_out,
         "diagnostics": diag,
-        "bib_files": bib_files(project) if mode == "bib" else [],
-        "cite_style": detect_cite_style(project) if mode == "bib" else None,
+        "bib_files": bib_files(project, files=files) if mode == "bib" else [],
+        "cite_style": detect_cite_style(project, files=files) if mode == "bib" else None,
         "source_labels": library.SOURCE_LABELS,
     }
+
+
+@router.get("/library")
+async def get_library(pid: str, request: Request):
+    project, _store = _project(request, pid)
+    _require_paperish(project)
+    mode = _library_mode(project)
+    return await asyncio.to_thread(_build_library_payload, project, mode)
 
 
 @router.post("/library/reindex")

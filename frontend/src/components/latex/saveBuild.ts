@@ -100,8 +100,10 @@ export class SaveBuildController {
   private draftPaused = false
   /** 权限失效（403）：自动保存暂停；显式保存可重试（权限恢复后成功即解除） */
   private permLost = false
-  /** 保存完成后是否接着编译（手动编译/停顿自动编译在 dirty 时先走保存） */
+  /** 保存完成后是否接着编译（停顿自动编译在 dirty 时先走保存） */
   private buildAfterSave = false
+  /** 手动点击编译触发的「保存完成后立即编译」（不受 autoBuild 开关限制） */
+  private manualBuildAfterSave = false
 
   private error: string | null = null
   private notice: string | null = null
@@ -171,6 +173,7 @@ export class SaveBuildController {
     this.error = null
     this.notice = null
     this.buildAfterSave = false
+    this.manualBuildAfterSave = false
     this.emit()
   }
 
@@ -228,9 +231,9 @@ export class SaveBuildController {
   buildNow(): void {
     if (this.conflict || this.building) return
     if (this.draftPaused) this.draftPaused = false
-    if (this.dirty) {
-      this.buildAfterSave = true
-      void this.runSave()
+    if (this.dirty || this.saving) {
+      this.manualBuildAfterSave = true
+      if (!this.saving) void this.runSave()
       return
     }
     void this.runBuild()
@@ -317,6 +320,7 @@ export class SaveBuildController {
         // 冲突暂停态：本地内容保留；自动链全部暂停，等用户显式恢复
         this.conflict = true
         this.buildAfterSave = false
+        this.manualBuildAfterSave = false
         this.error = tr(
           '保存冲突：服务器上的文件已被其他会话修改，本地修改已保留。请选择保留方式。',
           'Save conflict: the file on the server was modified in another session. Your local changes are preserved — choose how to resolve.',
@@ -325,6 +329,7 @@ export class SaveBuildController {
         // 权限失效（如被降为只读）：本地内容保留、自动保存暂停（含挂起的停顿任务）；用户显式保存可重试
         this.permLost = true
         this.buildAfterSave = false
+        this.manualBuildAfterSave = false
         this.cancelIdle?.()
         this.cancelIdle = null
         this.error = tr(
@@ -332,6 +337,8 @@ export class SaveBuildController {
           'Save failed: no write permission for this file. Your local changes are preserved — retry once access is restored.',
         )
       } else {
+        this.buildAfterSave = false
+        this.manualBuildAfterSave = false
         this.error = tr(`保存失败：${this.deps.message(e)}`, `Save failed: ${this.deps.message(e)}`)
       }
       this.events.onSaveError?.(rel, contentAtSend, base, e, true)
@@ -342,8 +349,10 @@ export class SaveBuildController {
 
   /** 保存完成点：保存→编译的唯一链接处。 */
   private chainBuildIfDue() {
-    if (this.buildAfterSave && this.autoBuild && !this.saving && !this.building && !this.conflict) {
+    const shouldBuild = this.manualBuildAfterSave || (this.buildAfterSave && this.autoBuild)
+    if (shouldBuild && !this.saving && !this.building && !this.conflict) {
       this.buildAfterSave = false
+      this.manualBuildAfterSave = false
       void this.runBuild()
     }
   }
@@ -362,6 +371,7 @@ export class SaveBuildController {
       // 取消后不立即补编译：清掉挂起的「保存后编译」，避免用户刚点取消就被自动重编
       if (res.status === 'canceled') {
         this.buildAfterSave = false
+        this.manualBuildAfterSave = false
         this.error = null
         this.notice = tr('已取消编译，保留上一次成功预览，可随时重新编译。', 'Build canceled; previous successful PDF preserved. You can rebuild anytime.')
       }
@@ -375,8 +385,9 @@ export class SaveBuildController {
     }
     // 编译结束时：期间已有保存完成的新版本 → 立即补编译最新版；
     // 保存尚未完成 → 交由保存完成点（chainBuildIfDue）链接
-    if (this.buildAfterSave && !this.conflict && !this.dirty && this.autoBuild) {
+    if ((this.manualBuildAfterSave || (this.buildAfterSave && this.autoBuild)) && !this.conflict && !this.dirty) {
       this.buildAfterSave = false
+      this.manualBuildAfterSave = false
       void this.runBuild()
     } else if (this.dirty && !this.conflict) {
       this.scheduleIdle()

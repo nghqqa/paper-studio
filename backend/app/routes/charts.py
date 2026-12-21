@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import io
@@ -386,7 +387,7 @@ async def render(body: ChartIn, user: CurrentUser) -> dict:
         from app.auth import login_required
 
         raise login_required()
-    png = render_png(body)
+    png = await asyncio.to_thread(render_png, body)
     width_px, height_px = _png_ihdr_size(png)
     return {
         "data_url": "data:image/png;base64," + base64.b64encode(png).decode("ascii"),

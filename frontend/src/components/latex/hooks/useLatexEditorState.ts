@@ -90,8 +90,24 @@ export function useLatexEditorState({
   const [mathPreview, setMathPreview] = useState<MathPreview | null>(null)
   const [docRev, setDocRev] = useState<{ key: string; rev: number }>({ key: '', rev: 0 })
   const [selState, setSelState] = useState<{ key: string; chars: number }>({ key: '', chars: 0 })
+  const docRevTimerRef = useRef<number | null>(null)
+  const mathTimerRef = useRef<number | null>(null)
 
   const stateKey = `${active ?? ''}:${reloadTick}:${canEdit ? '1' : '0'}`
+
+  useEffect(
+    () => () => {
+      if (docRevTimerRef.current != null) {
+        window.clearTimeout(docRevTimerRef.current)
+        docRevTimerRef.current = null
+      }
+      if (mathTimerRef.current != null) {
+        window.clearTimeout(mathTimerRef.current)
+        mathTimerRef.current = null
+      }
+    },
+    [stateKey],
+  )
 
   const st = useMemo(
     () =>
@@ -154,14 +170,34 @@ export function useLatexEditorState({
             if (u.docChanged) {
               if (!isEditableRef.current || !ctrl.getPath()) return
               ctrl.edit(u.state.doc.toString())
-              setDocRev((cur) => ({ key: stateKey, rev: cur.key === stateKey ? cur.rev + 1 : 1 }))
+              if (docRevTimerRef.current != null) window.clearTimeout(docRevTimerRef.current)
+              docRevTimerRef.current = window.setTimeout(() => {
+                docRevTimerRef.current = null
+                setDocRev((cur) => ({ key: stateKey, rev: cur.key === stateKey ? cur.rev + 1 : 1 }))
+              }, 300)
             }
             if (u.selectionSet || u.docChanged) {
               const sel = u.state.selection.main
-              setCursorLine(u.state.doc.lineAt(sel.head).number)
-              setMathPreview(extractMathAtCursor(u.state.doc.toString(), sel.from, sel.to))
+              const ln = u.state.doc.lineAt(sel.head).number
+              setCursorLine((cur) => (cur === ln ? cur : ln))
               const chars = sel.from === sel.to ? 0 : u.state.doc.sliceString(sel.from, sel.to).trim().length
               setSelState((cur) => (cur.key === stateKey && cur.chars === chars ? cur : { key: stateKey, chars }))
+              const winFrom = Math.max(0, sel.from - 4096)
+              const winTo = Math.min(u.state.doc.length, sel.to + 4096)
+              const localSlice = u.state.doc.sliceString(winFrom, winTo)
+              const relFrom = sel.from - winFrom
+              const relTo = sel.to - winFrom
+              if (mathTimerRef.current != null) window.clearTimeout(mathTimerRef.current)
+              mathTimerRef.current = window.setTimeout(() => {
+                mathTimerRef.current = null
+                const next = extractMathAtCursor(localSlice, relFrom, relTo)
+                setMathPreview((cur) =>
+                  cur === next ||
+                  (cur != null && next != null && cur.tex === next.tex && cur.displayMode === next.displayMode)
+                    ? cur
+                    : next,
+                )
+              }, 90)
             }
           }),
         ],
@@ -335,33 +371,35 @@ export function useLatexEditorState({
 
   const activeRev = docRev.key === stateKey ? docRev.rev : 0
 
-  const docStats = useMemo(() => {
-    if (!active) return null
-    const doc = activeRev > 0 ? (viewRef.current?.state.doc ?? st?.doc) : st?.doc
-    if (!doc) return null
-    const text = doc.toString()
-    const cjk = (text.match(/[\u4e00-\u9fff]/g) ?? []).length
-    const words = (text.match(/[A-Za-z0-9]+/g) ?? []).length
-    return { cjk, words, lines: doc.lines }
+  const activeDoc = activeRev > 0 ? (viewRef.current?.state.doc ?? st?.doc) : st?.doc
+  const activeText = useMemo(
+    () => (active && activeDoc ? activeDoc.toString() : ''),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [st, active, activeRev])
+    [st, active, activeRev],
+  )
+
+  const docStats = useMemo(() => {
+    if (!active || !activeDoc) return null
+    const cjk = (activeText.match(/[\u4e00-\u9fff]/g) ?? []).length
+    const words = (activeText.match(/[A-Za-z0-9]+/g) ?? []).length
+    return { cjk, words, lines: activeDoc.lines }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, activeDoc, activeText])
 
   const wholeDocStats = useMemo(() => {
-    const doc = activeRev > 0 ? (viewRef.current?.state.doc ?? st?.doc) : st?.doc
-    if (!doc || !main) return null
-    return computeWholeDocStats(main, contentIndex, active, doc.toString())
+    if (!activeDoc || !main) return null
+    return computeWholeDocStats(main, contentIndex, active, activeText)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [st, active, main, activeRev, files, indexStamp])
+  }, [activeDoc, active, main, activeText, files, indexStamp])
 
   const outlineItems = useMemo(() => {
-    const doc = activeRev > 0 ? (viewRef.current?.state.doc ?? st?.doc) : st?.doc
     const liveOverrides: Record<string, string> = {}
-    if (active && doc) liveOverrides[active] = doc.toString()
+    if (active && activeDoc) liveOverrides[active] = activeText
     if (main && contentIndex.ready) {
       const full = contentIndex.collectOutline(main, liveOverrides)
       if (full.length > 0) return full
     }
-    if (!doc || !active || !/\.(tex|ltx)$/i.test(active)) return []
+    if (!activeDoc || !active || !/\.(tex|ltx)$/i.test(active)) return []
     const levels: Record<string, number> = {
       part: 0,
       chapter: 0,
@@ -371,15 +409,15 @@ export function useLatexEditorState({
       paragraph: 4,
     }
     const out: { file: string; level: number; title: string; line: number }[] = []
-    for (let i = 1; i <= doc.lines; i++) {
-      const lineText = doc.line(i).text
+    for (let i = 1; i <= activeDoc.lines; i++) {
+      const lineText = activeDoc.line(i).text
       if (/^\s*%/.test(lineText)) continue
       const m = lineText.match(/\\(part|chapter|section|subsection|subsubsection|paragraph)\*?(?:\[[^\]]*\])?\{([^}]+)\}/)
       if (m) out.push({ file: active, level: levels[m[1]] ?? 1, title: m[2].trim(), line: i })
     }
     return out
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [st, active, main, activeRev, files, indexStamp])
+  }, [activeDoc, active, main, activeText, files, indexStamp])
 
   const selectionChars = selState.key === stateKey ? selState.chars : 0
 

@@ -13,7 +13,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import Response
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
 from app import auth
@@ -290,10 +290,7 @@ async def build(pid: str, body: BuildIn, request: Request, user: auth.CurrentUse
         raise HTTPException(e.status, {"kind": kind, "message": str(e)})
 
 
-@router.get("/latex/builds")
-async def list_builds(pid: str, request: Request):
-    store = request.app.state.store
-    project = store.get(pid)
+def _builds_with_stale(project) -> dict:
     builds = latex_build.list_builds(project)
     cur = latex_build.digest_source(project)
     for b in builds:
@@ -302,18 +299,31 @@ async def list_builds(pid: str, request: Request):
     return {"builds": builds, "latest_ok_build_id": latest_ok.get("build_id") if latest_ok else None}
 
 
+@router.get("/latex/builds")
+async def list_builds(pid: str, request: Request):
+    store = request.app.state.store
+    project = store.get(pid)
+    return await asyncio.to_thread(_builds_with_stale, project)
+
+
 @router.get("/latex/builds/{build_id}/artifacts/pdf")
 async def artifact_inline_pdf(pid: str, build_id: str, request: Request):
-    data, _media, _filename = await _artifact_file(request, pid, build_id, "out.pdf")
+    path, _media, _filename = await _artifact_file(request, pid, build_id, "out.pdf")
     headers = {**_NO_STORE, "X-Content-Type-Options": "nosniff"}
-    return Response(data, media_type="text/plain; charset=utf-8", headers=headers)
+    return FileResponse(path, media_type="text/plain; charset=utf-8", headers=headers)
 
 
 @router.get("/latex/builds/{build_id}/artifacts/{name}")
 async def artifact(pid: str, build_id: str, name: str, request: Request):
-    data, media, filename = await _artifact_file(request, pid, build_id, name)
+    path, media, filename = await _artifact_file(request, pid, build_id, name)
     headers = {**_NO_STORE, "Content-Disposition": f"attachment; filename*=utf-8''{quote(filename)}"}
-    return Response(data, media_type=media, headers=headers)
+    return FileResponse(path, media_type=media, headers=headers)
+
+
+def _probe_readable(p: str) -> bool:
+    with open(p, "rb") as f:
+        f.read(1)
+    return True
 
 
 async def _artifact_file(request: Request, pid: str, build_id: str, name: str):
@@ -321,24 +331,23 @@ async def _artifact_file(request: Request, pid: str, build_id: str, name: str):
     project = store.get(pid)
     if name not in latex_build.ARTIFACT_NAMES:
         raise ProjectError("非法产物名", 400)
-    manifest = latex_build.load_manifest(project, build_id)
+    manifest = await asyncio.to_thread(latex_build.load_manifest, project, build_id)
     stem = os.path.splitext(manifest.get("main") or "main.tex")[0]
     physical = {"out.pdf": f"{stem}.pdf", "build.log": "build.log", "manifest.json": "manifest.json"}[name]
     p = os.path.join(latex_build.builds_dir(project), build_id, physical)
     if not os.path.isfile(p):
         raise ProjectError("产物不存在（构建失败或已被清理）", 404)
-    filename = f"{project.title or pid}-{build_id}.pdf" if name == "out.pdf" else None
+    filename = f"{project.title or pid}-{build_id}.pdf" if name == "out.pdf" else (name or "artifact")
     media = _ARTIFACT_MEDIA[name]
     if name != "out.pdf":
-        data = await asyncio.to_thread(Path(p).read_bytes)
-        return data, media, filename or name
-    data = None
+        return p, media, filename
+    readable = False
     for _ in range(5):
         try:
-            data = await asyncio.to_thread(lambda: Path(p).read_bytes())
+            readable = await asyncio.to_thread(_probe_readable, p)
             break
         except PermissionError:
             await asyncio.sleep(0.3)
-    if data is None:
+    if not readable:
         raise ProjectError("PDF 正在被写入，请稍后重试", 503)
-    return data, media, filename
+    return p, media, filename

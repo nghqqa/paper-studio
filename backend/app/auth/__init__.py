@@ -113,7 +113,13 @@ def forbidden(need: str):
     return HTTPException(403, error_detail("forbidden", f"权限不足：需要 {need} 及以上角色", detail=need))
 
 
+_USER_UNSET = object()
+
+
 async def _resolve_user(request: Request):
+    cached = getattr(request.state, "_resolved_user", _USER_UNSET)
+    if cached is not _USER_UNSET:
+        return cached
     auth_hdr = request.headers.get("authorization") or ""
     if auth_hdr.startswith("Bearer ps_pat_"):
         import uuid
@@ -124,30 +130,52 @@ async def _resolve_user(request: Request):
 
         rec = await asyncio.to_thread(pat_mod.verify_token, auth_hdr[7:].strip())
         if not rec:
+            request.state._resolved_user = None
             return None
         uid = str(rec.get("user_id") or "")
         try:
             uid_obj = uuid.UUID(uid)
         except ValueError:
+            request.state._resolved_user = None
             return None
         await auth_db.init_db()
         async with auth_db.SessionLocal() as session:
             u = await session.get(User, uid_obj)
         if u is None or not u.is_active:
+            request.state._resolved_user = None
             return None
         request.state.auth_via = "pat"
         request.state.pat_scopes = set(rec.get("scopes") or ("read", "propose"))
+        request.state._resolved_user = u
         return u
 
     from app.auth.users import read_cookie_user
 
-    return await read_cookie_user(request)
+    u = await read_cookie_user(request)
+    request.state._resolved_user = u
+    return u
+
+
+async def _get_role_cached(request: Request | None, pid: str, user_id) -> str | None:
+    from app.auth import acl
+
+    if request is not None:
+        cache = getattr(request.state, "_role_cache", None)
+        if cache is None:
+            cache = {}
+            request.state._role_cache = cache
+        ck = (pid, str(user_id))
+        if ck in cache:
+            return cache[ck]
+        role = await acl.role_for(pid, user_id)
+        cache[ck] = role
+        return role
+    return await acl.role_for(pid, user_id)
 
 
 async def _check_access(request: Request, user, pid: str, need: str) -> None:
     """superuser 放行；查 projects_acl；未登录 401 kind=auth；角色不足 403 kind=forbidden。
     非成员 ∧ pid 不存在 ⇒ 404 not_found（“不泄露存在性”只对真存在的案子有意义）。"""
-    from app.auth import acl
     from app.domain import projects
 
     if user is None:
@@ -156,7 +184,7 @@ async def _check_access(request: Request, user, pid: str, need: str) -> None:
         raise HTTPException(404, error_detail("not_found", "项目不存在"))
     if user.is_superuser:
         return
-    role = await acl.role_for(pid, user.id)
+    role = await _get_role_cached(request, pid, user.id)
     pdir = os.path.join(config.PROJECTS_DIR, pid)
     if role is None and not (
         os.path.isfile(os.path.join(pdir, "studio.json")) or os.path.isfile(os.path.join(pdir, "content.md"))
@@ -166,16 +194,14 @@ async def _check_access(request: Request, user, pid: str, need: str) -> None:
         raise forbidden(need)
 
 
-async def my_role(pid: str, user) -> str | None:
+async def my_role(pid: str, user, request: Request | None = None) -> str | None:
     """当前用户在本案的角色：off ⇒ None（前端视为可写）；superuser ⇒ owner。
     GET /api/projects/{pid} 带给前端做只读壳。"""
     if not config.AUTH_ON or user is None:
         return None
     if user.is_superuser:
         return "owner"
-    from app.auth import acl
-
-    return await acl.role_for(pid, user.id)
+    return await _get_role_cached(request, pid, user.id)
 
 
 async def access_touch(pid: str, user) -> None:

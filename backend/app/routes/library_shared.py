@@ -51,10 +51,10 @@ def _library_mode(project) -> str:
 
 
 async def _current_index(project) -> library.LibraryIndex:
-    """按模式取最新索引（bib 模式 = 重建视图；index 模式 = 读文件）。"""
+    """按模式取最新索引（bib 模式优先复用重建缓存；index 模式异步读盘）。"""
     if _library_mode(project) == "bib":
-        return (await asyncio.to_thread(library.rebuild_from_bib, project))[0]
-    return load_index(project.dir)
+        return await asyncio.to_thread(library.ensure_bib_index, project)
+    return await asyncio.to_thread(load_index, project.dir)
 
 
 async def _persist_entry(

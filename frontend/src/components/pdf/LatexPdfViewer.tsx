@@ -41,6 +41,14 @@ import {
 
 export type { InverseSyncInfo, LatexPdfViewerProps, SyncTexTarget } from './pdfTypes'
 
+const destroyedDocs = new WeakSet<PDFDocumentProxy>()
+
+function destroyDoc(doc?: PDFDocumentProxy) {
+  if (!doc || typeof doc.destroy !== 'function' || destroyedDocs.has(doc)) return
+  destroyedDocs.add(doc)
+  void Promise.resolve(doc.destroy()).catch(() => undefined)
+}
+
 /**
  * LaTeX 专属高阶 PDF 预览器：
  * - 双缓冲无闪白热更新（旧稿保留至新稿视口页就绪，自动保持滚动位置） + Windows 文件锁 800ms 自动重试一次
@@ -68,8 +76,12 @@ export default function LatexPdfViewer({
   const [failedUrl, setFailedUrl] = useState<string | null>(null)
   const [retryTick, setRetryTick] = useState(0)
   const activeRef = useRef<0 | 1>(0)
+  const slotsRef = useRef<[Slot | null, Slot | null]>([null, null])
+  slotsRef.current = slots
+  const unmountedRef = useRef(false)
   const retriedFor = useRef<string | null>(null)
   const retryTimer = useRef<number | null>(null)
+  const pingTimer = useRef<number | null>(null)
   const abortRef = useRef<AbortController | null>(null)
   const stagingRendered = useRef<Set<number>>(new Set())
 
@@ -118,8 +130,19 @@ export default function LatexPdfViewer({
     }, 800)
   }, [])
 
-  useEffect(() => () => {
-    if (retryTimer.current != null) window.clearTimeout(retryTimer.current)
+  const rafId = useRef(0)
+
+  useEffect(() => {
+    unmountedRef.current = false
+    return () => {
+      unmountedRef.current = true
+      abortRef.current?.abort()
+      if (retryTimer.current != null) window.clearTimeout(retryTimer.current)
+      if (pingTimer.current != null) window.clearTimeout(pingTimer.current)
+      if (rafId.current && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId.current)
+      destroyDoc(slotsRef.current[0]?.doc)
+      destroyDoc(slotsRef.current[1]?.doc)
+    }
   }, [])
 
   useEffect(() => {
@@ -142,6 +165,7 @@ export default function LatexPdfViewer({
 
         const hasForeground = !!slots[activeRef.current]?.doc
         const nextIdx: 0 | 1 = hasForeground ? (activeRef.current === 0 ? 1 : 0) : activeRef.current
+        const staleDoc = slotsRef.current[nextIdx]?.doc
         stagingRendered.current = new Set()
         setFailedUrl((prev) => (prev === url ? null : prev))
         setSlots((s) => {
@@ -155,6 +179,7 @@ export default function LatexPdfViewer({
           }
           return next
         })
+        destroyDoc(staleDoc)
         if (hasForeground) {
           setStaging(nextIdx)
         } else {
@@ -216,7 +241,6 @@ export default function LatexPdfViewer({
     updateRange()
   }, [updateRange])
 
-  const rafId = useRef(0)
   const onScroll = useCallback(() => {
     if (rafId.current || typeof requestAnimationFrame === 'undefined') return
     rafId.current = requestAnimationFrame(() => {
@@ -258,6 +282,21 @@ export default function LatexPdfViewer({
     return () => window.clearTimeout(t)
   }, [jumpTarget, pageLayouts, box.h])
 
+  const commitActiveSlot = useCallback((idx: 0 | 1) => {
+    activeRef.current = idx
+    setActive(idx)
+    setStaging(null)
+    const other: 0 | 1 = idx === 0 ? 1 : 0
+    const oldDoc = slotsRef.current[other]?.doc
+    setSlots((s) => {
+      if (!s[other]) return s
+      const next: [Slot | null, Slot | null] = [s[0], s[1]]
+      next[other] = null
+      return next
+    })
+    destroyDoc(oldDoc)
+  }, [])
+
   const trySwap = useCallback(
     (idx: 0 | 1) => {
       const slot = slots[idx]
@@ -266,11 +305,9 @@ export default function LatexPdfViewer({
       for (let p = range.from; p <= to; p++) {
         if (!stagingRendered.current.has(p)) return
       }
-      activeRef.current = idx
-      setActive(idx)
-      setStaging(null)
+      commitActiveSlot(idx)
     },
-    [slots, range],
+    [slots, range, commitActiveSlot],
   )
 
   useEffect(() => {
@@ -282,16 +319,14 @@ export default function LatexPdfViewer({
     const t = window.setTimeout(() => {
       const slot = slots[staging]
       if (slot?.numPages) {
-        activeRef.current = staging
-        setActive(staging)
-        setStaging(null)
+        commitActiveSlot(staging)
       } else {
         setStaging(null)
         if (slot) setFailedUrl(slot.url)
       }
     }, SWAP_TIMEOUT_MS)
     return () => window.clearTimeout(t)
-  }, [staging, slots])
+  }, [staging, slots, commitActiveSlot])
 
   const normalizedQuery = findOpen ? findQuery.trim() : ''
   useEffect(() => {
@@ -399,7 +434,9 @@ export default function LatexPdfViewer({
       const ry = clamp01((e.clientY - rect.top) / rect.height)
       const nonce = Date.now()
       setInversePing({ page: l.page, xFrac: rx, yFrac: ry, nonce })
-      window.setTimeout(() => {
+      if (pingTimer.current != null) window.clearTimeout(pingTimer.current)
+      pingTimer.current = window.setTimeout(() => {
+        pingTimer.current = null
         setInversePing((cur) => (cur?.nonce === nonce ? null : cur))
       }, 700)
       onInverseSync({ page: l.page, xPt: rx * l.ptW, yPt: ry * l.ptH })
@@ -441,6 +478,10 @@ export default function LatexPdfViewer({
 
   const handleDocLoaded = useCallback(
     (idx: 0 | 1, loadedSlot: Slot, doc: PDFDocumentProxy, defaultPt: PtSize, outline: OutlineNode[]) => {
+      if (unmountedRef.current || slotsRef.current[idx] !== loadedSlot) {
+        destroyDoc(doc)
+        return
+      }
       setSlots((s) =>
         s.map((cur, si) =>
           si === idx && cur === loadedSlot

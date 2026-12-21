@@ -70,13 +70,27 @@ def _update(project_dir: str, case: cases.Case, fields: list[str], user) -> case
     return case
 
 
+def _patch_and_commit(project_dir: str, body: cases.CasePatch, fields: list[str], user) -> cases.Case:
+    with atomic.studio_lock(project_dir, "case"):
+        case = case_or_404(project_dir)
+        case = cases.apply_patch(case, body)
+        return _update(project_dir, case, fields, user)
+
+
+def _status_and_commit(project_dir: str, body: cases.StatusIn, user) -> tuple[cases.Case, str]:
+    with atomic.studio_lock(project_dir, "case"):
+        case, old = _set_status(project_dir, case_or_404(project_dir), body.status)
+        history.commit_case(project_dir, cases.status_message(old, body.status, body.note), author=_author(user))
+        return case, old
+
+
 # ---------- 台账 ----------
 
 
 @router.get("/api/projects/{pid}/case")
 async def get_case(request: Request, pid: str):
     p = _project(request, pid)
-    return cases.summary(case_or_404(p.dir))
+    return cases.summary(await asyncio.to_thread(case_or_404, p.dir))
 
 
 @router.put("/api/projects/{pid}/case", dependencies=[AGENT])
@@ -84,38 +98,30 @@ async def put_case(request: Request, pid: str, body: cases.CasePatch, user: auth
     p = _project(request, pid)
     fields = cases.patched_fields(body)
     if fields:
-        with atomic.studio_lock(p.dir, "case"):
-            case = case_or_404(p.dir)
-            case = cases.apply_patch(case, body)
-            # git 提交 offload 防阻塞事件循环
-            case = await asyncio.to_thread(_update, p.dir, case, fields, user)
+        case = await asyncio.to_thread(_patch_and_commit, p.dir, body, fields, user)
     else:
-        case = case_or_404(p.dir)
+        case = await asyncio.to_thread(case_or_404, p.dir)
     return cases.summary(case)
 
 
 @router.post("/api/projects/{pid}/case/status", dependencies=[AGENT])
 async def set_status(request: Request, pid: str, body: cases.StatusIn, user: auth.CurrentUser):
     p = _project(request, pid)
-    with atomic.studio_lock(p.dir, "case"):
-        case, old = _set_status(p.dir, case_or_404(p.dir), body.status)
-        # 批80：git 提交 offload；事件派发留在事件循环（awaitable 订阅者依赖主 loop）
-        await asyncio.to_thread(
-            history.commit_case, p.dir, cases.status_message(old, body.status, body.note), author=_author(user)
-        )
+    # 批80：锁与 git 提交全进工作线程（不跨 await 持同步锁）；事件派发留在事件循环
+    case, old = await asyncio.to_thread(_status_and_commit, p.dir, body, user)
+    events.emit(
+        "case.status",
+        pid=pid,
+        actor=events.actor_of(user),
+        data={"from": old, "to": body.status, "note": body.note},
+    )
+    if body.status == "filed":
         events.emit(
-            "case.status",
+            "deliver.filed",
             pid=pid,
             actor=events.actor_of(user),
-            data={"from": old, "to": body.status, "note": body.note},
+            data={"application_no": case.dates.application_no, "filed": case.dates.filed},
         )
-        if body.status == "filed":
-            events.emit(
-                "deliver.filed",
-                pid=pid,
-                actor=events.actor_of(user),
-                data={"application_no": case.dates.application_no, "filed": case.dates.filed},
-            )
     return cases.summary(case)
 
 

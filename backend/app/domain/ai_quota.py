@@ -65,10 +65,11 @@ def add(uid: str | None, tokens: int, now: float | None = None) -> None:
     t = max(0, int(tokens or 0))
     if t <= 0:
         return
-    row = _load(uid, now)
-    row["used"] = int(row.get("used") or 0) + t
-    row["updated_at"] = time.time() if now is None else now
-    atomic.write_json(quota_path(uid), row)
+    with atomic.studio_lock(config.PROJECTS_DIR, "ai-quota"):
+        row = _load(uid, now)
+        row["used"] = int(row.get("used") or 0) + t
+        row["updated_at"] = time.time() if now is None else now
+        atomic.write_json(quota_path(uid), row)
 
 
 def check(uid: str | None, now: float | None = None) -> None:

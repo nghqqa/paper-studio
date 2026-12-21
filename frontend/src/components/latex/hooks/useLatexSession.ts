@@ -228,7 +228,11 @@ export function useLatexSession({
               draftStore.removeDraft(scope, pid, path)
             }
           }
-          refreshIndex()
+          if (contentIndex.updateFile(path, contentAtSend)) {
+            setIndexStamp((n) => n + 1)
+          } else {
+            refreshIndex()
+          }
         },
         onSaveError: (path, contentAtSend, baseSha) => {
           const scope = userScopeRef.current

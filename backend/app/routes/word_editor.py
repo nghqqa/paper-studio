@@ -4,6 +4,8 @@ import asyncio
 import json
 import os
 import re
+import threading
+from collections import OrderedDict
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
@@ -90,7 +92,7 @@ async def import_document(request: Request, user: auth.CurrentUser,
 @router.get("/api/projects/{pid}/word/editor-config")
 async def editor_config(pid: str, request: Request, user: auth.CurrentUser):
     p = _project(request, pid)
-    role = await auth.my_role(pid, user)
+    role = await auth.my_role(pid, user, request=request)
     permissions = await _permissions(pid)
     name = str(getattr(user, "display_name", "") or getattr(user, "email", "本地作者"))
     identity = {"id": str(getattr(user, "id", "local-author")), "name": name}
@@ -160,12 +162,17 @@ async def renumber_citations(pid: str, request: Request, user: auth.CurrentUser,
     transform = word_citations.build_transform(p.dir, body.style)
     result = await asyncio.to_thread(word.renumber_citations, p.dir,
                                      expected_sha=body.expected_sha, transform_fn=transform)
-    with atomic.studio_lock(p.dir, "citations"):
-        index = library.load_index(p.dir)
-        order_synced = index.citation_order != result["order"]
-        if order_synced:
-            index.citation_order = list(result["order"])
-            library.save_index(p.dir, index)
+
+    def _sync_citation_order() -> bool:
+        with atomic.studio_lock(p.dir, "library"):
+            index = library.load_index(p.dir)
+            changed = index.citation_order != result["order"]
+            if changed:
+                index.citation_order = list(result["order"])
+                library.save_index_unlocked(p.dir, index)
+            return changed
+
+    order_synced = await asyncio.to_thread(_sync_citation_order)
     result["changed"] = bool(result["changed"] or order_synced)
     events.emit("word.citations_renumbered", pid=pid, actor=events.actor_of(user),
                 data={"changed": result["changed"], "mapped": len(result["mapping"]),
@@ -282,15 +289,25 @@ async def ai_plugin_settings():
     return {"document_server_url": config.ONLYOFFICE_URL}
 
 
-# 选区桥调试：桥 iframe 运行态回传（init/轮询步进），仅供浏览器侧诊断桥接问题。
-_BRIDGE_DEBUG: list[str] = []
+# 选区桥调试：按用户隔离存放桥 iframe 运行态回传（init/轮询步进），防止跨用户串读。
+_BRIDGE_DEBUG_LOCK = threading.Lock()
+_BRIDGE_DEBUG_BY_USER: OrderedDict[str, list[str]] = OrderedDict()
+_BRIDGE_DEBUG_MAX_USERS = 64
+_BRIDGE_DEBUG_MAX_STEPS = 80
+
+
+def _bridge_debug_key(user) -> str:
+    return str(user.id) if user is not None else "_local"
 
 
 @router.get("/api/office-plugin-ai/debug")
 async def bridge_debug_get(user: auth.CurrentUser) -> dict:
     if config.AUTH_ON and user is None:
         raise auth.login_required()
-    return {"steps": list(_BRIDGE_DEBUG[-40:])}
+    key = _bridge_debug_key(user)
+    with _BRIDGE_DEBUG_LOCK:
+        steps = list(_BRIDGE_DEBUG_BY_USER.get(key, ())[-40:])
+    return {"steps": steps}
 
 
 @router.post("/api/office-plugin-ai/debug")
@@ -303,8 +320,17 @@ async def bridge_debug_post(request: Request, user: auth.CurrentUser) -> dict:
         raise ProjectError("调试回传 JSON 无效", 400) from None
     step = body.get("step") if isinstance(body, dict) else None
     if isinstance(step, str) and step:
-        _BRIDGE_DEBUG.append(step[:200])
-        del _BRIDGE_DEBUG[:-80]
+        key = _bridge_debug_key(user)
+        with _BRIDGE_DEBUG_LOCK:
+            bucket = _BRIDGE_DEBUG_BY_USER.get(key)
+            if bucket is None:
+                bucket = []
+                _BRIDGE_DEBUG_BY_USER[key] = bucket
+            _BRIDGE_DEBUG_BY_USER.move_to_end(key)
+            bucket.append(step[:200])
+            del bucket[:-_BRIDGE_DEBUG_MAX_STEPS]
+            while len(_BRIDGE_DEBUG_BY_USER) > _BRIDGE_DEBUG_MAX_USERS:
+                _BRIDGE_DEBUG_BY_USER.popitem(last=False)
     return {"ok": True}
 
 

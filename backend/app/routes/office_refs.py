@@ -19,6 +19,7 @@ from __future__ import annotations
 import threading
 import time
 import uuid
+from collections import OrderedDict
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
@@ -160,14 +161,24 @@ async def get_result(request: Request, request_id: str, doc_key: str, user: auth
 
 # ---- 调试回传（与 office-plugin-ai/debug 同款） ----
 
-_BRIDGE_DEBUG: list[str] = []
+_BRIDGE_DEBUG_LOCK = threading.Lock()
+_BRIDGE_DEBUG_BY_USER: OrderedDict[str, list[str]] = OrderedDict()
+_BRIDGE_DEBUG_MAX_USERS = 64
+_BRIDGE_DEBUG_MAX_STEPS = 80
+
+
+def _bridge_debug_key(user) -> str:
+    return str(user.id) if user is not None else "_local"
 
 
 @router.get("/api/office-plugin-refs/debug")
 async def refs_debug_get(user: auth.CurrentUser) -> dict:
     if config.AUTH_ON and user is None:
         raise auth.login_required()
-    return {"steps": list(_BRIDGE_DEBUG[-40:])}
+    key = _bridge_debug_key(user)
+    with _BRIDGE_DEBUG_LOCK:
+        steps = list(_BRIDGE_DEBUG_BY_USER.get(key, ())[-40:])
+    return {"steps": steps}
 
 
 @router.post("/api/office-plugin-refs/debug")
@@ -180,8 +191,17 @@ async def refs_debug_post(request: Request, user: auth.CurrentUser) -> dict:
         raise ProjectError("调试回传 JSON 无效", 400) from None
     step = body.get("step") if isinstance(body, dict) else None
     if isinstance(step, str) and step:
-        _BRIDGE_DEBUG.append(step[:200])
-        del _BRIDGE_DEBUG[:-80]
+        key = _bridge_debug_key(user)
+        with _BRIDGE_DEBUG_LOCK:
+            bucket = _BRIDGE_DEBUG_BY_USER.get(key)
+            if bucket is None:
+                bucket = []
+                _BRIDGE_DEBUG_BY_USER[key] = bucket
+            _BRIDGE_DEBUG_BY_USER.move_to_end(key)
+            bucket.append(step[:200])
+            del bucket[:-_BRIDGE_DEBUG_MAX_STEPS]
+            while len(_BRIDGE_DEBUG_BY_USER) > _BRIDGE_DEBUG_MAX_USERS:
+                _BRIDGE_DEBUG_BY_USER.popitem(last=False)
     return {"ok": True}
 
 

@@ -203,6 +203,7 @@ async def preview_submission_package(
             strip_comments=opts.strip_comments,
             include_bbl=opts.include_bbl,
             prune_unused_media=opts.prune_unused_media,
+            create_zip=False,
         )
     except projects_domain.ProjectError as e:
         raise HTTPException(e.status, {"kind": "content", "message": str(e)})
