@@ -278,13 +278,24 @@ describe('ProposalPanel', () => {
     act(() => root!.render(<ProposalPanel {...baseProps({ mode: 'word', getSelection })} />))
     await act(async () => {
       ;(document.querySelector('[data-testid="assistant-card-polish"]') as HTMLButtonElement).click()
-      await Promise.resolve()
-      await Promise.resolve()
     })
+    // sha256Hex 走 WebCrypto 线程池宏任务，高负载 CI 下不能靠数微任务，需按条件等待 POST 发出
+    globalThis.IS_REACT_ACT_ENVIRONMENT = false
+    try {
+      await vi.waitFor(() => {
+        expect(fetchMock.mock.calls.some((c: unknown[]) => (c[1] as RequestInit | undefined)?.method === 'POST')).toBe(true)
+      })
+    } finally {
+      globalThis.IS_REACT_ACT_ENVIRONMENT = true
+    }
     const genCall = fetchMock.mock.calls.find((c: unknown[]) => (c[1] as RequestInit | undefined)?.method === 'POST')
     expect(genCall).toBeDefined()
     const payload = JSON.parse(String((genCall![1] as RequestInit).body))
     expect(payload.mode).toBe('word')
+    // 等待响应与后续 refresh 落定，避免异步请求串味到下一条测试
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 10))
+    })
   })
 
   const qs = (sel: string) => document.querySelector(sel)
