@@ -129,14 +129,15 @@ describe('产品文案统一（研稿 · Paper Studio）', () => {
     expect(app?.url).toBe('https://paper.nghqqa.cn/')
     expect(app?.codeRepository).toBe('https://github.com/nghqqa/paper-studio')
     expect(app?.license).toBe('https://opensource.org/licenses/Apache-2.0')
-    expect(app?.softwareVersion).toBe('1.6.0')
+    expect(app?.softwareVersion).toBe('1.6.2')
+    expect(app?.releaseNotes).toBe('https://github.com/nghqqa/paper-studio/releases/tag/v1.6.2')
 
     // 主 DOM 静态 <h1> 与 <noscript> 语义摘要及 llms.txt 完备
     expect(doc.body.querySelector('#root h1')?.textContent).toContain('研稿 · Paper Studio')
     expect(indexHtml).toContain('<noscript>')
     expect(indexHtml).toContain('https://paper.nghqqa.cn/llms.txt')
     expect(llmsTxt).toContain('# Paper Studio')
-    expect(llmsTxt).toContain('v1.6.0')
+    expect(llmsTxt).toContain('v1.6.2')
     expect(llmsTxt).toContain('Yjs')
     expect(llmsFullTxt).toContain('Track Changes')
     expect(llmsFullTxt).toContain('ai-usage-card@1')

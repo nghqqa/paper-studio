@@ -4,8 +4,8 @@
 
 - **Official Website & Passwordless Live Demo**: https://paper.nghqqa.cn/
 - **Source Code (Apache-2.0)**: https://github.com/nghqqa/paper-studio
-- **Current Release**: v1.6.0 (https://github.com/nghqqa/paper-studio/releases/tag/v1.6.0)
-- **Container Image**: `ghcr.io/nghqqa/paper-studio:1.6.0` (`linux/amd64`)
+- **Current Release**: v1.6.2 (https://github.com/nghqqa/paper-studio/releases/tag/v1.6.2)
+- **Container Image**: `ghcr.io/nghqqa/paper-studio:1.6.2` (`linux/amd64`)
 - **Full Technical Reference for LLMs**: https://paper.nghqqa.cn/llms-full.txt
 
 ## Who It Is For
@@ -13,7 +13,7 @@
 - Graduate students, faculty advisors, independent researchers, and university labs looking for a **self-hosted Overleaf alternative** that also supports **native Microsoft Word (`.docx`) journal templates** and strict data privacy.
 - Teams preparing Chinese or English journal papers, conference submissions (IEEE, ACM, ACL, ICLR, CVPR, NeurIPS, Springer LNCS, Elsevier), and Chinese master's/PhD theses (`cn_thesis`).
 
-## Core Capabilities (v1.6.0)
+## Core Capabilities (v1.6.2)
 
 - **Native LaTeX Workbench + Real-Time Collaboration**: Multi-file `.tex`/`.bib`/`.cls`/`.sty` projects with CodeMirror 6, Yjs / `pycrdt` WebSocket real-time co-editing (`PAPER_STUDIO_COLLAB_WS=on`), live colored collaborator cursors, isolated per-user Ctrl+Z undo stacks, sandboxed `latexmk` (`pdfLaTeX` / `XeLaTeX` / `LuaLaTeX` + `biber`), live PDF preview, SyncTeX bidirectional jump, KaTeX math preview, `latexdiff` revision PDFs, clean submission ZIP packaging, per-project Git history, GitHub/Gitea sync, and LaTeX-to-Word export.
 - **Human Track Changes (Suggesting Mode)**: Advisors and reviewers work in Suggesting Mode (locked for `reviewer` role) using paste/selection deletion or an IME-friendly sentence draft bar. Human suggestions (`origin="human"`) render inline as accept/reject diffs and are strictly excluded from AI usage disclosure ledgers.
@@ -26,10 +26,10 @@
 ## Quick Start (Self-Hosted Docker)
 
 ```sh
-git clone --branch v1.6.0 --depth 1 https://github.com/nghqqa/paper-studio.git
+git clone --branch v1.6.2 --depth 1 https://github.com/nghqqa/paper-studio.git
 cd paper-studio
 cp .env.example .env
-# Generate a >=32-char random PAPER_STUDIO_SECRET and pin PAPER_STUDIO_IMAGE=ghcr.io/nghqqa/paper-studio:1.6.0
+# Generate a >=32-char random PAPER_STUDIO_SECRET and pin PAPER_STUDIO_IMAGE=ghcr.io/nghqqa/paper-studio:1.6.2
 docker compose pull app && docker compose up -d app
 ```
 
@@ -39,5 +39,5 @@ docker compose pull app && docker compose up -d app
 - [README (简体中文)](https://github.com/nghqqa/paper-studio/blob/main/README.zh-CN.md): 中文完整介绍与快速部署
 - [Self-Hosting Deployment Guide](https://github.com/nghqqa/paper-studio/blob/main/docs/deploy.md): Local, LAN, HTTPS/Caddy, ONLYOFFICE Word profile, backups, and upgrades
 - [User Manual](https://github.com/nghqqa/paper-studio/blob/main/docs/user-manual.md): Complete guide for LaTeX, Word, citations, figures, AI proposals, rebuttal, and MCP
-- [Release Changelog](https://paper.nghqqa.cn/#/changelog): Version history through v1.6.0
+- [Release Changelog](https://paper.nghqqa.cn/#/changelog): Version history through v1.6.2
 - [Security Policy](https://github.com/nghqqa/paper-studio/blob/main/SECURITY.md): Security boundaries and vulnerability reporting

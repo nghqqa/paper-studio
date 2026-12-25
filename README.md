@@ -62,7 +62,7 @@
 
 ## How Paper Studio Compares
 
-| Capability | Paper Studio (v1.6.0) | Overleaf (Cloud / CE) | Local Word / WPS + Tools |
+| Capability | Paper Studio (v1.6.2) | Overleaf (Cloud / CE) | Local Word / WPS + Tools |
 | :--- | :--- | :--- | :--- |
 | **Self-Hosted & License** | Docker Compose (**Apache-2.0**); data stays on your server | SaaS or AGPLv3 Community Edition | Local files synced via chat/email |
 | **Authoring Formats** | **Native LaTeX + Native Word (`.docx`)** in one workspace | LaTeX only | Word only |
@@ -75,12 +75,12 @@
 
 ### Run your first LaTeX project
 
-Use Git, Docker and Docker Compose with Linux containers. The v1.6.0 application image is published for `linux/amd64` and has been tested on x86-64 Windows with Docker Desktop. Native ARM images are unavailable for this release. Allow time to download the bundled TeX Live toolchain.
+Use Git, Docker and Docker Compose with Linux containers. The v1.6.2 application image is published for `linux/amd64` and has been tested on x86-64 Windows with Docker Desktop. Native ARM images are unavailable for this release. Allow time to download the bundled TeX Live toolchain.
 
 1. Start in a new directory. Keep the existing `.env` when upgrading an installed instance.
 
    ```sh
-   git clone --branch v1.6.0 --depth 1 https://github.com/nghqqa/paper-studio.git
+   git clone --branch v1.6.2 --depth 1 https://github.com/nghqqa/paper-studio.git
    cd paper-studio
    cp .env.example .env
    ```
@@ -88,7 +88,7 @@ Use Git, Docker and Docker Compose with Linux containers. The v1.6.0 application
 2. In `.env`, replace the `PAPER_STUDIO_SECRET` placeholder with a new random secret. Use `openssl rand -hex 32` in Bash or the [PowerShell equivalent](docs/deploy.md#下载指定版本). Accounts are on by default, and the app **refuses to start** with an empty, whitespace-only, under-32-character or placeholder secret (enforced since v1.4.10), so this step cannot be skipped. Setting `PAPER_STUDIO_AUTH=off` starts a single-user instance without a secret (trusted local machines only). Edit these existing settings to pin the release and keep first-time registration local:
 
    ```dotenv
-   PAPER_STUDIO_IMAGE=ghcr.io/nghqqa/paper-studio:1.6.0
+   PAPER_STUDIO_IMAGE=ghcr.io/nghqqa/paper-studio:1.6.2
    PAPER_PORT=127.0.0.1:8000
    PAPER_STUDIO_PUBLIC_ORIGIN=http://127.0.0.1:8000
    ```

@@ -27,12 +27,40 @@ export const CHANGE_CATEGORY_META: Record<ChangeCategory, { label: string; label
   fix: { label: '问题修复', labelEn: 'Fix', tone: 'ok' },
 }
 
-export const LATEST_RELEASE_VERSION = 'v1.6.0'
+export const LATEST_RELEASE_VERSION = 'v1.6.2'
 
 /**
  * 面向科研用户的版本演进记录（按发布时间倒序）。
  */
 export const CHANGELOG_RELEASES: ReleaseEntry[] = [
+  {
+    id: 'v1.6.2',
+    version: 'v1.6.2',
+    date: '2026-12-25',
+    title: '官网 SEO / GEO 元数据升级、llms.txt 与全平台图标适配',
+    titleEn: 'SEO & GEO Metadata Upgrade, llms.txt Support, and iOS Home Screen Icon',
+    summary: '全面更新官网与开源文档至最新实时协同与合规披露能力，新增面向 AI 搜索引擎的 llms.txt / llms-full.txt、结构化主 DOM 摘要与 180×180 PNG iOS 主屏图标，并加固前端异步测试稳定性。',
+    summaryEn: 'Aligned public metadata and bilingual documentation with real-time LaTeX collaboration and compliance features, added llms.txt / llms-full.txt for AI search engines, improved static DOM semantics and iOS PNG touch icons, and hardened async frontend test stability.',
+    badge: '最新',
+    badgeEn: 'Latest',
+    changes: [
+      {
+        category: 'improvement',
+        text: '新增 /llms.txt 与 /llms-full.txt 标准化说明文档，升级页面 SoftwareApplication / FAQPage 结构化数据、主 DOM 静态标题摘要与爬虫索引策略，方便搜索引擎与 AI 助手准确检索研稿能力。',
+        textEn: 'Added /llms.txt and /llms-full.txt references and upgraded SoftwareApplication / FAQPage JSON-LD, static main-DOM summary semantics, and crawler directives for search and AI engines.',
+      },
+      {
+        category: 'improvement',
+        text: '新增 180×180 PNG 格式 apple-touch-icon 适配 iOS Safari 主屏幕图标，并同步刷新中英双语 README、官网落地页能力卡片与场景对比说明。',
+        textEn: 'Added a 180x180 PNG apple-touch-icon for iOS Safari home screens and refreshed bilingual READMEs, landing page feature highlights, and workflow comparisons.',
+      },
+      {
+        category: 'fix',
+        text: '加固提案面板模式切换单测在异步摘要计算下的等待时序，消除高并发 CI 环境偶发波动。',
+        textEn: 'Hardened proposal panel mode-switch test assertions around async WebCrypto hashing to eliminate CI timing flakes.',
+      },
+    ],
+  },
   {
     id: 'v1.6.0',
     version: 'v1.6.0',
@@ -41,8 +69,6 @@ export const CHANGELOG_RELEASES: ReleaseEntry[] = [
     titleEn: 'Real-Time Collaborative LaTeX Editing (Yjs CRDT) & Human Track Changes Mode',
     summary: '多作者可同时打开同一篇 LaTeX 源码实时同步编辑，支持多色远程光标、独立个人撤销栈与断连自动降级；新增人工「建议模式（Track Changes）」，审阅者与导师可安全提交结构化增删改建议，并在 AI 使用披露台账中与 AI 建议彻底隔离。',
     summaryEn: 'Coauthors can edit the same LaTeX source file simultaneously with Yjs CRDT synchronization, live colored cursors, per-user undo stacks, and seamless HTTP fallback. A new Track Changes suggesting mode lets advisors and reviewers submit structured human edits that stay strictly excluded from AI usage disclosure ledgers.',
-    badge: '最新',
-    badgeEn: 'Latest',
     changes: [
       {
         category: 'feature',
