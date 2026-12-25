@@ -143,25 +143,33 @@ app.include_router(deadlines_router)
 app.include_router(presence_router)
 app.include_router(archive_router)
 
-# ONLYOFFICE 本地插件静态目录
+# ONLYOFFICE 本地插件静态目录（拦截 tests/、*.test.* 等非运行资产暴露）
+class _PluginStaticFiles(StaticFiles):
+    async def get_response(self, path: str, scope):
+        parts = [p.lower() for p in path.replace("\\", "/").split("/") if p]
+        if any(p == "tests" or p == "__tests__" or p.endswith(".test.cjs") or p.endswith(".test.js") for p in parts):
+            return JSONResponse(status_code=404, content={"detail": "Not found"})
+        return await super().get_response(path, scope)
+
+
 app.mount(
     "/api/office-plugin",
-    StaticFiles(directory=os.path.join(config.BACKEND_DIR, "app", "office_plugin"), check_dir=False),
+    _PluginStaticFiles(directory=os.path.join(config.BACKEND_DIR, "app", "office_plugin"), check_dir=False),
     name="office-plugin",
 )
 app.mount(
     "/api/office-plugin-ai",
-    StaticFiles(directory=os.path.join(config.BACKEND_DIR, "app", "office_plugin_ai"), check_dir=False),
+    _PluginStaticFiles(directory=os.path.join(config.BACKEND_DIR, "app", "office_plugin_ai"), check_dir=False),
     name="office-plugin-ai",
 )
 app.mount(
     "/api/office-plugin-refs",
-    StaticFiles(directory=os.path.join(config.BACKEND_DIR, "app", "office_plugin_refs"), check_dir=False),
+    _PluginStaticFiles(directory=os.path.join(config.BACKEND_DIR, "app", "office_plugin_refs"), check_dir=False),
     name="office-plugin-refs",
 )
 app.mount(
     "/api/office-charts",
-    StaticFiles(directory=os.path.join(config.BACKEND_DIR, "app", "office_charts"), check_dir=False),
+    _PluginStaticFiles(directory=os.path.join(config.BACKEND_DIR, "app", "office_charts"), check_dir=False),
     name="office-charts",
 )
 
@@ -488,6 +496,7 @@ async def list_projects(user: auth.CurrentUser):
 async def create_project(body: ProjectIn, request: Request, user: auth.CurrentUser):
     if config.AUTH_ON and user is None:
         raise auth.login_required()
+    await auth.check_demo_project_quota(user, store)
     parent = None
     if body.parent_pid:
         if body.parent_pid == body.id.strip():

@@ -232,6 +232,7 @@ def export_docx(store, pid: str) -> dict:
             os.makedirs(os.path.dirname(dst) or src_dir, exist_ok=True)
             shutil.copy2(os.path.join(src_root, rel), dst)
         pandoc_runner.copy_docx_assets(assets_dir)
+        latex_build.scan_tex_unsafe_includes(src_dir)
 
         bib_rel = _bib_of(src_root)
         bib_abs = os.path.join(src_root, bib_rel)
@@ -242,31 +243,41 @@ def export_docx(store, pid: str) -> dict:
                 422,
             )
 
-        main_rel = f"src/{main.replace(os.sep, '/')}"
+        main_posix = main.replace(os.sep, "/")
+        main_dir = os.path.dirname(main_posix)
+        main_rel = f"src/{main_posix}"
         docx_post.preprocess_tex_for_pandoc(src_dir)
-        is_zh = docx_post.detect_cjk_project(src_dir, main.replace(os.sep, "/"))
+        is_zh = docx_post.detect_cjk_project(src_dir, main_posix)
         doc_lang = "zh" if is_zh else "en"
         ref_title = "参考文献" if is_zh else "References"
         numbering_rel = "numbering.json"
         layout_env = pandoc_runner.jcip_layout_env()
         t0 = time.perf_counter()
         if config.DOCX_EXPORT_RUNTIME == "docker":
-            cmd = (
-                "pandoc --version | head -1; "
-                "pandoc --from=latex --to=docx --standalone --number-sections --wrap=auto "
-                "--reference-doc=/proj/assets/jcip-reference.docx "
-                "--citeproc --csl=/proj/assets/gb7714-2015-numeric.csl "
-                f"--metadata reference-section-title={ref_title} "
-                f"--bibliography=/proj/src/{bib_rel} "
-                "--lua-filter=/proj/assets/numbering.lua "
-                "--lua-filter=/proj/assets/layout.lua "
-                "--resource-path=/proj/src "
-                f"--output=/proj/paper.docx /proj/{main_rel}"
-            )
+            res_docker = "/proj/src" + (f":/proj/src/{main_dir}" if main_dir else "")
+            docker_args = [
+                "--from=latex",
+                "--to=docx",
+                "--standalone",
+                "--number-sections",
+                "--wrap=auto",
+                "--reference-doc=/proj/assets/jcip-reference.docx",
+                "--citeproc",
+                "--csl=/proj/assets/gb7714-2015-numeric.csl",
+                "--metadata",
+                f"reference-section-title={ref_title}",
+                f"--bibliography=/proj/src/{bib_rel}",
+                "--lua-filter=/proj/assets/numbering.lua",
+                "--lua-filter=/proj/assets/layout.lua",
+                f"--resource-path={res_docker}",
+                "--output=/proj/paper.docx",
+                "--",
+                f"/proj/{main_rel}",
+            ]
             rc, out, err = pandoc_runner.run_pandoc_docker(
                 mount_dir=e_dir,
                 workdir="/proj/src",
-                cmd=cmd,
+                args=docker_args,
                 env_vars={
                     "PANDOC_NUMBERING_REPORT": f"/proj/{numbering_rel}",
                     "PANDOC_DOC_LANG": doc_lang,
@@ -280,6 +291,7 @@ def export_docx(store, pid: str) -> dict:
             # local：cwd 必须是 src/（\input 相对主文件目录解析）
             src_cwd = os.path.join(e_dir, "src")
             log_path = os.path.join(e_dir, "pandoc.log")
+            res_local = os.path.pathsep.join([".", main_dir] if main_dir else ["."])
             local_args = [
                 "--from=latex", "--to=docx", "--standalone", "--number-sections", "--wrap=auto",
                 "--reference-doc", os.path.join("..", "assets", "jcip-reference.docx"),
@@ -288,8 +300,10 @@ def export_docx(store, pid: str) -> dict:
                 "--bibliography", bib_rel,
                 "--lua-filter", os.path.join("..", "assets", "numbering.lua"),
                 "--lua-filter", os.path.join("..", "assets", "layout.lua"),
+                "--resource-path", res_local,
                 "--output", os.path.join("..", "paper.docx"),
-                os.path.basename(main_rel),
+                "--",
+                main_posix,
             ]
             lenv = pandoc_runner.clean_local_env(
                 {
@@ -297,7 +311,7 @@ def export_docx(store, pid: str) -> dict:
                     "PANDOC_DOC_LANG": doc_lang,
                     **layout_env,
                 },
-                inherit_all=True,
+                inherit_all=False,
             )
             rc, out, err = pandoc_runner.run_pandoc_local(
                 local_args,
@@ -309,7 +323,11 @@ def export_docx(store, pid: str) -> dict:
                 run_task_fn=task_runner.run_task,
             )
         elapsed_ms = round((time.perf_counter() - t0) * 1000)
-        pandoc_version = out.strip().splitlines()[0] if config.DOCX_EXPORT_RUNTIME == "docker" and out.strip() else ""
+        pandoc_version = (
+            out.strip().splitlines()[0]
+            if config.DOCX_EXPORT_RUNTIME == "docker" and out.strip().lower().startswith("pandoc")
+            else ""
+        )
         docx_path = os.path.join(e_dir, "paper.docx")
 
         numbering = None

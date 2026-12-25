@@ -18,6 +18,13 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("PATENT_PROJECTS_DIR", str(projects))
     monkeypatch.setenv("LO_PROFILE_DIR", str(tmp_path / "lo"))
     import importlib
+    import socket
+
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda host, port, *a, **kw: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("140.82.121.3", port or 443))],
+    )
 
     from app import config, main
     from app.domain import latex_build as latex_build_mod
@@ -62,7 +69,15 @@ def test_remote_validation_and_masking(client):
     c.put(f"/api/projects/{pid}/latex/git/remote",
           json={"url": "https://github.com/u/r2.git", "branch": "paper", "token": ""})
     row = json.load(open(os.path.join(str(_projects), pid, ".studio", "git-remote.json"), encoding="utf-8"))
-    assert row["token"] == "ghs_secret123" and row["url"].endswith("r2.git")
+    # P0-B4：同域切换仓库路径不得静默复用前任 PAT
+    assert row["token"] == "" and row["url"].endswith("r2.git")
+    # 同一完整仓库 URL（仅改分支/留空 token）仍保留原 PAT
+    c.put(f"/api/projects/{pid}/latex/git/remote",
+          json={"url": "https://github.com/u/r2.git", "branch": "main", "token": "ghs_r2"})
+    c.put(f"/api/projects/{pid}/latex/git/remote",
+          json={"url": "https://github.com/u/r2.git", "branch": "paper", "token": ""})
+    row = json.load(open(os.path.join(str(_projects), pid, ".studio", "git-remote.json"), encoding="utf-8"))
+    assert row["token"] == "ghs_r2" and row["url"].endswith("r2.git")
     # 解除
     assert c.delete(f"/api/projects/{pid}/latex/git/remote").json()["removed"] is True
     assert c.get(f"/api/projects/{pid}/latex/git").json()["remote"] is None

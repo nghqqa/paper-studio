@@ -53,13 +53,13 @@ async def _permissions(pid):
     return await access.get_settings(pid)
 
 
-async def _download_allowed(pid):
-    if not (await _permissions(pid)).get("allow_download", True):
-        raise ProjectError("此文档已关闭下载权限", 403)
+async def _download_allowed(pid, user=None, request: Request | None = None):
+    await auth.check_download_allowed(pid, user, request=request)
 
 
 @router.post("/api/projects/word/create", dependencies=[Depends(auth.require_login)])
 async def create(request: Request, body: CreateIn, user: auth.CurrentUser):
+    await auth.check_demo_project_quota(user, request.app.state.store)
     word.require_ready()
     title = body.title.strip() or "未命名论文"
     submission = {k: getattr(body, k) for k in ("venue", "field", "rank")}
@@ -181,32 +181,32 @@ async def renumber_citations(pid: str, request: Request, user: auth.CurrentUser,
 
 
 @router.get("/api/projects/{pid}/word/download")
-async def download(pid: str, request: Request):
+async def download(pid: str, request: Request, user: auth.CurrentUser = None):
     p = _project(request, pid)
-    await _download_allowed(pid)
+    await _download_allowed(pid, user, request)
     return FileResponse(word.document_path(p.dir), media_type=word.DOCX_MEDIA,
                         filename=p.title + ".docx")
 
 
 @router.get("/api/projects/{pid}/word/versions/{vid}/download")
-async def download_version(pid: str, vid: str, request: Request):
+async def download_version(pid: str, vid: str, request: Request, user: auth.CurrentUser = None):
     p = _project(request, pid)
-    await _download_allowed(pid)
+    await _download_allowed(pid, user, request)
     path = await asyncio.to_thread(word.version_path, p.dir, vid)
     return FileResponse(path, media_type=word.DOCX_MEDIA, filename=p.title + "-" + vid + ".docx")
 
 
 @router.post("/api/projects/{pid}/word/export/pdf")
-async def export_pdf(pid: str, request: Request):
+async def export_pdf(pid: str, request: Request, user: auth.CurrentUser = None):
     p = _project(request, pid)
-    await _download_allowed(pid)
+    await _download_allowed(pid, user, request)
     return await asyncio.to_thread(word.export_pdf, p)
 
 
 @router.get("/api/projects/{pid}/word/pdf/{filename}")
-async def pdf_file(pid: str, filename: str, request: Request):
+async def pdf_file(pid: str, filename: str, request: Request, user: auth.CurrentUser = None):
     p = _project(request, pid)
-    await _download_allowed(pid)
+    await _download_allowed(pid, user, request)
     if not re.fullmatch(r"[0-9a-f]{64}\.pdf", filename):
         raise ProjectError("PDF 文件名不合法", 400)
     path = os.path.join(p.dir, ".studio", "word", "exports", filename)
@@ -412,16 +412,18 @@ async def restore_word_version(pid: str, vid: str, request: Request,
 @router.get("/api/projects/{pid}/word/diff")
 async def diff_word_versions(pid: str, request: Request,
                              base_vid: str = Query(..., min_length=1, max_length=64),
-                             target_vid: str = Query(..., min_length=1, max_length=64)):
+                             target_vid: str = Query(..., min_length=1, max_length=64),
+                             user: auth.CurrentUser = None):
     p = _project(request, pid)
-    await _download_allowed(pid)
+    await _download_allowed(pid, user, request)
     return await asyncio.to_thread(word.diff_versions, p.dir, base_vid, target_vid)
 
 
 @router.post("/api/projects/{pid}/word/export-revision-kit")
 async def export_word_revision_kit(pid: str, request: Request,
-                                   body: WordRevisionKitIn | None = None):
-    await _download_allowed(pid)
+                                   body: WordRevisionKitIn | None = None,
+                                   user: auth.CurrentUser = None):
+    await _download_allowed(pid, user, request)
     p = _project(request, pid)
     b_vid = body.base_vid if body is not None else None
     t_vid = body.target_vid if body is not None else None

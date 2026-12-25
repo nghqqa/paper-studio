@@ -182,7 +182,19 @@ export async function handle<T>(r: Response, opts?: { expireOn401?: boolean }): 
     throw new ApiError(r.status, msg, detail)
   }
   if (r.status === 204) return undefined as T
-  return (await r.json()) as T
+  try {
+    return (await r.json()) as T
+  } catch (e) {
+    if (e instanceof SyntaxError) {
+      const ct = (r.headers.get('content-type') || '').toLowerCase()
+      const msg =
+        ct && !ct.includes('json')
+          ? tr('服务返回了非 JSON 响应，请稍后重试', 'Server returned a non-JSON response, please retry')
+          : tr('响应数据解析失败，请稍后重试', 'Failed to parse server response, please retry')
+      throw new ApiError(r.status, msg)
+    }
+    throw e
+  }
 }
 
 export const P = (id: string) => `/api/projects/${encodeURIComponent(id)}`

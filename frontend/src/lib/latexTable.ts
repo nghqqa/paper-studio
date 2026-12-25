@@ -85,11 +85,18 @@ export function escapeLatexCell(text: string): string {
   if (trimmed.length >= 2 && trimmed.startsWith('$') && trimmed.endsWith('$')) {
     return trimmed
   }
-  return trimmed
-    .replace(/\\/g, '\\textbackslash{}')
-    .replace(/([%&#_{}$])/g, '\\$1')
-    .replace(/~/g, '\\textasciitilde{}')
-    .replace(/\^/g, '\\textasciicircum{}')
+  return trimmed.replace(/[\\{}%&#_$~^]/g, (ch) => {
+    switch (ch) {
+      case '\\':
+        return '\\textbackslash{}'
+      case '~':
+        return '\\textasciitilde{}'
+      case '^':
+        return '\\textasciicircum{}'
+      default:
+        return `\\${ch}`
+    }
+  })
 }
 
 export interface ColumnRanks {
@@ -192,4 +199,277 @@ export function generateBooktabsLatex(opts: BooktabsOptions): string {
     `\\end{${env}}`,
   ]
   return lines.join('\n')
+}
+
+export interface ConvertedTableResult {
+  source: 'html' | 'tsv'
+  rows: number
+  cols: number
+  latex: string
+  packages: string[]
+}
+
+interface GridCell {
+  text: string
+  colspan: number
+  rowspan: number
+  isHeader: boolean
+  isOrigin: boolean
+  originRow: number
+  originCol: number
+}
+
+const LIKELY_LATEX_RE =
+  /\\(?:begin|end|toprule|midrule|bottomrule|multicolumn|multirow|caption|label|section|subsection|cite|ref|includegraphics|usepackage|documentclass)\b/
+
+function clampSpan(raw: string | null): number {
+  const n = Number.parseInt(raw ?? '1', 10)
+  return Number.isFinite(n) && n >= 1 ? Math.min(n, 50) : 1
+}
+
+function isNumericColumn(grid: (GridCell | undefined)[][], colIdx: number, headerRowCount: number): boolean {
+  let seen = 0
+  let numeric = 0
+  for (let r = headerRowCount; r < grid.length; r += 1) {
+    const cell = grid[r]?.[colIdx]
+    if (!cell || !cell.isOrigin || cell.colspan > 1) continue
+    const t = cell.text.trim()
+    if (!t || t === '-' || t === '—' || t === '--' || t === 'N/A' || t === 'n/a') continue
+    seen += 1
+    if (extractNumericValue(t) !== null) numeric += 1
+  }
+  return seen > 0 && numeric / seen >= 0.7
+}
+
+function buildBooktabsFromGrid(
+  grid: (GridCell | undefined)[][],
+  headerRowCount: number,
+  opts?: { caption?: string; label?: string },
+): { latex: string; rows: number; cols: number; packages: string[] } | null {
+  const numRows = grid.length
+  const numCols = grid.reduce((m, r) => Math.max(m, r.length), 0)
+  if (numRows < 2 || numCols < 2) return null
+
+  const colAligns = Array.from({ length: numCols }, (_, c) => (isNumericColumn(grid, c, headerRowCount) ? 'r' : 'l'))
+  const colSpec = colAligns.join('')
+  let usesMultirow = false
+
+  const rowLines: string[] = []
+  for (let r = 0; r < numRows; r += 1) {
+    const parts: string[] = []
+    const cmidrules: string[] = []
+    let c = 0
+    while (c < numCols) {
+      const cell = grid[r]?.[c]
+      if (!cell) {
+        parts.push('')
+        c += 1
+        continue
+      }
+      if (!cell.isOrigin) {
+        // 被同行 colspan 覆盖的槽位已在起始单元格中跳过；仅保留被上方 rowspan 覆盖的空位
+        if (cell.originRow < r) {
+          parts.push('')
+        }
+        c += 1
+        continue
+      }
+      const escaped = escapeLatexCell(cell.text)
+      let content = escaped
+      if (cell.rowspan > 1) {
+        usesMultirow = true
+        content = `\\multirow{${cell.rowspan}}{*}{${escaped}}`
+      }
+      if (cell.colspan > 1) {
+        const span = Math.min(cell.colspan, numCols - c)
+        const mcAlign = cell.isHeader ? 'c' : colAligns[c] ?? 'l'
+        content = `\\multicolumn{${span}}{${mcAlign}}{${content}}`
+        if (r < headerRowCount && r < headerRowCount - 1) {
+          cmidrules.push(`\\cmidrule(lr){${c + 1}-${c + span}}`)
+        }
+        parts.push(content)
+        c += span
+      } else {
+        parts.push(content)
+        c += 1
+      }
+    }
+    rowLines.push(`    ${parts.join(' & ')} \\\\`)
+    if (cmidrules.length > 0) {
+      rowLines.push(`    ${cmidrules.join(' ')}`)
+    }
+    if (r === headerRowCount - 1 && r < numRows - 1) {
+      rowLines.push('    \\midrule')
+    }
+  }
+
+  const caption = (opts?.caption ?? '').trim()
+  const label = (opts?.label ?? 'tab:pasted').trim()
+  const lines = [
+    '\\begin{table}[htbp]',
+    '  \\centering',
+    ...(caption ? [`  \\caption{${escapeLatexCell(caption)}}`] : []),
+    ...(label ? [`  \\label{${label}}`] : []),
+    `  \\begin{tabular}{${colSpec}}`,
+    '    \\toprule',
+    ...rowLines,
+    '    \\bottomrule',
+    '  \\end{tabular}',
+    '\\end{table}',
+  ]
+  const packages = usesMultirow ? ['booktabs', 'multirow'] : ['booktabs']
+  return { latex: lines.join('\n'), rows: numRows, cols: numCols, packages }
+}
+
+function collectDirectRows(table: Element): { tr: Element; inThead: boolean }[] {
+  const out: { tr: Element; inThead: boolean }[] = []
+  for (const child of Array.from(table.children)) {
+    const tag = child.tagName.toLowerCase()
+    if (tag === 'tr') {
+      out.push({ tr: child, inThead: false })
+    } else if (tag === 'thead' || tag === 'tbody' || tag === 'tfoot') {
+      for (const tr of Array.from(child.children)) {
+        if (tr.tagName.toLowerCase() === 'tr') {
+          out.push({ tr, inThead: tag === 'thead' })
+        }
+      }
+    }
+  }
+  return out
+}
+
+/**
+ * 将 HTML `<table>`（来自 Excel / Word / 网页剪贴板）纯本地转换为 LaTeX booktabs 三线表。
+ * 支持 colspan → \multicolumn、rowspan → \multirow、数字列右对齐 / 文本列左对齐及特殊字符转义。
+ */
+export function parseHtmlTableToBooktabs(
+  html: string,
+  opts?: { caption?: string; label?: string },
+): ConvertedTableResult | null {
+  if (!html || !/<table[\s>]/i.test(html) || typeof DOMParser === 'undefined') return null
+  const doc = new DOMParser().parseFromString(html, 'text/html')
+  const table = doc.querySelector('table')
+  if (!table) return null
+  const rowEntries = collectDirectRows(table)
+  if (rowEntries.length < 2) return null
+
+  const grid: (GridCell | undefined)[][] = []
+  let headerRowCount = 0
+
+  for (let r = 0; r < rowEntries.length; r += 1) {
+    const { tr, inThead } = rowEntries[r]!
+    if (!grid[r]) grid[r] = []
+    const cells = Array.from(tr.children).filter((el) => {
+      const t = el.tagName.toLowerCase()
+      return t === 'td' || t === 'th'
+    })
+    const allTh = cells.length > 0 && cells.every((c) => c.tagName.toLowerCase() === 'th')
+    const isHeaderRow = inThead || (r === headerRowCount && allTh)
+    if (isHeaderRow) headerRowCount = r + 1
+
+    let c = 0
+    for (const el of cells) {
+      while (grid[r]![c]) c += 1
+      const colspan = clampSpan(el.getAttribute('colspan'))
+      const rowspan = clampSpan(el.getAttribute('rowspan'))
+      const text = (el.textContent ?? '').replace(/\s+/g, ' ').trim()
+      for (let dr = 0; dr < rowspan; dr += 1) {
+        const rr = r + dr
+        if (!grid[rr]) grid[rr] = []
+        for (let dc = 0; dc < colspan; dc += 1) {
+          const cc = c + dc
+          grid[rr]![cc] = {
+            text,
+            colspan,
+            rowspan,
+            isHeader: isHeaderRow || el.tagName.toLowerCase() === 'th',
+            isOrigin: dr === 0 && dc === 0,
+            originRow: r,
+            originCol: c,
+          }
+        }
+      }
+      c += colspan
+    }
+  }
+
+  if (headerRowCount === 0) headerRowCount = 1
+  const built = buildBooktabsFromGrid(grid, headerRowCount, opts)
+  if (!built) return null
+  return { source: 'html', ...built }
+}
+
+/**
+ * 将剪贴板 TSV 文本（Excel / Sheets 纯文本多行制表符分隔）纯本地转换为 LaTeX booktabs 三线表。
+ * 自动忽略已有 LaTeX 源码或不足 2 行 × 2 列的片段。
+ */
+export function parseTsvToBooktabs(
+  plain: string,
+  opts?: { caption?: string; label?: string },
+): ConvertedTableResult | null {
+  if (!plain || !plain.includes('\t')) return null
+  if (LIKELY_LATEX_RE.test(plain)) return null
+  const lines = plain
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((l) => l.trimEnd())
+    .filter((l) => l.trim().length > 0)
+  if (lines.length < 2) return null
+  if (lines.some((l) => l.includes(' & ') && l.includes('\\\\'))) return null
+
+  const tabLines = lines.filter((l) => l.includes('\t'))
+  if (tabLines.length < 2) return null
+  const parsed = lines.map((line) => line.split('\t').map((cell) => cell.trim()))
+  const numCols = Math.max(...parsed.map((r) => r.length), 0)
+  if (numCols < 2) return null
+
+  const grid: GridCell[][] = parsed.map((row, r) =>
+    Array.from({ length: numCols }, (_, c) => ({
+      text: row[c] ?? '',
+      colspan: 1,
+      rowspan: 1,
+      isHeader: r === 0,
+      isOrigin: true,
+      originRow: r,
+      originCol: c,
+    })),
+  )
+  const built = buildBooktabsFromGrid(grid, 1, opts)
+  if (!built) return null
+  return { source: 'tsv', ...built }
+}
+
+/**
+ * 检测剪贴板中是否包含可直粘转 booktabs 的富表格（优先 HTML `<table>`，其次多行 TSV）。
+ */
+export function detectClipboardTable(html: string, plain: string): ConvertedTableResult | null {
+  const fromHtml = parseHtmlTableToBooktabs(html)
+  if (fromHtml) return fromHtml
+  return parseTsvToBooktabs(plain)
+}
+
+/**
+ * 在给定的 LaTeX 源码（通常为主文件 + 当前文件）中检测缺失的 `\usepackage{...}` 宏包。
+ */
+export function detectMissingLatexPackages(sources: string[], required: string[]): string[] {
+  if (required.length === 0) return []
+  const loaded = new Set<string>()
+  const pkgRe = /\\usepackage(?:\[[^\]]*\])?\{([^}]+)\}/g
+  for (const src of sources) {
+    if (!src) continue
+    const lines = src.split('\n')
+    for (const line of lines) {
+      if (/^\s*%/.test(line)) continue
+      const noComment = line.replace(/(^|[^\\])%.*/, '$1')
+      pkgRe.lastIndex = 0
+      let m: RegExpExecArray | null
+      while ((m = pkgRe.exec(noComment)) !== null) {
+        for (const item of m[1]!.split(',')) {
+          const name = item.trim()
+          if (name) loaded.add(name)
+        }
+      }
+    }
+  }
+  return Array.from(new Set(required.map((p) => p.trim()).filter((p) => p && !loaded.has(p))))
 }

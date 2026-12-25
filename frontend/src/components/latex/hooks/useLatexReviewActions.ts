@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react'
 import { latexApi, type LatexBuildInfo, type LatexBuildOutcome, type LatexDiagnostic } from '@/lib/api/latex'
-import { type FixVerification, paperProposalApi } from '@/lib/api/paperProposals'
+import { type FixVerification, paperProposalApi, type ProposalAction } from '@/lib/api/paperProposals'
 import { tr } from '@/lib/i18n'
 import type { SaveBuildController } from '../saveBuild'
 import { errText } from './useLatexSession'
@@ -55,7 +55,7 @@ export function useLatexReviewActions({
   )
 
   const proposeFixFromDiag = useCallback(
-    async (diag: LatexDiagnostic) => {
+    async (diag: LatexDiagnostic & { action?: ProposalAction; instruction?: string }) => {
       if (!canEdit) return
       const file = diag.file.replace(/^\.\//, '')
       try {
@@ -81,7 +81,8 @@ export function useLatexReviewActions({
             }
           }
         }
-        if (!lineText) {
+        const isInsert = !lineText && diag.action === 'writing'
+        if (!lineText && !isInsert) {
           setLoadErr(
             tr(
               '错误行附近没有可定位的文本——请手动选中相关代码后用「自定义修改」生成',
@@ -91,17 +92,27 @@ export function useLatexReviewActions({
           return
         }
         const s = ctrl.snapshot()
-        await paperProposalApi.generate(pid, {
-          mode: 'latex',
+        const resolvedAction: ProposalAction = isInsert ? 'writing' : (diag.action ?? 'custom')
+        const resolvedInstruction =
+          diag.instruction ||
+          tr(`修复这行 LaTeX 的问题：${diag.message.slice(0, 300)}`, `Fix this LaTeX issue: ${diag.message.slice(0, 300)}`)
+        onShowProposals()
+        const payload = {
+          mode: 'latex' as const,
           file,
           base_sha: s.savedSha || '0'.repeat(64),
-          original_text: lineText.slice(0, 300),
+          original_text: isInsert ? '' : lineText.slice(0, 300),
           context_before: `${pick(used - 2)}\n${pick(used - 1)}`,
           context_after: `${pick(used + 1)}\n${pick(used + 2)}`,
-          action: 'custom',
-          instruction: tr(`修复这行 LaTeX 的编译错误：${diag.message.slice(0, 300)}`, `Fix this LaTeX build error: ${diag.message.slice(0, 300)}`),
+          action: resolvedAction,
+          instruction: resolvedInstruction,
           error_context: { file, line: diag.line, message: diag.message },
-        })
+        }
+        if (typeof paperProposalApi.generateStream === 'function') {
+          await paperProposalApi.generateStream(pid, payload)
+        } else {
+          await paperProposalApi.generate(pid, payload)
+        }
         onShowProposals()
         setProposalTick((t) => t + 1)
       } catch (e) {

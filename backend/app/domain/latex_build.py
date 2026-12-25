@@ -33,6 +33,7 @@ from app.domain.projects import (
     LATEX_TEXT_EXTS,
     ProjectError,
     _is_latex_dir,
+    has_unsafe_path_chars,
 )
 
 BUILDS_DIR = os.path.join(".studio", "latex-builds")
@@ -89,13 +90,111 @@ def _is_source_rel(rel: str) -> bool:
 
 
 def _safe_rel(rel: str) -> str:
-    """路径安全：拒绝绝对路径、盘符、反斜杠、`..` 段、空段、首尾空白。"""
-    if not rel or rel != rel.strip() or "\\" in rel or ":" in rel:
+    """路径安全：拒绝绝对路径、盘符、反斜杠、`..` 段、空段、首尾空白、`-` 开头段及危险字符。"""
+    if not rel or rel != rel.strip() or "\\" in rel or ":" in rel or has_unsafe_path_chars(rel):
         raise ProjectError("非法文件路径", 400)
     parts = rel.split("/")
-    if any(p in ("", ".", "..") for p in parts):
-        raise ProjectError("非法文件路径（拒绝路径穿越）", 400)
+    if any(p in ("", ".", "..") or p.startswith("-") for p in parts):
+        raise ProjectError("非法文件路径（拒绝路径穿越或选项前缀）", 400)
     return "/".join(parts)
+
+
+def check_engine_allowed(eng: str) -> None:
+    """校验编译引擎白名单与 lualatex 安全开关。"""
+    if eng not in config.LATEX_ENGINES:
+        raise ProjectError(f"未知 LaTeX 引擎：{eng}（允许：{'、'.join(config.LATEX_ENGINES)}）", 422)
+    if eng == "lualatex" and not config.ALLOW_LUALATEX:
+        raise ProjectError(
+            "多租户安全边界下已禁用 lualatex 引擎（允许任意 Lua 文件 I/O）；请改用 xelatex，"
+            "或由管理员显式设置 PAPER_STUDIO_ALLOW_LUALATEX=on",
+            422,
+        )
+
+
+_TEX_SCAN_EXTS = (".tex", ".ltx", ".sty", ".cls")
+_TEX_INCLUDE_BRACED_RE = re.compile(
+    r"\\(input|include|verbatiminput|lstinputlisting|bibliography|addbibresource|includegraphics)"
+    r"(?![A-Za-z@])\s*\*?\s*(?:\[[^\]]*\]\s*)*\{([^}]*)\}"
+)
+_TEX_INPUT_UNBRACED_RE = re.compile(
+    r"\\(input|include|verbatiminput)(?![A-Za-z@])[^\S\n]+(?![{\[*])([^\s%{}]+)"
+)
+_TEX_OPENIN_RE = re.compile(
+    r"\\openin(?![A-Za-z@])[^\S\n]*(?:\\[A-Za-z@]+\s*=?\s*|\d+\s*=?\s*)(?:\{([^}]*)\}|([^\s%{}]+))"
+)
+_DRIVE_RE = re.compile(r"^[A-Za-z]:")
+
+
+def _strip_tex_comment(line: str) -> str:
+    """移除未转义的 % 行尾注释。"""
+    i = 0
+    while True:
+        idx = line.find("%", i)
+        if idx < 0:
+            return line
+        bs = 0
+        j = idx - 1
+        while j >= 0 and line[j] == "\\":
+            bs += 1
+            j -= 1
+        if bs % 2 == 0:
+            return line[:idx]
+        i = idx + 1
+
+
+def _is_unsafe_tex_path(raw: str) -> bool:
+    s = raw.strip().strip('"').strip("'")
+    if not s:
+        return False
+    if s.startswith(("/", "\\", "~", "|")) or _DRIVE_RE.match(s):
+        return True
+    return ".." in re.split(r"[/\\]+", s)
+
+
+def scan_tex_unsafe_includes(root_dir: str) -> None:
+    """静态扫描工程内 TeX 源码的越界/绝对路径包含指令，命中即抛 422 ProjectError。"""
+    for base, dirs, files in os.walk(root_dir):
+        dirs[:] = [d for d in dirs if d not in LATEX_SOURCE_EXCLUDE_DIRS and d != "reviews"]
+        for fn in files:
+            if not fn.lower().endswith(_TEX_SCAN_EXTS):
+                continue
+            full = os.path.join(base, fn)
+            if os.path.islink(full):
+                continue
+            rel = os.path.relpath(full, root_dir).replace(os.sep, "/")
+            try:
+                with open(full, encoding="utf-8", errors="replace") as f:
+                    text = "\n".join(_strip_tex_comment(ln) for ln in f)
+            except OSError:
+                continue
+            if "\\" not in text:
+                continue
+            for m in _TEX_INCLUDE_BRACED_RE.finditer(text):
+                cmd, arg = m.group(1), m.group(2)
+                items = arg.split(",") if cmd == "bibliography" else [arg]
+                for item in items:
+                    if _is_unsafe_tex_path(item):
+                        ln = text.count("\n", 0, m.start()) + 1
+                        raise ProjectError(
+                            f"检测到不安全的 TeX 文件引用（{rel}:{ln}）：\\{cmd} 禁止绝对路径或 .. 越界",
+                            422,
+                        )
+            for m in _TEX_INPUT_UNBRACED_RE.finditer(text):
+                cmd, arg = m.group(1), m.group(2)
+                if _is_unsafe_tex_path(arg):
+                    ln = text.count("\n", 0, m.start()) + 1
+                    raise ProjectError(
+                        f"检测到不安全的 TeX 文件引用（{rel}:{ln}）：\\{cmd} 禁止绝对路径或 .. 越界",
+                        422,
+                    )
+            for m in _TEX_OPENIN_RE.finditer(text):
+                arg = m.group(1) or m.group(2) or ""
+                if _is_unsafe_tex_path(arg):
+                    ln = text.count("\n", 0, m.start()) + 1
+                    raise ProjectError(
+                        f"检测到不安全的 TeX 文件引用（{rel}:{ln}）：\\openin 禁止绝对路径或 .. 越界",
+                        422,
+                    )
 
 
 def resolve_source_path(project, rel: str) -> str:
@@ -404,6 +503,11 @@ def _build_env(build_dir: str) -> dict[str, str]:
     # 其同目录的 cls/sty 不在 CWD 搜索路径上 → 递归搜索整个构建快照目录；
     # 尾随分隔符 = 追加默认路径，// = 递归子目录（kpathsea/MiKTeX 语义一致）
     env["TEXINPUTS"] = build_dir + "//" + os.pathsep
+    # TeX Live 沙箱加固：严格限制读写范围并彻底关闭 shell escape
+    env["openin_any"] = "p"
+    env["openout_any"] = "p"
+    env["shell_escape"] = "f"
+    env["shell_escape_commands"] = ""
     return env
 
 
@@ -426,11 +530,14 @@ def run_build(store, pid: str, engine: str | None = None) -> dict:
         project = store.get(pid)
         cfg = project.settings.get("latex") or {}
         eng = engine or cfg.get("engine") or "pdflatex"
-        if eng not in config.LATEX_ENGINES:
-            raise ProjectError(f"未知 LaTeX 引擎：{eng}（允许：{'、'.join(config.LATEX_ENGINES)}）", 422)
-        main = str(cfg.get("main") or "")
+        check_engine_allowed(eng)
+        raw_main = str(cfg.get("main") or "")
+        try:
+            main = _safe_rel(raw_main)
+        except ProjectError as e:
+            raise ProjectError(str(e), 422) from e
         src_root = source_root(project)
-        if not main or not os.path.isfile(os.path.join(src_root, main)):
+        if not os.path.isfile(os.path.join(src_root, main)):
             raise ProjectError(f"主文件不存在：{main}", 422)
 
         # 编译前快照（防丢稿）：编译过的状态必在版本历史里；git 缺失静默跳过。
@@ -456,6 +563,11 @@ def run_build(store, pid: str, engine: str | None = None) -> dict:
             dst = os.path.join(build_dir, rel)
             os.makedirs(os.path.dirname(dst) or build_dir, exist_ok=True)
             shutil.copy2(os.path.join(src_root, rel), dst)
+        try:
+            scan_tex_unsafe_includes(build_dir)
+        except ProjectError:
+            shutil.rmtree(build_dir, ignore_errors=True)
+            raise
 
         manifest = {
             "build_id": build_id,
@@ -473,6 +585,9 @@ def run_build(store, pid: str, engine: str | None = None) -> dict:
         _write_manifest(build_dir, manifest)
 
         stem = os.path.splitext(main)[0]
+        # TeX Live latexmk 不支持 `--` 选项终止符（报 unknown option 退出码 10）；
+        # 强制加 `./` 前缀配合 `_safe_rel` 拒绝 `-` 开头段，确保不会被解析为选项。
+        main_arg = f"./{main}"
         cmd = [
             config.LATEX_LATEXMK,
             f"-{eng}",
@@ -483,7 +598,7 @@ def run_build(store, pid: str, engine: str | None = None) -> dict:
             "-halt-on-error",
             "-file-line-error",
             "-no-shell-escape",
-            main,
+            main_arg,
         ]
         t0 = time.perf_counter()
         log_path = os.path.join(build_dir, "build.log")

@@ -18,6 +18,7 @@ import { csvDateStamp, downloadCsv, toCsv } from '@/lib/csv'
 import { downloadFile } from '@/lib/download'
 import { coreApi } from '@/lib/api/core'
 import { latexApi } from '@/lib/api/latex'
+import { lifecycleApi } from '@/lib/api/lifecycle'
 import { wordApi } from '@/lib/api/word'
 import { fmtRelative, fmtRelativeWords, fmtFull } from '@/lib/format'
 import { projectHash } from '@/lib/hash'
@@ -133,7 +134,11 @@ export function PaperDashboard() {
   // 密度联动（C2）：首次使用（从未写过本地偏好）时继承全局密度；已有本地偏好则本地优先。
   // 「紧凑」按钮双向写（本地 + 全局），账号页改密度经 effect 镜像回本地，两处始终一致。
   const [prefs, setPrefs] = useState(() => {
-    if (localStorage.getItem(PREFS_KEY) === null) return { ...readPreferences(), compact: useStudio.getState().density === 'compact' }
+    try {
+      if (localStorage.getItem(PREFS_KEY) === null) return { ...readPreferences(), compact: useStudio.getState().density === 'compact' }
+    } catch {
+      return { ...readPreferences(), compact: useStudio.getState().density === 'compact' }
+    }
     return readPreferences()
   })
   const [selected, setSelected] = useState<string[]>([])
@@ -209,6 +214,7 @@ export function PaperDashboard() {
   }), sort, locale), [base, query, format, stage, tag, owner, quick, sort, authOff, locale])
   const selectedRows = rows.filter((r) => selected.includes(r.id))
   const writable = (p: ProjectSummary) => authOff || ['owner', 'editor', 'agent'].includes(p.my_role ?? '')
+  const canPermanentDelete = (p: ProjectSummary) => authOff || Boolean(user?.is_superuser) || p.my_role === 'owner'
   const hasFilters = !!(query || format !== 'all' || stage !== 'all' || tag || owner || quick)
   const columns = COLUMNS.filter((c) => prefs.columns[c.id])
   function clearFilters() { setQuery(''); setFormat('all'); setStage('all'); setTag(''); setOwner(''); setQuick(''); setSelected([]) }
@@ -248,9 +254,16 @@ export function PaperDashboard() {
     if (busy || !selectedRows.length || selectedRows.some((r) => !writable(r))) return
     setBusy(true)
     try {
-      const completed: string[] = []
-      for (const row of selectedRows) if (await setListState(row.id, 'trashed')) completed.push(row.id)
+      const res = await lifecycleApi.bulk({ pids: selectedRows.map((r) => r.id), action: 'list_state', state: 'trashed' })
+      const completed = res.results.filter((x) => x.ok).map((x) => x.pid)
+      const failed = res.results.filter((x) => !x.ok)
+      await load()
       setSelected((ids) => ids.filter((id) => !completed.includes(id)))
+      if (failed.length > 0) {
+        useStudio.getState().toast(tr(`${failed.length} 个项目移入回收站失败`, `${failed.length} projects failed to move to trash`), 'error')
+      }
+    } catch (e) {
+      useStudio.getState().toast(e instanceof Error ? e.message : String(e), 'error')
     } finally { setBusy(false) }
   }
 
@@ -259,9 +272,16 @@ export function PaperDashboard() {
     setBusy(true)
     try {
       const target = scope === 'archived' || scope === 'trash' ? 'active' : 'archived'
-      const completed: string[] = []
-      for (const row of selectedRows) if (await setListState(row.id, target)) completed.push(row.id)
+      const res = await lifecycleApi.bulk({ pids: selectedRows.map((r) => r.id), action: 'list_state', state: target })
+      const completed = res.results.filter((x) => x.ok).map((x) => x.pid)
+      const failed = res.results.filter((x) => !x.ok)
+      await load()
       setSelected((ids) => ids.filter((id) => !completed.includes(id)))
+      if (failed.length > 0) {
+        useStudio.getState().toast(tr(`${failed.length} 个项目状态更新失败`, `${failed.length} projects failed to update`), 'error')
+      }
+    } catch (e) {
+      useStudio.getState().toast(e instanceof Error ? e.message : String(e), 'error')
     } finally { setBusy(false) }
   }
   async function downloadRow(row: ProjectSummary) {
@@ -344,7 +364,7 @@ export function PaperDashboard() {
       {(scope === 'archived' || scope === 'trash') && <button disabled={!writable(row)} onClick={() => void setListState(row.id, scope === 'trash' ? 'active' : 'active')} aria-label={tr(`恢复 ${row.title}`, `Restore ${row.title}`)} title={scope === 'trash' ? tr('恢复到项目列表', 'Restore to Papers') : tr('取消归档', 'Unarchive')}><FolderOpen aria-hidden /></button>}
       {scope !== 'trash' && state === 'active' && <button disabled={!writable(row)} onClick={() => void setListState(row.id, 'trashed')} aria-label={tr(`移到回收站 ${row.title}`, `Move ${row.title} to Trash`)} title={tr('移到回收站', 'Move to Trash')}><Trash2 aria-hidden /></button>}
       {scope === 'archived' && <button disabled={!writable(row)} onClick={() => void setListState(row.id, 'trashed')} aria-label={tr(`移入回收站 ${row.title}`, `Move ${row.title} to Trash`)} title={tr('移入回收站', 'Move to Trash')}><Trash2 aria-hidden /></button>}
-      {scope === 'trash' && <button disabled={busy} onClick={() => { if (confirm(tr(`确认永久删除「${row.title || row.id}」？此操作不可恢复。`, `Permanently delete "${row.title || row.id}"? This cannot be undone.`))) void deleteProject(row.id) }} aria-label={tr(`永久删除 ${row.title}`, `Permanently delete ${row.title}`)} title={tr('永久删除', 'Delete Permanently')}><Trash2 aria-hidden /></button>}
+      {scope === 'trash' && canPermanentDelete(row) && <button disabled={busy} onClick={() => { if (confirm(tr(`确认永久删除「${row.title || row.id}」？此操作不可恢复。`, `Permanently delete "${row.title || row.id}"? This cannot be undone.`))) void deleteProject(row.id) }} aria-label={tr(`永久删除 ${row.title}`, `Permanently delete ${row.title}`)} title={tr('永久删除', 'Delete Permanently')}><Trash2 aria-hidden /></button>}
       <RowActions row={row} canEdit={writable(row)} iconStates />
     </div>
   }
@@ -431,12 +451,12 @@ export function PaperDashboard() {
             <div className="paper-toolbar-end"><select className="paper-mobile-scope" aria-label={tr('项目范围', 'Project scope')} value={scope} onChange={(e) => showScope(e.target.value as DashScope)}>{SCOPES.map(({ id, zh, en }) => <option key={id} value={id}>{tr(zh, en)}</option>)}</select>{view === 'list' && <><Popover><PopoverTrigger><button className="paper-tool"><Columns3 aria-hidden />{tr('列', 'Columns')}</button></PopoverTrigger><PopoverContent align="end" className="w-48" aria-label={tr('显示的列', 'Visible columns')}>{COLUMNS.map((c) => <label className="paper-column-option" key={c.id}><Checkbox checked={prefs.columns[c.id]} onCheckedChange={(on) => setPrefs({ ...prefs, columns: { ...prefs.columns, [c.id]: on } })} />{tr(c.zh, c.en)}</label>)}</PopoverContent></Popover><button className="paper-tool paper-density" aria-pressed={prefs.compact} onClick={() => { const compact = !prefs.compact; setPrefs({ ...prefs, compact }); setDensity(compact ? 'compact' : 'comfortable') }}><Rows3 aria-hidden />{tr('紧凑', 'Compact')}</button></>}<button className="paper-tool paper-export" disabled={!rows.length} onClick={exportRows}><Download aria-hidden />{tr('导出清单', 'Export CSV')}</button></div>
           </div>
           {selectedRows.length > 0 && <div className="paper-bulk" role="toolbar" aria-label={tr('批量操作', 'Bulk actions')}><strong>{tr(`已选 ${selectedRows.length} 篇`, `${selectedRows.length} selected`)}</strong><button disabled={busy || selectedRows.some((r) => !writable(r))} onClick={() => void archiveSelected()}><Archive aria-hidden />{scope === 'archived' ? tr('取消归档', 'Unarchive') : scope === 'trash' ? tr('恢复项目', 'Restore') : tr('归档', 'Archive')}</button><button onClick={exportRows}><Download aria-hidden />{tr('导出所选清单', 'Export Selected')}</button>{scope === 'archived' && <button disabled={busy || selectedRows.some((r) => !writable(r))} onClick={() => void trashSelected()}><Trash2 aria-hidden />{tr('移入回收站', 'Move to Trash')}</button>}
-{scope === 'trash' && <button disabled={busy} onClick={() => { if (confirm(tr(`确认永久删除所选 ${selectedRows.length} 篇论文？此操作不可恢复。`, `Permanently delete ${selectedRows.length} selected papers? This cannot be undone.`))) void deleteSelected() }}><Trash2 aria-hidden />{tr('永久删除', 'Delete Permanently')}</button>}<button aria-label={tr('取消选择', 'Clear selection')} onClick={() => setSelected([])}><X aria-hidden /></button></div>}
+{scope === 'trash' && selectedRows.every(canPermanentDelete) && <button disabled={busy} onClick={() => { if (confirm(tr(`确认永久删除所选 ${selectedRows.length} 篇论文？此操作不可恢复。`, `Permanently delete ${selectedRows.length} selected papers? This cannot be undone.`))) void deleteSelected() }}><Trash2 aria-hidden />{tr('永久删除', 'Delete Permanently')}</button>}<button aria-label={tr('取消选择', 'Clear selection')} onClick={() => setSelected([])}><X aria-hidden /></button></div>}
           {error && rows.length > 0 && <p role="alert" className="paper-list-error">{tr(`列表刷新失败：${error}`, `Failed to refresh list: ${error}`)}<button onClick={() => void load()}>{tr('重试', 'Retry')}</button></p>}
           <div className="paper-content">
             {rows.length > 0 && view === 'list' && <div className="paper-table-wrap"><table className="paper-project-table" aria-label={title}><thead><tr><th className="paper-select-cell"><Checkbox aria-label={tr('选择当前列表全部项目', 'Select all visible papers')} checked={selectedRows.length === rows.length ? true : selectedRows.length ? 'indeterminate' : false} onCheckedChange={(on) => setSelected(on ? rows.map((r) => r.id) : [])} /></th><th className="paper-title-cell">{tr('论文名称', 'Title')}</th>{columns.map((c) => <th key={c.id} data-column={c.id}>{c.id === 'modified' ? <button onClick={() => setSort(sort === 'oldest' ? 'recent' : 'oldest')} aria-label={sort === 'oldest' ? tr('按最近修改排序', 'Sort by newest') : tr('按最早修改排序', 'Sort by oldest')}>{tr(c.zh, c.en)}<ArrowDownUp aria-hidden /></button> : tr(c.zh, c.en)}</th>)}<th className="paper-actions-cell">{tr('操作', 'Actions')}</th></tr></thead>{groupPaperRows(rows, group, locale).map(([label, members]) => <tbody key={label}>{label && <tr className="paper-group-row"><th colSpan={columns.length + 3} scope="rowgroup"><ChevronDown aria-hidden />{label}<span>{members.length}</span></th></tr>}{members.map((row) => <tr key={row.id} data-testid={`paper-project-${row.id}`} data-selected={selected.includes(row.id) || undefined}><td className="paper-select-cell"><Checkbox aria-label={tr(`选择 ${row.title}`, `Select ${row.title}`)} checked={selected.includes(row.id)} onCheckedChange={() => toggleSelected(row.id)} /></td><td className="paper-title-cell"><a href={`#${projectHash(row.id)}`} className="paper-project-title"><span className="paper-file-tile" aria-hidden><FileText /></span><span className="paper-title-stack"><strong title={row.title}>{row.title || row.id}</strong><Format row={row} /></span></a></td>{columns.map((c) => <td key={c.id} data-column={c.id}>{cell(row, c.id)}</td>)}<td className="paper-actions-cell">{rowActions(row)}</td></tr>)}</tbody>)}</table></div>}
             {rows.length > 0 && view === 'board' && <div className="paper-board" aria-label={tr('论文阶段看板', 'Paper stage board')}>{PAPER_STAGES.filter((s) => dragProjectId !== null || rows.some((r) => paperStage(r) === s.id)).map((s) => <section key={s.id} className={cn('paper-board-column', dragOverStage === s.id && 'is-drop-target')} data-stage={s.id} aria-label={stageLabel(s.id, locale)} onDragOver={(e) => { if (!dragProjectId) return; e.preventDefault(); if (dragOverStage !== s.id) setDragOverStage(s.id) }} onDragLeave={() => setDragOverStage((v) => (v === s.id ? null : v))} onDrop={(e) => { e.preventDefault(); const droppedPid = dragProjectId || e.dataTransfer?.getData('text/plain') || ''; setDragProjectId(null); setDragOverStage(null); const row = rows.find((r) => r.id === droppedPid); if (row) void moveBoardStage(row, s.id) }}><h2><span className="paper-stage" data-stage={s.id}>{stageLabel(s.id, locale)}</span><span>{rows.filter((r) => paperStage(r) === s.id).length}</span></h2>{rows.filter((r) => paperStage(r) === s.id).map((row) => <article className={cn('paper-board-card', dragProjectId === row.id && 'is-dragging')} key={row.id} draggable={writable(row) && stageSavingId !== row.id} onDragStart={(e) => { if (!writable(row)) return; e.dataTransfer?.setData('text/plain', row.id); if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'; setDragProjectId(row.id) }} onDragEnd={() => { setDragProjectId(null); setDragOverStage(null) }} data-testid={`paper-project-${row.id}`}><div><Format row={row} />{rowActions(row)}</div><a href={`#${projectHash(row.id)}`}><strong>{row.title || row.id}</strong></a><p>{row.submission?.venue || tr('尚未设置投稿目标', 'No venue set')}</p><footer><span><UserRound aria-hidden />{paperOwner(row, authOff, locale)}</span><span>{row.submission?.deadline || fmtRelative(row.mtime * 1000, Date.now(), locale)}</span></footer></article>)}</section>)}</div>}
-            {!rows.length && <div className="paper-empty" role="status">{loading ? <><Loader2 className="animate-spin" />{tr('正在加载项目…', 'Loading papers…')}</> : error ? <><h2>{tr('项目加载失败', 'Failed to load papers')}</h2><p>{error}</p><Button variant="outline" onClick={() => void load()}>{tr('重试', 'Retry')}</Button></> : <><img src="/paper-empty-art.png" alt="" width="160" height="128" loading="lazy" /><h2>{hasFilters ? tr('没有符合条件的论文', 'No matching papers') : scope === 'trash' ? tr('回收站是空的', 'Trash is empty') : scope === 'archived' ? tr('还没有归档项目', 'No archived papers') : t('dash.empty_title')}</h2><p>{hasFilters ? tr('调整关键词或筛选条件，继续寻找你的论文。', 'Try adjusting your search or filters to find papers.') : tr('选择期刊模板、导入 Word / LaTeX 工程，或一键加载全功能演示论文。', 'Pick a journal template, import a Word / LaTeX project, or load a full-featured demo paper.')}</p>{hasFilters ? <button className="paper-secondary" onClick={clearFilters}>{tr('清除筛选', 'Clear filters')}</button> : scope === 'all' && <div className="flex flex-wrap items-center justify-center gap-2"><button className="paper-primary" onClick={() => openDialog('create')}><Plus aria-hidden />{t('dash.new_project')}</button><button className="paper-secondary" disabled={busy} data-testid="paper-create-showcase" onClick={async () => { try { const p = await latexApi.createShowcaseDemo(); useStudio.getState().toast(tr('已创建全功能演示论文', 'Created full-featured demo paper'), 'success'); window.location.assign(`#${projectHash(p.id)}`) } catch (e) { useStudio.getState().toast((e as Error).message || tr('创建演示论文失败', 'Failed to create demo paper'), 'error') } }}><Sparkles aria-hidden />{tr('加载演示论文', 'Load Demo Paper')}</button></div>}</>}</div>}
+            {!rows.length && <div className="paper-empty" role="status">{loading ? <><Loader2 className="animate-spin" />{tr('正在加载项目…', 'Loading papers…')}</> : error ? <><h2>{tr('项目加载失败', 'Failed to load papers')}</h2><p>{error}</p><Button variant="outline" onClick={() => void load()}>{tr('重试', 'Retry')}</Button></> : <><img src="/paper-empty-art.png" alt="" width="160" height="128" loading="lazy" /><h2>{hasFilters ? tr('没有符合条件的论文', 'No matching papers') : scope === 'trash' ? tr('回收站是空的', 'Trash is empty') : scope === 'archived' ? tr('还没有归档项目', 'No archived papers') : t('dash.empty_title')}</h2><p>{hasFilters ? tr('调整关键词或筛选条件，继续寻找你的论文。', 'Try adjusting your search or filters to find papers.') : tr('选择期刊模板、导入 Word / LaTeX 工程，或一键加载全功能演示论文。', 'Pick a journal template, import a Word / LaTeX project, or load a full-featured demo paper.')}</p>{hasFilters ? <button className="paper-secondary" onClick={clearFilters}>{tr('清除筛选', 'Clear filters')}</button> : scope === 'all' && <div className="flex flex-wrap items-center justify-center gap-2"><button className="paper-primary" onClick={() => openDialog('create')}><Plus aria-hidden />{t('dash.new_project')}</button><button className="paper-secondary" disabled={busy} data-testid="paper-create-showcase" onClick={async () => { if (busy) return; setBusy(true); try { const p = await latexApi.createShowcaseDemo(); useStudio.getState().toast(tr('已创建全功能演示论文', 'Created full-featured demo paper'), 'success'); window.location.assign(`#${projectHash(p.id)}`) } catch (e) { useStudio.getState().toast((e as Error).message || tr('创建演示论文失败', 'Failed to create demo paper'), 'error') } finally { setBusy(false) } }}><Sparkles aria-hidden />{tr('加载演示论文', 'Load Demo Paper')}</button></div>}</>}</div>}
           </div>
           <footer className="paper-list-footer"><span>{loading ? tr('正在刷新…', 'Refreshing…') : tr(`显示 ${rows.length} / ${base.length} 篇论文`, `Showing ${rows.length} of ${base.length} ${base.length === 1 ? 'paper' : 'papers'}`)}</span><span>{view === 'board' ? tr('在项目信息中设置写作阶段', 'Set writing stage in Paper Info') : tr('点击论文名称继续写作', 'Click a paper title to continue writing')}</span></footer>
             </>

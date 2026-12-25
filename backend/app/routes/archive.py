@@ -14,20 +14,10 @@ from app.errors import kind_error
 router = APIRouter(tags=["archive"])
 
 
-async def _export_allowed(pid: str) -> bool:
-    if not config.AUTH_ON:
-        return True
-    from app.auth import access
-
-    s = await access.get_settings(pid)
-    return bool(s.get("allow_download", True))
-
-
 @router.get("/api/projects/{pid}/archive/export")
-async def export_archive(pid: str, request: Request):
+async def export_archive(pid: str, request: Request, user: auth.CurrentUser = None):
     project = request.app.state.store.get(pid)
-    if not await _export_allowed(pid):
-        raise kind_error("forbidden", "当前项目协作设置禁止下载源文件与整档")
+    await auth.check_download_allowed(pid, user, request=request)
     payload, encoded_name = await asyncio.to_thread(project_archive.export_project_archive, project)
     return Response(
         payload,
@@ -45,6 +35,7 @@ async def import_archive(
 ):
     if file is None:
         raise kind_error("validation", "请上传 .zip 项目归档文件", detail="file")
+    await auth.check_demo_project_quota(user, request.app.state.store)
     max_bytes = config.IMPORT_MAX_UPLOAD_MB * 1024 * 1024
     raw = await file.read(max_bytes + 1)
     proj, restored = await asyncio.to_thread(

@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { LibraryPanel } from '@/components/paper/LibraryPanel'
 import { ProposalPanel } from '@/components/paper/ProposalPanel'
+import { PanelErrorBoundary } from '@/components/ui/error-boundary'
 import type { AnchorLike, ApplyOutcome } from '@/components/paper/proposalApply'
-import type { FixVerification } from '@/lib/api/paperProposals'
+import type { FixVerification, PaperProposal } from '@/lib/api/paperProposals'
 import { useI18n } from '@/lib/i18n'
 import { CommentsSidebar } from '../CommentsSidebar'
 import { RebuttalPanel } from '../../rebuttal/RebuttalPanel'
@@ -23,6 +24,8 @@ export function LatexRightSidebar({
   cursorLine,
   reloadTick,
   proposalTick,
+  highlightCommentId,
+  onHighlightDone,
   onClose,
   onOpenFile,
   onJump,
@@ -36,6 +39,10 @@ export function LatexRightSidebar({
   applyFileProposal,
   revertFileProposal,
   locateProposal,
+  onFocusProposal,
+  onProposalsChange,
+  onFixLatestError,
+  hasBuildError,
   verifyProposalFix,
 }: {
   pid: string
@@ -48,6 +55,8 @@ export function LatexRightSidebar({
   cursorLine: number | null
   reloadTick: number
   proposalTick: number
+  highlightCommentId?: string | null
+  onHighlightDone?: () => void
   onClose?: () => void
   onOpenFile: (file: string) => Promise<unknown>
   onJump: (file: string, line: number | null) => void
@@ -61,6 +70,10 @@ export function LatexRightSidebar({
   applyFileProposal?: (anchor: AnchorLike, suggested: string) => Promise<ApplyOutcome>
   revertFileProposal?: (anchor: AnchorLike, appliedText: string) => Promise<ApplyOutcome>
   locateProposal: (anchor: AnchorLike & { file: string }) => void
+  onFocusProposal?: (proposal: PaperProposal) => void
+  onProposalsChange?: (proposals: PaperProposal[]) => void
+  onFixLatestError?: () => void
+  hasBuildError?: boolean
   verifyProposalFix?: (proposalId: string) => Promise<FixVerification>
 }) {
   const { tr } = useI18n()
@@ -147,54 +160,68 @@ export function LatexRightSidebar({
           </div>
         )}
       {sideTab === 'comments' && (
-        <CommentsSidebar
-          pid={pid}
-          activePath={active}
-          savedSha={savedSha}
-          dirty={dirty}
-          currentLine={cursorLine}
-          canEdit={canEdit}
-          reloadSignal={reloadTick}
-          onJump={jumpAcrossFiles}
-          onJumpPage={onJumpPage}
-        />
+        <PanelErrorBoundary key="comments" label={tr('批注', 'Comments')} onClose={onClose}>
+          <CommentsSidebar
+            pid={pid}
+            activePath={active}
+            savedSha={savedSha}
+            dirty={dirty}
+            currentLine={cursorLine}
+            canEdit={canEdit}
+            reloadSignal={reloadTick}
+            highlightCommentId={highlightCommentId}
+            onHighlightDone={onHighlightDone}
+            onJump={jumpAcrossFiles}
+            onJumpPage={onJumpPage}
+          />
+        </PanelErrorBoundary>
       )}
       {sideTab === 'library' && (
-        <LibraryPanel
-          pid={pid}
-          canEdit={canEdit}
-          activePath={active}
-          onInsertCitations={onInsertCitations}
-          onLibraryChanged={onLibraryChanged}
-        />
+        <PanelErrorBoundary key="library" label={tr('文献', 'References')} onClose={onClose}>
+          <LibraryPanel
+            pid={pid}
+            canEdit={canEdit}
+            activePath={active}
+            onInsertCitations={onInsertCitations}
+            onLibraryChanged={onLibraryChanged}
+          />
+        </PanelErrorBoundary>
       )}
-        {sideTab === 'proposals' && (
-        <ProposalPanel
-          pid={pid}
-          canEdit={canEdit}
-          activePath={active}
-          dirty={dirty}
-          saving={saving}
-          getSelection={getSelection}
-          selectionChars={selectionChars}
-          applyProposal={applyProposal}
-          revertProposal={revertProposal}
-          applyFileProposal={applyFileProposal}
-          revertFileProposal={revertFileProposal}
-          onOpenFile={onOpenFile}
-          locateProposal={locateProposal}
-          reloadSignal={proposalTick}
-          verifyFix={verifyProposalFix}
-        />
+      {sideTab === 'proposals' && (
+        <PanelErrorBoundary key="proposals" label={tr('AI 提案', 'AI Proposals')} onClose={onClose}>
+          <ProposalPanel
+            pid={pid}
+            canEdit={canEdit}
+            activePath={active}
+            dirty={dirty}
+            saving={saving}
+            getSelection={getSelection}
+            selectionChars={selectionChars}
+            applyProposal={applyProposal}
+            revertProposal={revertProposal}
+            applyFileProposal={applyFileProposal}
+            revertFileProposal={revertFileProposal}
+            onOpenFile={onOpenFile}
+            locateProposal={locateProposal}
+            onFocusProposal={onFocusProposal}
+            onProposalsChange={onProposalsChange}
+            onFixLatestError={onFixLatestError}
+            hasBuildError={hasBuildError}
+            reloadSignal={proposalTick}
+            verifyFix={verifyProposalFix}
+          />
+        </PanelErrorBoundary>
       )}
       {sideTab === 'rebuttal' && (
-        <RebuttalPanel
-          pid={pid}
-          canEdit={canEdit}
-          activeFile={active}
-          cursorLine={cursorLine}
-          onJump={jumpAcrossFiles}
-        />
+        <PanelErrorBoundary key="rebuttal" label={tr('审稿回复信', 'Rebuttal')} onClose={onClose}>
+          <RebuttalPanel
+            pid={pid}
+            canEdit={canEdit}
+            activeFile={active}
+            cursorLine={cursorLine}
+            onJump={jumpAcrossFiles}
+          />
+        </PanelErrorBoundary>
       )}
       </aside>
     </div>

@@ -213,8 +213,17 @@ async def oidc_callback(
                 raise HTTPException(403, error_detail("forbidden", f"仅允许域名：{', '.join(policy.allowed_domains)}"))
             mgr = UserManager(SQLAlchemyUserDatabase(session, User))
             async with first_user_lock:
-                total = await session.scalar(select(func.count()).select_from(User))
-                is_first = (total or 0) == 0
+                is_first = False
+                if email != config.DEMO_USER_EMAIL:
+                    real_count = await session.scalar(
+                        select(func.count()).select_from(User).where(User.email != config.DEMO_USER_EMAIL)
+                    )
+                    admin_count = await session.scalar(
+                        select(func.count())
+                        .select_from(User)
+                        .where(User.is_superuser.is_(True), User.email != config.DEMO_USER_EMAIL)
+                    )
+                    is_first = (real_count or 0) == 0 and (admin_count or 0) == 0
                 user = User(
                     email=email,
                     hashed_password=mgr.password_helper.hash(secrets.token_urlsafe(32)),

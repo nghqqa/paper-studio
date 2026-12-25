@@ -3,8 +3,9 @@ import { Document, Page } from 'react-pdf'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import { pdfDocumentOptions } from '@/lib/pdfjs'
 import 'react-pdf/dist/Page/TextLayer.css'
-import { CircleAlert, FileText } from 'lucide-react'
+import { CircleAlert, FileText, RefreshCw } from 'lucide-react'
 import { Alert } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
 import { Skeleton } from '@/components/ui/skeleton'
 import { A4_RATIO, A4_WIDTH_PX } from '@/components/pdf/pdfZoom'
@@ -38,6 +39,9 @@ export function ClientPdfView({ url, ready, className, onPage }: Props) {
   const [box, setBox] = useState(600)
   const [loaded, setLoaded] = useState<{ url: string; data: Uint8Array | null } | null>(null)
   const [numPages, setNumPages] = useState(0)
+  const [pageRatios, setPageRatios] = useState<Record<number, number>>({})
+  const [defaultRatio, setDefaultRatio] = useState(A4_RATIO)
+  const [retryTick, setRetryTick] = useState(0)
   const [renderFailed, setRenderFailed] = useState<string | null>(null)
   const data = loaded?.url === url ? loaded.data : null
   const file = useMemo(() => (data ? { data } : null), [data])
@@ -46,8 +50,21 @@ export function ClientPdfView({ url, ready, className, onPage }: Props) {
   const [current, setCurrent] = useState(1)
 
   const pageWidth = Math.max(MIN_PAGE_WIDTH, Math.min(MAX_PAGE_WIDTH, box))
-  const pageHeight = Math.round(pageWidth * A4_RATIO)
-  const stride = pageHeight + GAP
+  const getPageHeight = useCallback(
+    (n: number) => Math.round(pageWidth * (pageRatios[n] ?? defaultRatio)),
+    [pageWidth, pageRatios, defaultRatio],
+  )
+  const pageTops = useMemo(() => {
+    const tops: number[] = []
+    let y = 0
+    const count = Math.max(1, numPages)
+    for (let i = 1; i <= count; i += 1) {
+      tops.push(y)
+      y += getPageHeight(i) + GAP
+    }
+    return tops
+  }, [numPages, getPageHeight])
+  const defaultPageHeight = Math.round(pageWidth * defaultRatio)
 
   useEffect(() => {
     const el = scroller.current
@@ -67,26 +84,43 @@ export function ClientPdfView({ url, ready, className, onPage }: Props) {
         const res = await fetch(url, { signal: withFetchTimeout(ctrl.signal), cache: 'no-store' })
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
         const data = new Uint8Array(await res.arrayBuffer())
-        if (!ctrl.signal.aborted) setLoaded({ url, data })
+        if (!ctrl.signal.aborted) {
+          setRenderFailed(null)
+          setLoaded({ url, data })
+        }
       } catch {
         if (!ctrl.signal.aborted) setLoaded({ url, data: null })
       }
     })()
     return () => ctrl.abort()
-  }, [url, ready])
+  }, [url, ready, retryTick])
 
   const updateRange = useCallback(() => {
     const el = scroller.current
-    if (!el) return
-    const first = Math.floor(el.scrollTop / stride) + 1
-    const last = Math.floor((el.scrollTop + el.clientHeight) / stride) + 1
-    setCurrent(Math.min(Math.max(1, Math.round((el.scrollTop + el.clientHeight / 3) / stride) + 1), Math.max(1, numPages)))
+    if (!el || pageTops.length === 0) return
+    const viewTop = el.scrollTop
+    const viewBottom = el.scrollTop + el.clientHeight
+    const probeY = el.scrollTop + el.clientHeight / 3
+    let first = 1
+    let last = 1
+    let curPage = 1
+    for (let i = 0; i < pageTops.length; i += 1) {
+      const n = i + 1
+      const top = pageTops[i]
+      const bottom = top + getPageHeight(n)
+      if (bottom >= viewTop && first === 1 && n > 1 && pageTops[i - 1] + getPageHeight(n - 1) < viewTop) {
+        first = n
+      }
+      if (top <= viewBottom) last = n
+      if (top <= probeY) curPage = n
+    }
+    setCurrent(Math.min(Math.max(1, curPage), Math.max(1, numPages)))
     setRange((r) => {
       const from = Math.max(1, first - OVERSCAN)
       const to = last + OVERSCAN
       return r.from === from && r.to === to ? r : { from, to }
     })
-  }, [stride, numPages])
+  }, [pageTops, getPageHeight, numPages])
 
   useEffect(() => {
     updateRange()
@@ -118,7 +152,7 @@ export function ClientPdfView({ url, ready, className, onPage }: Props) {
         <EmptyState
           icon={FileText}
           title={tr('PDF 尚未生成', 'PDF Not Ready')}
-          reason={tr('代理师尚未构建本版 PDF，可先切到「版面」阅读，或稍后刷新。', 'The PDF for this version has not been built yet. Please refresh later.')}
+          reason={tr('作者尚未编译或导出本版 PDF，请稍后刷新重试。', 'The PDF for this version has not been compiled yet. Please refresh later.')}
         />
       </div>
     )
@@ -135,13 +169,26 @@ export function ClientPdfView({ url, ready, className, onPage }: Props) {
       data-testid="client-pdf"
     >
       {failed ? (
-        <Alert variant="danger" className="mx-auto w-fit" data-testid="client-pdf-failed">
+        <Alert variant="danger" className="mx-auto flex w-fit flex-wrap items-center gap-3" data-testid="client-pdf-failed">
           <CircleAlert aria-hidden />
-          {tr('PDF 加载失败，请刷新重试', 'Failed to load PDF. Please refresh and try again.')}
+          <span>{tr('PDF 加载失败，请重试', 'Failed to load PDF. Please try again.')}</span>
+          <Button
+            variant="outline"
+            size="xs"
+            onClick={() => {
+              setLoaded(null)
+              setRenderFailed(null)
+              setRetryTick((t) => t + 1)
+            }}
+            data-testid="client-pdf-retry"
+          >
+            <RefreshCw className="size-3" aria-hidden />
+            {tr('重试', 'Retry')}
+          </Button>
         </Alert>
       ) : !file ? (
         <div className="mx-auto flex flex-col gap-4" style={{ width: pageWidth }} data-testid="client-pdf-loading">
-          <Skeleton className="bg-paper shadow-paper" style={{ height: pageHeight }} />
+          <Skeleton className="bg-paper shadow-paper" style={{ height: defaultPageHeight }} />
           <span className="sr-only" role="status">{tr('正在加载 PDF…', 'Loading PDF…')}</span>
         </div>
       ) : (
@@ -157,6 +204,17 @@ export function ClientPdfView({ url, ready, className, onPage }: Props) {
               }
               docRef.current = doc
               setNumPages(doc.numPages)
+              setPageRatios({})
+              if (typeof doc.getPage === 'function') {
+                void doc.getPage(1).then((p) => {
+                  const vp = p.getViewport({ scale: 1 })
+                  if (vp.width > 0 && vp.height > 0) {
+                    const r = vp.height / vp.width
+                    setDefaultRatio(r)
+                    setPageRatios((prev) => ({ ...prev, 1: r }))
+                  }
+                }).catch(() => undefined)
+              }
             }}
             onLoadError={() => setRenderFailed(url)}
             className="flex flex-col items-center"
@@ -164,9 +222,24 @@ export function ClientPdfView({ url, ready, className, onPage }: Props) {
             {Array.from({ length: numPages }, (_, i) => {
               const n = i + 1
               const inRange = n >= range.from && n <= range.to
+              const h = getPageHeight(n)
               return (
-                <div key={n} style={{ width: pageWidth, height: pageHeight, marginBottom: GAP }} className="relative bg-paper text-paper-fg shadow-paper" data-page={n}>
-                  {inRange && <Page pageNumber={n} width={pageWidth} renderAnnotationLayer={false} loading={null} />}
+                <div key={n} style={{ width: pageWidth, height: h, marginBottom: GAP }} className="relative bg-paper text-paper-fg shadow-paper" data-page={n}>
+                  {inRange && (
+                    <Page
+                      pageNumber={n}
+                      width={pageWidth}
+                      renderAnnotationLayer={false}
+                      loading={null}
+                      onLoadSuccess={(page) => {
+                        const vp = page.getViewport({ scale: 1 })
+                        if (vp.width > 0 && vp.height > 0) {
+                          const r = vp.height / vp.width
+                          setPageRatios((prev) => (prev[n] != null && Math.abs(prev[n] - r) < 0.002 ? prev : { ...prev, [n]: r }))
+                        }
+                      }}
+                    />
+                  )}
                   <span className="pointer-events-none absolute -bottom-4 right-0 text-2xs tabular-nums text-fg-muted">
                     {n} / {numPages}
                   </span>

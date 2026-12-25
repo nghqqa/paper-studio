@@ -20,6 +20,8 @@ dependencies = [
     "bibtexparser>=1.4,<2",
     "citeproc-py>=0.8",
     "tzdata>=2024.1; sys_platform == 'win32'",
+    "pycrdt>=0.14.13,<0.15",
+    "pycrdt-websocket>=0.16,<0.17",
 ]
 
 [tool.uv]

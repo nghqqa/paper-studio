@@ -159,6 +159,10 @@ export default function LatexPdfViewer({
     void (async () => {
       try {
         const res = await fetch(url, { signal: withFetchTimeout(ctrl.signal), cache: 'no-store' })
+        if (res.status === 401) {
+          void import('@/store').then((m) => m.useStudio.getState().expireSession())
+          throw new Error('HTTP 401')
+        }
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
         const data = new Uint8Array(await res.arrayBuffer())
         if (ctrl.signal.aborted) return
@@ -460,7 +464,14 @@ export default function LatexPdfViewer({
     const doc = shown?.doc
     if (!doc) return
     if (item.url && !item.dest) {
-      window.open(item.url, '_blank', 'noopener,noreferrer')
+      try {
+        const parsed = new URL(item.url, window.location.href)
+        if (parsed.protocol === 'https:' || parsed.protocol === 'http:' || parsed.protocol === 'mailto:') {
+          window.open(parsed.href, '_blank', 'noopener,noreferrer')
+        }
+      } catch {
+        /* 忽略非法 URL */
+      }
       return
     }
     if (!item.dest) return

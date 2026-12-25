@@ -4,8 +4,7 @@
 export type OrgAuditKind =
   | 'template.created' | 'template.removed' | 'template.restored' | 'template.updated' | 'template.replaced'
   | 'auth.login' | 'case.created' | 'case.deleted' | 'case.status' | 'member.changed' | 'admin.user' | 'share.created' | 'share.revoked' | 'share.confirmed'
-  | 'export.downloaded' | 'ai.sent' | 'deliver.filed'
-  | 'oa.round' | 'deadline.done' | 'deadline.undone' | 'deadline.override' | 'deadline.nudge' | 'comment.assign'
+  | 'export.downloaded' | 'ai.sent' | 'admin.backup_exported' | 'comment.assign'
 
 export interface OrgAuditEvent {
   id: string
@@ -77,6 +76,8 @@ export interface AiProviderInfo {
 }
 
 export interface AiUsageSummary {
+  /** 业务时区今日日期 YYYY-MM-DD（Asia/Shanghai） */
+  today?: string
   today_tokens: number
   budget: number
   /** 按案 */

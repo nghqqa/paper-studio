@@ -172,6 +172,262 @@
 .latex-editor-dark .cm-tok-comment { color: oklch(0.64 0.02 255); }
 .latex-editor-dark .cm-tok-invalid { color: oklch(0.76 0.18 25); }
 
+/* Phase 2B: 行内 Inline Diff、流式预览、选区悬浮微条（全部消费语义 token，亮/暗对比度达标） */
+.latex-workspace .cm-inline-diff-del {
+  background: var(--danger-bg);
+  color: var(--danger-fg);
+  text-decoration: line-through;
+  text-decoration-color: var(--danger-dot);
+  border-radius: 2px;
+  padding: 0 2px;
+}
+.latex-workspace .cm-inline-diff-del.is-focused {
+  outline: 1px solid var(--danger-dot);
+}
+.latex-workspace .cm-inline-diff-widget {
+  margin: 4px 0 6px;
+  border: 1px solid var(--ok-dot);
+  border-left-width: 3px;
+  border-radius: 6px;
+  background: var(--bg-panel);
+  box-shadow: var(--sh-sm);
+  overflow: hidden;
+  font-family: var(--font-sans, inherit);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--fg);
+}
+.latex-workspace .cm-inline-diff-widget.is-focused {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px var(--primary-soft), var(--sh-sm);
+}
+.latex-workspace .cm-inline-diff-ins-box {
+  padding: 6px 10px;
+  background: var(--ok-bg);
+  color: var(--ok-fg);
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+}
+.latex-workspace .cm-inline-diff-ins-tok {
+  background: color-mix(in oklch, var(--ok-dot) 22%, var(--ok-bg));
+  border-radius: 2px;
+  font-weight: 500;
+}
+.latex-workspace .cm-inline-diff-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  background: var(--bg-sunken);
+  border-top: 1px solid var(--border);
+}
+.latex-workspace .cm-inline-diff-tag {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  color: var(--fg-strong);
+  font-size: 11px;
+  font-weight: 500;
+}
+.latex-workspace .cm-inline-diff-warn-badge {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--warn-bg);
+  border: 1px solid var(--warn-dot);
+  color: var(--warn-fg);
+  font-size: 11px;
+  font-weight: 600;
+}
+.latex-workspace .cm-inline-diff-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+.latex-workspace .cm-inline-diff-btn {
+  padding: 2px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-panel);
+  color: var(--fg-strong);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 100ms ease, border-color 100ms ease;
+}
+.latex-workspace .cm-inline-diff-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.latex-workspace .cm-inline-diff-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.latex-workspace .cm-inline-diff-btn.is-active {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+.latex-workspace .cm-inline-diff-btn-accept {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+.latex-workspace .cm-inline-diff-btn-accept:hover:not(:disabled) {
+  background: var(--primary-hover);
+}
+.latex-workspace .cm-inline-diff-btn-warn-confirm {
+  border-color: var(--warn-dot);
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+  font-weight: 600;
+}
+.latex-workspace .cm-inline-diff-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+  border-top: 1px solid var(--warn-dot);
+  font-size: 11px;
+}
+.latex-workspace .cm-inline-diff-confirm-msg {
+  flex: 1 1 200px;
+  min-width: 0;
+  font-weight: 500;
+}
+.latex-workspace .cm-inline-diff-rationale {
+  padding: 5px 10px;
+  background: var(--info-bg);
+  color: var(--info-fg);
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+}
+.latex-workspace .cm-inline-diff-refine {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  background: var(--bg-panel);
+  border-top: 1px solid var(--border);
+}
+.latex-workspace .cm-inline-diff-refine-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 4px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-app);
+  color: var(--fg);
+  font-size: 11px;
+  outline: none;
+}
+.latex-workspace .cm-inline-diff-refine-input:focus {
+  border-color: var(--primary);
+}
+
+/* 流式预览微条 */
+.latex-workspace .cm-inline-stream-widget {
+  margin: 4px 0 6px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--primary);
+  background: var(--primary-soft);
+  color: var(--fg-strong);
+  font-size: 12px;
+  line-height: 1.5;
+  box-shadow: var(--sh-sm);
+}
+.latex-workspace .cm-inline-stream-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.latex-workspace .cm-inline-stream-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--primary);
+}
+.latex-workspace .cm-inline-stream-body {
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 12px;
+  color: var(--fg);
+}
+
+/* 选区悬浮微条 */
+.cm-tooltip.cm-tooltip-above .cm-sel-toolbar,
+.cm-sel-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+  color: var(--fg);
+  box-shadow: var(--sh-sm);
+  z-index: 30;
+}
+.cm-sel-toolbar-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  white-space: nowrap;
+}
+.cm-sel-toolbar-btn {
+  padding: 3px 8px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--fg-strong);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 100ms ease, color 100ms ease;
+}
+.cm-sel-toolbar-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--primary);
+}
+.cm-sel-toolbar-btn.is-active {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+  color: var(--primary);
+}
+.cm-sel-toolbar-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.cm-sel-toolbar-custom {
+  display: flex;
+  align-items: center;
+  padding: 0 2px 2px;
+}
+.cm-sel-toolbar-input {
+  width: 240px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 4px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-app);
+  color: var(--fg);
+  font-size: 11px;
+  outline: none;
+}
+.cm-sel-toolbar-input:focus {
+  border-color: var(--primary);
+}
+
 @media (max-width: 1200px) {
   .latex-workspace [data-testid="latex-files"] { width: 256px; }
 }

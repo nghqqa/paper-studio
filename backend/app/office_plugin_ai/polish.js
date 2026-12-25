@@ -16,13 +16,30 @@
     if (el) el.textContent = msg;
   }
 
+  function targetOrigin() {
+    try {
+      if (document.referrer) {
+        var refUrl = new URL(document.referrer);
+        if (refUrl.protocol === "http:" || refUrl.protocol === "https:") return refUrl.origin;
+      }
+    } catch (e) { /* ignore */ }
+    try {
+      if (window.location && window.location.origin && window.location.origin !== "null") {
+        return window.location.origin;
+      }
+    } catch (e) { /* ignore */ }
+    return null;
+  }
+
   function push(text) {
     var value = typeof text === "string" ? text : "";
     if (value === last) return;
     report("sel:" + value.length);
     last = value;
+    var origin = targetOrigin();
+    if (!origin) return;
     try {
-      window.top.postMessage({ source: SOURCE, type: "selection", text: value.slice(0, MAX_CHARS) }, "*");
+      window.top.postMessage({ source: SOURCE, type: "selection", text: value.slice(0, MAX_CHARS) }, origin);
     } catch (e) { /* 顶层不可达时静默：侧栏保持上一次选区 */ }
   }
 
@@ -65,7 +82,10 @@
               if (stopped) return;
               status("桥接中");
               report("init");
-              try { window.top.postMessage({ source: SOURCE, type: "ready" }, "*"); } catch (e) { report("ready-post-failed"); }
+              var readyOrigin = targetOrigin();
+              if (readyOrigin) {
+                try { window.top.postMessage({ source: SOURCE, type: "ready" }, readyOrigin); } catch (e) { report("ready-post-failed"); }
+              }
               /* 选区变化事件若可用则订阅；无论可用与否都以 1s 轮询兜底（去重后仅变化时推送）。 */
               try {
                 window.Asc.plugin.attachEvent("onSelectionChanged", function () { poll(window.Asc.plugin); });

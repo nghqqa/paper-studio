@@ -18,11 +18,13 @@ type GitInfo = {
   head: string | null
 }
 
-export function LatexGitPanel({ pid, canEdit, onPulled }: {
+export function LatexGitPanel({ pid, canEdit, onPulled, onBeforePush }: {
   pid: string
   canEdit: boolean
   /** 拉取实际更新了工作区时回调（刷新文件清单/编辑器/索引） */
   onPulled: () => void
+  /** 推送前回调：若有未保存修改先保存到服务器，返回 false 则中止推送 */
+  onBeforePush?: () => Promise<boolean>
 }) {
   const { tr } = useI18n()
   const [info, setInfo] = useState<GitInfo | null>(null)
@@ -66,6 +68,13 @@ export function LatexGitPanel({ pid, canEdit, onPulled }: {
         setMsg({ text: tr('远端已保存', 'Remote saved'), err: false })
         setInfo((cur) => ({ ...(cur ?? { ahead: null, behind: null, head: null }), remote: r.remote }))
       } else if (kind === 'push') {
+        if (onBeforePush) {
+          const saved = await onBeforePush()
+          if (!saved) {
+            setMsg({ text: tr('当前文件存在未保存修改或冲突，保存失败，已取消推送。', 'Save failed or conflict detected; push canceled.'), err: true })
+            return
+          }
+        }
         const r = await latexApi.gitPush(pid, force)
         setMsg({
           text: tr(

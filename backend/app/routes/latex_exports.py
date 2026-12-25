@@ -45,6 +45,7 @@ async def create_latex_demo(request: Request, body: dict | None = None, user: au
     if config.AUTH_ON and user is None:
         raise auth.login_required()
     store = request.app.state.store
+    await auth.check_demo_project_quota(user, store)
     template = str((body or {}).get("template") or "ieee").strip()
     tpl = await asyncio.to_thread(paper_templates.get, "latex", template)
     pid = str((body or {}).get("id") or "").strip() or store.unique_pid(f"latex-{template}")
@@ -69,6 +70,7 @@ async def create_jcip_demo(request: Request, body: dict | None = None, user: aut
     if config.AUTH_ON and user is None:
         raise auth.login_required()
     store = request.app.state.store
+    await auth.check_demo_project_quota(user, store)
     pid = str((body or {}).get("id") or "").strip() or store.unique_pid("jcip-demo")
     project = await asyncio.to_thread(
         store.create_latex_demo, pid, seed_dir=config.JCIP_SEED_DIR, title="中文论文示例（实验）"
@@ -87,6 +89,7 @@ async def create_showcase_demo(request: Request, body: dict | None = None, user:
     from app.domain import showcase
 
     store = request.app.state.store
+    await auth.check_demo_project_quota(user, store)
     req_pid = str((body or {}).get("id") or "").strip() or None
     project = await asyncio.to_thread(showcase.create_showcase_project, store, req_pid)
     await auth.grant_owner(project.id, user)

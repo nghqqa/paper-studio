@@ -48,6 +48,7 @@ export function LatexTopBar({
   onToggleSettings,
   onApplySettings,
   onOpenFigures,
+  onLeaveDashboard,
   peers = [],
   selfClientId,
 }: {
@@ -75,6 +76,7 @@ export function LatexTopBar({
   onToggleSettings: () => void
   onApplySettings: (nextMain: string, nextEngine: string) => Promise<void>
   onOpenFigures?: () => void
+  onLeaveDashboard?: () => void | Promise<void>
   peers?: PresencePeer[]
   selfClientId?: string
 }) {
@@ -82,7 +84,16 @@ export function LatexTopBar({
   return (
     <header className="flex min-h-14 w-full min-w-0 shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-line px-3 py-2" data-testid="latex-topbar">
       <div className="flex min-w-0 max-w-full flex-1 items-center gap-2 lg:flex-initial">
-        <a className="latex-brand shrink-0" href="#/" aria-label={tr('返回项目列表', 'Back to papers')}>
+        <a
+          className="latex-brand shrink-0"
+          href="#/"
+          aria-label={tr('返回项目列表', 'Back to papers')}
+          onClick={(e) => {
+            if (!onLeaveDashboard) return
+            e.preventDefault()
+            void onLeaveDashboard()
+          }}
+        >
           <img src="/logo-mark.svg" alt="" />
           {brandName(locale)}
         </a>
@@ -194,7 +205,15 @@ export function LatexTopBar({
           className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 lg:gap-2"
           data-testid="latex-topbar-primary"
         >
-          <Button variant="ghost" size="sm" onClick={() => window.location.assign('#/')} data-testid="latex-back">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              if (onLeaveDashboard) void onLeaveDashboard()
+              else window.location.assign('#/')
+            }}
+            data-testid="latex-back"
+          >
             {tr('所有项目', 'All Papers')}
           </Button>
           {canEdit && (

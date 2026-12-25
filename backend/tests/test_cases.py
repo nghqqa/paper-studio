@@ -45,7 +45,7 @@ def _projects(tmp_path):
         d = projects / pid
         d.mkdir()
         (d / "studio.json").write_text(
-            json.dumps({"document_type": "paper", "source_format": "latex", "title": title}, ensure_ascii=False),
+            json.dumps({"document_type": "paper", "source_format": "markdown", "title": title}, ensure_ascii=False),
             encoding="utf-8",
         )
     return projects
@@ -324,10 +324,12 @@ def test_on_write_routes_require_agent(on):
         for r in (
             c[who].put("/api/projects/method/case", json={"client": "x"}),
             c[who].post("/api/projects/method/case/status", json={"status": "review"}),
-            c[who].post("/api/projects/method/list-state", json={"state": "archived"}),
         ):
             assert r.status_code == 403 and r.json()["detail"]["kind"] == "forbidden", r.text
         assert c[who].get("/api/projects/method/case").status_code == 200  # 读仍可
+    assert c["viewer"].post("/api/projects/method/list-state", json={"state": "archived"}).status_code == 403
+    assert c["editor"].post("/api/projects/method/list-state", json={"state": "archived"}).status_code == 200
+    assert c["editor"].post("/api/projects/method/list-state", json={"state": "active"}).status_code == 200
     assert c["agent"].put("/api/projects/method/case", json={"client": "甲方"}).status_code == 200
     r = c["agent"].post("/api/projects/method/case/status", json={"status": "review"})
     assert r.status_code == 200

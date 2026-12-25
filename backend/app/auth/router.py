@@ -57,6 +57,7 @@ if config.AUTH_ON:
     from fastapi_users import exceptions as user_exceptions
     from fastapi_users.db import SQLAlchemyUserDatabase
     from sqlalchemy import select
+    from sqlalchemy.exc import IntegrityError
 
     from app.auth import acl
     from app.auth.db import SessionLocal, UserManager, get_user_manager, init_db
@@ -104,8 +105,14 @@ if config.AUTH_ON:
                     title="研究员",
                 )
                 session.add(demo_user)
-                await session.commit()
-                await session.refresh(demo_user)
+                try:
+                    await session.commit()
+                    await session.refresh(demo_user)
+                except IntegrityError:
+                    await session.rollback()
+                    demo_user = (
+                        await session.execute(select(User).where(User.email == config.DEMO_USER_EMAIL))
+                    ).scalar_one()
         # 首次进入若名下无项目，自动生成 1 份全功能演示论文
         store = getattr(request.app.state, "store", None)
         if store is None:
@@ -167,6 +174,7 @@ if config.AUTH_ON:
 
     @router.put("/projects/{pid}/members")
     async def set_member(pid: str, body: MemberIn, user: CurrentUser):
+        auth.forbid_demo(user, "邀请或修改项目成员")
         if body.role not in ROLE_RANK:
             raise HTTPException(422, error_detail("validation", f"角色不合法：{body.role}"))
         target = await acl.user_by_email(body.email)
@@ -186,6 +194,7 @@ if config.AUTH_ON:
 
     @router.put("/projects/{pid}/members/{user_id}")
     async def set_member_role(pid: str, user_id: str, body: RoleIn, user: CurrentUser):
+        auth.forbid_demo(user, "修改项目成员角色")
         if body.role not in ROLE_RANK:
             raise HTTPException(422, error_detail("validation", f"角色不合法：{body.role}"))
         uid = _uuid(user_id)
@@ -201,6 +210,7 @@ if config.AUTH_ON:
 
     @router.delete("/projects/{pid}/members/{user_id}")
     async def remove_member(pid: str, user_id: str, user: CurrentUser):
+        auth.forbid_demo(user, "移除项目成员")
         uid = _uuid(user_id)
         async with acl.membership_lock:
             if await acl.role_for(pid, uid) == "owner" and await acl.owner_count(pid) <= 1:
@@ -216,6 +226,7 @@ if config.AUTH_ON:
 
     @router.post("/projects/{pid}/share", status_code=201)
     async def create_share_link(pid: str, body: ShareIn, request: Request, user: CurrentUser):
+        auth.forbid_demo(user, "创建分享链接")
         if body.role not in acl.SHARE_ROLES:
             raise HTTPException(
                 422, error_detail("validation", "分享链接角色只能是 viewer / reviewer / editor / agent")
@@ -226,7 +237,8 @@ if config.AUTH_ON:
         return acl.share_out(link, _origin(request))
 
     @router.delete("/projects/{pid}/share/{token}")
-    async def revoke_share_link(pid: str, token: str, request: Request):
+    async def revoke_share_link(pid: str, token: str, request: Request, user: CurrentUser):
+        auth.forbid_demo(user, "撤销分享链接")
         if not await acl.delete_share_link(pid, token):
             raise HTTPException(404, error_detail("not_found", "分享链接不存在"))
         return await acl.share_links_out(pid, _origin(request))

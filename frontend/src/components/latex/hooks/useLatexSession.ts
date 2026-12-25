@@ -114,11 +114,14 @@ export function useLatexSession({
 
   const citeDataRef = useRef<{ cites: CiteCandidate[] }>({ cites: [] })
   const glossaryRef = useRef<GlossaryEntry[]>([])
-  const reloadFiles = useCallback(async () => {
+  const reloadFiles = useCallback(async (): Promise<LatexFileInfo[] | null> => {
     try {
-      setFiles((await latexApi.files(pid)).files)
+      const next = (await latexApi.files(pid)).files
+      setFiles(next)
+      return next
     } catch {
       /* 刷新失败保旧列表 */
+      return null
     }
   }, [pid])
   const onLibraryChanged = useCallback(() => {
@@ -270,6 +273,9 @@ export function useLatexSession({
     }
   }, [ctrl, draftStore, pid])
 
+  const flushCurrentDraftRef = useRef(flushCurrentDraft)
+  flushCurrentDraftRef.current = flushCurrentDraft
+
   useEffect(() => {
     const orig = ctrl.edit.bind(ctrl)
     ctrl.edit = (content: string) => {
@@ -291,8 +297,13 @@ export function useLatexSession({
       }, 600)
     }
     return () => {
+      // 清理定时器前必须先冲刷未落盘草稿（防止 <600ms 窗口内切用户/卸载丢稿）
+      flushCurrentDraftRef.current()
       ctrl.edit = orig
-      if (draftWriteTimer.current) window.clearTimeout(draftWriteTimer.current)
+      if (draftWriteTimer.current) {
+        window.clearTimeout(draftWriteTimer.current)
+        draftWriteTimer.current = undefined
+      }
     }
   }, [ctrl, draftStore, pid, userScope])
 
@@ -320,7 +331,18 @@ export function useLatexSession({
   }, [ctrl, canEdit])
 
   useEffect(() => ctrl.setEngine(engine), [ctrl, engine])
-  useEffect(() => () => ctrl.dispose(), [ctrl])
+  useEffect(() => {
+    return () => {
+      flushCurrentDraftRef.current()
+      if (ctrl.isDirty() && canEditRef.current) {
+        const s = ctrl.snapshot()
+        if (!s.conflict && !s.permLost) {
+          void ctrl.saveNow()
+        }
+      }
+      ctrl.dispose()
+    }
+  }, [ctrl])
 
   const checkDraftAfterOpen = useCallback(
     (rel: string, serverContent: string, cancelled: () => boolean) => {
@@ -358,6 +380,21 @@ export function useLatexSession({
   const checkDraftRef = useRef(checkDraftAfterOpen)
   checkDraftRef.current = checkDraftAfterOpen
 
+  const clearActive = useCallback(() => {
+    openSeqRef.current += 1
+    if (draftWriteTimer.current) {
+      window.clearTimeout(draftWriteTimer.current)
+      draftWriteTimer.current = undefined
+      pendingDraftRef.current = null
+    }
+    ctrl.clear()
+    setActive(null)
+    setDraftProposal(null)
+    setDraftRestored(false)
+    setFileLoading(false)
+    setReloadTick((t) => t + 1)
+  }, [ctrl])
+
   const openFile = useCallback(
     async (rel: string, opts?: { force?: boolean; discardDraft?: boolean }): Promise<boolean> => {
       const curPath = ctrl.getPath()
@@ -368,6 +405,14 @@ export function useLatexSession({
         window.clearTimeout(draftWriteTimer.current)
         draftWriteTimer.current = undefined
         pendingDraftRef.current = null
+      }
+      // 跨文件切换前先同步保存当前脏文件（避免切到别的文件后编译/导出/Git 推送用到旧磁盘文件）
+      if (!opts?.discardDraft && curPath && curPath !== rel && canEditRef.current) {
+        const curSnap = ctrl.snapshot()
+        if (curSnap.dirty && !curSnap.conflict) {
+          const saved = await ctrl.saveNow()
+          if (!saved) return false
+        }
       }
       const seq = ++openSeqRef.current
       const startEditEpoch = editEpochRef.current
@@ -433,12 +478,16 @@ export function useLatexSession({
       } catch {
         /* ignore */
       }
-      if (rel === active && next.length > 0) {
-        const fallback = next[Math.min(Math.max(0, idx), next.length - 1)]
-        void openFile(fallback)
+      if (rel === active) {
+        if (next.length > 0) {
+          const fallback = next[Math.min(Math.max(0, idx), next.length - 1)]
+          void openFile(fallback)
+        } else {
+          clearActive()
+        }
       }
     },
-    [active, ctrl, flushCurrentDraft, openFile, pid],
+    [active, clearActive, ctrl, flushCurrentDraft, openFile, pid],
   )
 
   const handleHistoryRestore = useCallback(
@@ -554,13 +603,21 @@ export function useLatexSession({
           (cur ? reply.files.find((f) => f.path === cur && f.editable) : null) ??
           reply.files.find((f) => f.path === main && f.editable) ??
           reply.files.find((f) => f.editable)
-        if (target) await openFile(target.path)
+        if (target) await openFile(target.path, { force: true, discardDraft: true })
+        else clearActive()
         void refreshBuilds()
       } catch {
         /* 文件清单刷新失败不阻断（下次打开重取） */
       }
     })()
-  }, [pid, ctrl, main, openFile, refreshIndex, refreshBuilds])
+  }, [pid, ctrl, main, openFile, clearActive, refreshIndex, refreshBuilds])
+
+  const saveBeforeAction = useCallback(async (): Promise<boolean> => {
+    if (!ctrl.isDirty() || !canEditRef.current) return true
+    flushCurrentDraft()
+    if (ctrl.snapshot().conflict) return false
+    return ctrl.saveNow()
+  }, [ctrl, flushCurrentDraft])
 
   const toggleAutoBuild = useCallback(() => {
     setAutoBuild((v) => {
@@ -641,6 +698,7 @@ export function useLatexSession({
     reloadTick,
     draftProposal,
     draftRestored: effectiveDraftRestored,
+    draftStore,
     storageOk,
     settingsOpen,
     setSettingsOpen,
@@ -654,12 +712,14 @@ export function useLatexSession({
     onLibraryChanged,
     onGlossaryChanged,
     openFile,
+    clearActive,
     switchFile,
     closeTab,
     handleHistoryRestore,
     reloadFiles,
     applyBuildSettings,
     onPulled,
+    saveBeforeAction,
     restoreDraftProposal,
     discardDraftProposal,
     dropRestoredDraft,

@@ -124,7 +124,13 @@ def test_roles():
     assert required_role("PUT", "/api/projects/{pid}/members") == "owner"
     assert required_role("GET", "/api/projects/{pid}/case") == "viewer"
     assert required_role("PUT", "/api/projects/{pid}/case") == "agent"
-    assert required_role("POST", "/api/projects/{pid}/list-state") == "agent"
+    assert required_role("POST", "/api/projects/{pid}/list-state") == "editor"
+    assert required_role("POST", "/api/projects/{pid}/latex/export-word") == "viewer"
+    assert required_role("GET", "/api/projects/{pid}/latex/word-exports") == "viewer"
+    assert required_role("GET", "/api/projects/{pid}/latex/word-exports/{eid}/artifacts/{name}") == "viewer"
+    assert required_role("POST", "/api/projects/{pid}/paper-proposals/generate") == "editor"
+    assert required_role("GET", "/api/projects/{pid}/latex/diffs") == "viewer"
+    assert required_role("POST", "/api/projects/{pid}/latex/diffs") == "editor"
 
 
 # ---------------------------------------------------------------- on 模式 ----

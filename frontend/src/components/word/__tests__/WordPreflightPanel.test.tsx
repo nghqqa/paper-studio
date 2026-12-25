@@ -91,10 +91,11 @@ describe('Word 投稿前检查面板', () => {
     await flush()
     const sel = h.querySelector<HTMLSelectElement>('[data-testid="word-preflight-ruleset"]')!
     expect(sel).toBeTruthy()
-    expect(sel.options.length).toBe(3)
+    expect(sel.options.length).toBe(4)
     expect(sel.options[0].textContent).toContain('中文信息学报')
     expect(sel.options[1].textContent).toContain('通用中文论文')
     expect(sel.options[2].textContent).toContain('双盲')
+    expect(sel.options[3].textContent).toContain('投稿就绪度体检')
     await act(async () => {
       sel.value = 'cn-general'
       sel.dispatchEvent(new Event('change', { bubbles: true }))

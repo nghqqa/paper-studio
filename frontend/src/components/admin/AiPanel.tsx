@@ -157,8 +157,16 @@ export function AiPanel() {
   useEffect(() => {
     if (settings) setUserQuota(String(settings.ai_user_daily_tokens ?? 0))
   }, [settings])
-  const today = new Date()
-  const dayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
+  const dayStr =
+    usage?.today ||
+    (() => {
+      try {
+        return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
+      } catch {
+        const d = new Date()
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+      }
+    })()
   const usersList = useStudio((s) => s.adminUsers)
   const emailOf = (uid: string) => usersList.find((u) => u.id === uid)?.email ?? null
   const todayUsers = (usage?.by_user ?? []).filter((r) => r.day === dayStr && r.used > 0)

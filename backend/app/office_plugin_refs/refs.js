@@ -1797,6 +1797,21 @@
     tick();
   }
 
+  function targetOrigin() {
+    try {
+      if (document.referrer) {
+        var refUrl = new URL(document.referrer);
+        if (refUrl.protocol === "http:" || refUrl.protocol === "https:") return refUrl.origin;
+      }
+    } catch (e) { /* ignore */ }
+    try {
+      if (window.location && window.location.origin && window.location.origin !== "null") {
+        return window.location.origin;
+      }
+    } catch (e) { /* ignore */ }
+    return null;
+  }
+
   function connect() {
     return fetch("settings.json", { credentials: "omit", cache: "no-store", redirect: "error" })
       .then(function (r) { if (!r.ok) throw new Error("settings"); return r.json(); })
@@ -1815,7 +1830,10 @@
               if (stopped) return;
               docKey = resolveDocKey();
               try { report("init key=" + (docKey ? String(docKey).slice(0, 8) + "…" : "null")); } catch (e) { /* noop */ }
-              try { window.top.postMessage({ source: SOURCE, type: "ready", docKey: docKey }, "*"); } catch (e) { /* 顶层不可达 */ }
+              var readyOrigin = targetOrigin();
+              if (readyOrigin) {
+                try { window.top.postMessage({ source: SOURCE, type: "ready", docKey: docKey }, readyOrigin); } catch (e) { /* 顶层不可达 */ }
+              }
               if (!docKey) { report("no-doc-key"); return; }
               startPolling();
             };

@@ -80,10 +80,20 @@ def normalize_openai_base_url(base_url: str) -> str:
     - 带反代前缀与 /v1：https://proxy.example.com/openai/v1/ -> https://proxy.example.com/openai/v1
     """
     raw = (base_url or "").strip()
-    parts = urlsplit(raw)
+    if not raw:
+        raise ValueError("接口地址必须以 http:// 或 https:// 开头")
+    if any(ord(c) < 32 or c.isspace() for c in raw):
+        raise ValueError("接口地址格式非法")
+    try:
+        parts = urlsplit(raw)
+        _ = parts.port
+    except ValueError as e:
+        raise ValueError("接口地址格式非法") from e
     scheme = parts.scheme.lower()
     if scheme not in ("http", "https") or not parts.netloc:
         raise ValueError("接口地址必须以 http:// 或 https:// 开头")
+    if parts.username is not None or parts.password is not None:
+        raise ValueError("接口地址不得包含内嵌用户名或密码")
     path = parts.path.rstrip("/")
     while path.endswith("/v1/v1"):
         path = path[:-3]
@@ -192,16 +202,33 @@ class Provider(Protocol):
     async def list_models(self) -> list[str]: ...
 
 
+def _sanitize_upstream_error(response: httpx.Response) -> str:
+    """脱敏上游非 2xx 响应，避免回显 HTML 或内网原始响应体。"""
+    ctype = (response.headers.get("content-type") or "").lower()
+    if "json" in ctype:
+        try:
+            data = response.json()
+        except ValueError:
+            data = None
+        if isinstance(data, dict):
+            err = data.get("error")
+            msg = err.get("message") if isinstance(err, dict) else (err if isinstance(err, str) else None)
+            if isinstance(msg, str) and msg.strip():
+                clean = re.sub(r"[\x00-\x1f\x7f]+", " ", msg).strip()[:120]
+                return clean
+    return "上游服务返回异常状态"
+
+
 def _http_error(e: httpx.HTTPError) -> AiError:
     if isinstance(e, httpx.TimeoutException):
         return AiError("timeout", f"AI 中转站超时：{e.__class__.__name__}", 504, retryable=True)
     if isinstance(e, httpx.HTTPStatusError):
         code = e.response.status_code
-        body = e.response.text[:200]
+        summary = _sanitize_upstream_error(e.response)
         return AiError(
-            "upstream", f"AI 中转站返回 {code}：{body}", 502, retryable=code == 429 or code >= 500, upstream_status=code
+            "upstream", f"AI 中转站返回 {code}：{summary}", 502, retryable=code == 429 or code >= 500, upstream_status=code
         )
-    return AiError("upstream", f"无法连接 AI 中转站：{e}", 502, retryable=True)
+    return AiError("upstream", f"无法连接 AI 中转站：{e.__class__.__name__}", 502, retryable=True)
 
 
 _ORIG_HTTPX_ASYNC_CLIENT = httpx.AsyncClient
@@ -241,6 +268,7 @@ def _get_pooled_async_client(base_url: str, key: str) -> httpx.AsyncClient | Non
         base_url=base_url + "/",
         headers={"Authorization": f"Bearer {key}"},
         limits=httpx.Limits(max_connections=64, max_keepalive_connections=16),
+        follow_redirects=False,
     )
     cache[ck] = client
     while len(cache) > _MAX_POOLED_CLIENTS_PER_LOOP:
@@ -281,6 +309,7 @@ class OpenAICompatProvider:
             self._fallback_client = httpx.AsyncClient(
                 base_url=self.base_url + "/",
                 headers={"Authorization": f"Bearer {self.key}"},
+                follow_redirects=False,
             )
         return self._fallback_client
 

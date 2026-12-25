@@ -89,20 +89,15 @@ def test_case_ops_kinds_now_audited(on):
         "deadline.override",
         "deadline.nudge",
         "oa.round",
+        "deliver.filed",
         "case.status",
         "comment.assign",
+        "admin.backup_exported",
     ):
         events.emit(kind, pid="method", actor=_actor(staff), data={"probe": kind})
     kinds = {r["kind"] for r in su_c.get("/api/admin/audit").json()["items"]}
-    assert {
-        "deadline.done",
-        "deadline.undone",
-        "deadline.override",
-        "deadline.nudge",
-        "oa.round",
-        "case.status",
-        "comment.assign",
-    } <= kinds
+    assert {"case.status", "comment.assign", "admin.backup_exported"} <= kinds
+    assert not ({"deadline.done", "deadline.undone", "deadline.override", "deadline.nudge", "oa.round", "deliver.filed"} & kinds)
 
 
 def test_admin_user_update_emits_audit(on):

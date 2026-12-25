@@ -57,6 +57,12 @@ class RebuttalDraftIn(BaseModel):
     context: str | None = None
 
 
+class SimulateReviewIn(BaseModel):
+    venue: str = ""
+    focus: list[str] = []
+    max_chars: int = rb.SIM_MAX_CHARS_HARD
+
+
 def _run(fn, *args, **kwargs):
     try:
         return fn(*args, **kwargs)
@@ -78,9 +84,12 @@ def _paper_project(request: Request, pid: str):
 
 
 def _disposition(filename: str) -> str:
-    """ASCII 兜底 + RFC 5987 双写法（attachments 同口径），浏览器与 downloadFile 都能稳定解析。"""
-    ascii_name = filename if filename.isascii() else "response-letter" + os.path.splitext(filename)[1]
-    return f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{urllib.parse.quote(filename)}"
+    """ASCII 兜底 + RFC 5987 双写法（attachments 同口径），清洗引号、反斜杠与控制字符防头注入。"""
+    cleaned = "".join(ch for ch in (filename or "response-letter") if ord(ch) >= 32 and ch not in ('"', "\\", "\x7f")).strip()
+    if not cleaned:
+        cleaned = "response-letter"
+    ascii_name = cleaned if cleaned.isascii() else "response-letter" + os.path.splitext(cleaned)[1]
+    return f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{urllib.parse.quote(cleaned)}"
 
 
 async def _review_text(request: Request) -> tuple[str, str]:
@@ -248,6 +257,32 @@ async def rebuttal_draft_stream(
         media_type="text/event-stream",
         headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
     )
+
+
+@router.post("/rebuttal/simulate-review", dependencies=[Depends(require_org_ai)])
+async def rebuttal_simulate_review(
+    pid: str, body: SimulateReviewIn, request: Request, user: auth.CurrentUser = None
+):
+    """投稿前 AI 模拟同行评审（预演，明确打标 simulated=true；editor + require_org_ai）。"""
+    if config.AUTH_ON and user is None:
+        raise auth.login_required()
+    store = request.app.state.store
+    _paper_project(request, pid)
+    ai_cli, _provider = user_ai.resolve_ai_client(user)
+    who = getattr(user, "email", None) or (str(getattr(user, "id", "")) if user else None)
+    try:
+        result = await rb.simulate_review(
+            store,
+            pid,
+            ai_cli,
+            venue=body.venue,
+            focus=body.focus,
+            max_chars=body.max_chars,
+            user=who,
+        )
+    except rb.RebuttalError as e:
+        raise HTTPException(e.status, error_detail(e.kind, str(e), detail=UNIT))
+    return result
 
 
 @router.get("/rebuttal/export")

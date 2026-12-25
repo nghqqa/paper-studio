@@ -1,6 +1,7 @@
 import type { RefObject } from 'react'
 import { Download, FolderInput, Plus, Upload } from 'lucide-react'
 import { GlossaryPanel } from '@/components/paper/GlossaryPanel'
+import { PanelErrorBoundary } from '@/components/ui/error-boundary'
 import { latexApi, type LatexDiagnostic, type LatexFileInfo } from '@/lib/api/latex'
 import { useI18n } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
@@ -41,6 +42,7 @@ export function LatexLeftSidebar({
   onProposeFixFromDiag,
   onRestoreHistory,
   onPulled,
+  onBeforePush,
   onInsertAtCursor,
   onGlossaryChanged,
 }: {
@@ -69,9 +71,10 @@ export function LatexLeftSidebar({
   onRenameFile: (path: string) => void
   onDeleteFile: (path: string) => void
   onAiReview?: (file: string) => Promise<number>
-  onProposeFixFromDiag?: (diag: LatexDiagnostic) => void
+  onProposeFixFromDiag?: (diag: LatexDiagnostic & { action?: 'polish' | 'academic' | 'condense' | 'expand' | 'custom' | 'deai' | 'writing' | 'translate_en' | 'translate_zh'; instruction?: string }) => void
   onRestoreHistory: (sha: string) => Promise<string | null>
   onPulled: () => void
+  onBeforePush?: () => Promise<boolean>
   onInsertAtCursor?: (text: string) => void
   onGlossaryChanged?: () => void
 }) {
@@ -233,70 +236,110 @@ export function LatexLeftSidebar({
           )}
         </div>
       ) : sideView === 'issues' ? (
-        <LatexIssues
-          pid={pid}
-          activeFile={active}
-          activeFileEmpty={activeFileEmpty}
-          diagList={diagList}
-          aiReview={onAiReview}
-          proposeFix={onProposeFixFromDiag}
-          onJump={(file, line) => {
-            if (file !== active) {
-              void onOpenFile(file).then(() => {
-                window.setTimeout(() => onJump(file, line), 200)
-              })
-            } else {
-              onJump(file, line)
-            }
-          }}
-        />
+        <PanelErrorBoundary key="issues" label="Issues">
+          <LatexIssues
+            pid={pid}
+            activeFile={active}
+            activeFileEmpty={activeFileEmpty}
+            diagList={diagList}
+            aiReview={onAiReview}
+            proposeFix={onProposeFixFromDiag}
+            onJump={(file, line) => {
+              if (file !== active) {
+                void onOpenFile(file).then(() => {
+                  window.setTimeout(() => onJump(file, line), 200)
+                })
+              } else {
+                onJump(file, line)
+              }
+            }}
+          />
+        </PanelErrorBoundary>
       ) : sideView === 'preflight' ? (
-        <LatexPreflight
-          pid={pid}
-          canEdit={canEdit}
-          onJumpLocation={(loc) => {
-            const info = files.find((f) => f.path === loc.file)
-            if (info && !info.editable) {
-              const kind = /\.pdf$/i.test(loc.file) ? 'pdf' : 'image'
-              onPreviewFile({ path: loc.file, kind })
-              return
+        <PanelErrorBoundary key="preflight" label={tr('投稿检查', 'Checks')}>
+          <LatexPreflight
+            pid={pid}
+            canEdit={canEdit}
+            onJumpLocation={(loc) => {
+              const info = files.find((f) => f.path === loc.file)
+              if (info && !info.editable) {
+                const kind = /\.pdf$/i.test(loc.file) ? 'pdf' : 'image'
+                onPreviewFile({ path: loc.file, kind })
+                return
+              }
+              if (loc.file === active) {
+                if (loc.line != null) onJump(loc.file, loc.line)
+                return
+              }
+              void onOpenFile(loc.file).then(() => {
+                if (loc.line != null) window.setTimeout(() => onJump(loc.file, loc.line!), 200)
+              })
+            }}
+            onAskAiFix={
+              onProposeFixFromDiag
+                ? (item) => {
+                    const hint = item.fix_hint
+                    const first =
+                      (hint?.file ? { file: hint.file, line: hint.line ?? null } : undefined) ??
+                      item.locations?.find((loc) => {
+                        const info = files.find((f) => f.path === loc.file)
+                        return info ? info.editable : /\.(tex|ltx|bib|cls|sty|md|txt)$/i.test(loc.file)
+                      }) ??
+                      item.locations?.[0]
+                    const firstInfo = first ? files.find((f) => f.path === first.file) : undefined
+                    const targetFile =
+                      first && (firstInfo ? firstInfo.editable : /\.(tex|ltx|bib|cls|sty|md|txt)$/i.test(first.file))
+                        ? first.file
+                        : (active || '')
+                    const targetLine = targetFile === first?.file ? (first?.line ?? null) : null
+                    if (targetFile && targetLine != null) {
+                      if (targetFile === active) {
+                        onJump(targetFile, targetLine)
+                      } else {
+                        void onOpenFile(targetFile).then(() => {
+                          window.setTimeout(() => onJump(targetFile, targetLine), 200)
+                        })
+                      }
+                    }
+                    const allowedActions = new Set([
+                      'polish',
+                      'academic',
+                      'condense',
+                      'expand',
+                      'custom',
+                      'deai',
+                      'writing',
+                      'translate_en',
+                      'translate_zh',
+                    ])
+                    const action =
+                      hint?.action && allowedActions.has(hint.action)
+                        ? (hint.action as 'polish' | 'academic' | 'condense' | 'expand' | 'custom' | 'deai' | 'writing' | 'translate_en' | 'translate_zh')
+                        : 'custom'
+                    onProposeFixFromDiag({
+                      file: targetFile,
+                      line: targetLine,
+                      message: `[${item.rule_id}] ${item.evidence}`,
+                      action,
+                      instruction: hint?.suggested_instruction,
+                    })
+                  }
+                : undefined
             }
-            if (loc.file === active) {
-              if (loc.line != null) onJump(loc.file, loc.line)
-              return
-            }
-            void onOpenFile(loc.file).then(() => {
-              if (loc.line != null) window.setTimeout(() => onJump(loc.file, loc.line!), 200)
-            })
-          }}
-          onAskAiFix={
-            onProposeFixFromDiag
-              ? (item) => {
-                  const first =
-                    item.locations?.find((loc) => {
-                      const info = files.find((f) => f.path === loc.file)
-                      return info ? info.editable : /\.(tex|ltx|bib|cls|sty|md|txt)$/i.test(loc.file)
-                    }) ?? item.locations?.[0]
-                  const firstInfo = first ? files.find((f) => f.path === first.file) : undefined
-                  const targetFile =
-                    first && (firstInfo ? firstInfo.editable : /\.(tex|ltx|bib|cls|sty|md|txt)$/i.test(first.file))
-                      ? first.file
-                      : (active || '')
-                  onProposeFixFromDiag({
-                    file: targetFile,
-                    line: targetFile === first?.file ? (first?.line ?? null) : null,
-                    message: `[${item.rule_id}] ${item.evidence}`,
-                  })
-                }
-              : undefined
-          }
-        />
+          />
+        </PanelErrorBoundary>
       ) : sideView === 'glossary' ? (
-        <GlossaryPanel pid={pid} canEdit={canEdit} onInsertText={onInsertAtCursor} onChanged={onGlossaryChanged} />
+        <PanelErrorBoundary key="glossary" label={tr('术语表', 'Glossary')}>
+          <GlossaryPanel pid={pid} canEdit={canEdit} onInsertText={onInsertAtCursor} onChanged={onGlossaryChanged} />
+        </PanelErrorBoundary>
       ) : sideView === 'history' ? (
-        <LatexHistory pid={pid} canEdit={canEdit} onRestore={onRestoreHistory} />
+        <PanelErrorBoundary key="history" label={tr('版本历史', 'History')}>
+          <LatexHistory pid={pid} canEdit={canEdit} onRestore={onRestoreHistory} />
+        </PanelErrorBoundary>
       ) : (
-        <LatexGitPanel pid={pid} canEdit={canEdit} onPulled={onPulled} />
+        <PanelErrorBoundary key="git" label={tr('Git 同步', 'Git Sync')}>
+          <LatexGitPanel pid={pid} canEdit={canEdit} onPulled={onPulled} onBeforePush={onBeforePush} />
+        </PanelErrorBoundary>
       )}
     </nav>
   )

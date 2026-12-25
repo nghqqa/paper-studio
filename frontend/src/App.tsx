@@ -82,6 +82,14 @@ export default function App() {
   const closeDialog = useStudio((s) => s.closeDialog)
   const showLogin = route.kind === 'login'
   const showLanding = authStatus === 'anon' && !showLogin
+  const isPublicRoute =
+    route.kind === 'client' ||
+    route.kind === 'manual' ||
+    route.kind === 'changelog' ||
+    route.kind === 'legal' ||
+    route.kind === 'share' ||
+    showLogin
+  const showAuthPending = authStatus === 'unknown' && !isPublicRoute
   return (
     <TooltipProvider delayDuration={300}>
       <AppErrorBoundary>
@@ -144,6 +152,8 @@ export default function App() {
                 <LoginPage />
               ) : showLanding ? (
                 <LandingPage />
+              ) : showAuthPending ? (
+                <WorkbenchFallback />
               ) : route.kind === 'dashboard' ? (
                 <PaperDashboard />
               ) : route.kind === 'account' ? (

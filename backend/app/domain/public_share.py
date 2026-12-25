@@ -227,12 +227,21 @@ def access_log_path(project_dir: str) -> str:
     return os.path.join(project_dir, ".studio", ACCESS_LOG)
 
 
+ACCESS_LOG_MAX_BYTES = 5 * 1024 * 1024
+
+
 def record_access(project_dir: str, token: str, path: str, ip: str | None, ua: str | None) -> None:
     p = access_log_path(project_dir)
     os.makedirs(os.path.dirname(p), exist_ok=True)
-    with open(p, "a", encoding="utf-8") as f:
-        f.write(json.dumps({"ts": time.time(), "token": token, "path": path, "ip": ip, "ua": ua}, ensure_ascii=False))
-        f.write("\n")
+    line = json.dumps({"ts": time.time(), "token": token, "path": path, "ip": ip, "ua": ua}, ensure_ascii=False) + "\n"
+    with atomic.studio_lock(project_dir, "public-access"):
+        try:
+            if os.path.isfile(p) and os.path.getsize(p) >= ACCESS_LOG_MAX_BYTES:
+                os.replace(p, p + ".1")
+        except OSError:
+            pass
+        with open(p, "a", encoding="utf-8") as f:
+            f.write(line)
 
 
 def read_access_log(project_dir: str) -> list[dict]:

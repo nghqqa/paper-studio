@@ -3,14 +3,15 @@ import { openSearchPanel } from '@codemirror/search'
 import type { EditorState } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
 import katex from 'katex'
-import { Code2, Crosshair, FileCode2, ImagePlus, Moon, Search, Sigma, Sun, Table2, X } from 'lucide-react'
+import { AlertTriangle, Code2, Crosshair, FileCode2, ImagePlus, Moon, ScanText, Search, Sigma, Sun, Table2, X } from 'lucide-react'
 import type { LatexFileInfo } from '@/lib/api/latex'
 import { sharedAssetsApi, type LatexSnippetItem } from '@/lib/api/sharedAssets'
 import { useI18n } from '@/lib/i18n'
+import { type ConvertedTableResult, detectClipboardTable, detectMissingLatexPackages } from '@/lib/latexTable'
 import { cn } from '@/lib/utils'
 import { useStudio } from '@/store'
 import type { MathPreview } from '../editorEnhancements'
-import { PasteImageDialog } from '../PasteImageDialog'
+import { PasteImageDialog, type PasteImageMode } from '../PasteImageDialog'
 import { SymbolPanel } from '../SymbolPanel'
 import { TableGeneratorDialog } from '../TableGeneratorDialog'
 import { CodeMirrorHost } from './CodeMirrorHost'
@@ -56,6 +57,7 @@ export function LatexEditorPane({
   fileLoading = false,
   openTabs = [],
   files,
+  mainContent = '',
   docStats,
   wholeDocStats,
   canEdit,
@@ -71,6 +73,7 @@ export function LatexEditorPane({
   st,
   viewRef,
   mathPreview,
+  tableOpenSignal = 0,
   onSwitchTab,
   onCloseTab,
   onOpenQuickSwitch,
@@ -85,6 +88,7 @@ export function LatexEditorPane({
   fileLoading?: boolean
   openTabs?: string[]
   files: LatexFileInfo[]
+  mainContent?: string
   docStats: { cjk: number; words: number; lines: number } | null
   wholeDocStats?: { cjk: number; words: number; fileCount: number } | null
   canEdit: boolean
@@ -100,6 +104,7 @@ export function LatexEditorPane({
   st: EditorState
   viewRef: RefObject<EditorView | null>
   mathPreview: MathPreview | null
+  tableOpenSignal?: number
   onSwitchTab?: (path: string) => void
   onCloseTab?: (path: string) => void
   onOpenQuickSwitch?: () => void
@@ -126,6 +131,12 @@ export function LatexEditorPane({
     }
   }
   const [pasteFile, setPasteFile] = useState<File | null>(null)
+  const [pasteMode, setPasteMode] = useState<PasteImageMode>('figure')
+  const [pendingTable, setPendingTable] = useState<{
+    result: ConvertedTableResult
+    plain: string
+    missingPackages: string[]
+  } | null>(null)
   const globalDark = useGlobalDark()
   const [prevGlobalDark, setPrevGlobalDark] = useState(globalDark)
   const [manualDark, setManualDark] = useState<boolean | null>(null)
@@ -139,20 +150,51 @@ export function LatexEditorPane({
     setManualDark(next === globalDark ? null : next)
   }
   const existingPaths = useMemo(() => new Set(files.map((f) => f.path)), [files])
+  const getPreambleSources = () => {
+    const activeDoc = viewRef.current?.state.doc.toString() ?? st.doc.toString()
+    return mainContent && mainContent !== activeDoc ? [mainContent, activeDoc] : [activeDoc]
+  }
+  const [dialogPreambleSources, setDialogPreambleSources] = useState<string[]>([])
 
-  const openImageModalWith = (img: File | null) => {
+  useEffect(() => {
+    setPendingTable(null)
+  }, [active])
+
+  useEffect(() => {
+    if (tableOpenSignal > 0 && canEdit && active && !fileLoading) {
+      setTableOpen(true)
+    }
+  }, [tableOpenSignal, canEdit, active, fileLoading])
+
+  const openImageModalWith = (img: File | null, initialMode: PasteImageMode = 'figure') => {
     if (!canEdit || !active || fileLoading) return
+    setDialogPreambleSources(getPreambleSources())
     setPasteFile(img)
+    setPasteMode(initialMode)
     setPasteOpen(true)
   }
 
   const onEditorPaste = (e: ClipboardEvent<HTMLDivElement>) => {
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return
     if (!canEdit || !active || fileLoading) return
     const items = Array.from(e.clipboardData?.files ?? [])
     const img = items.find((f) => f.type.startsWith('image/'))
     if (img) {
       e.preventDefault()
-      openImageModalWith(img)
+      setPendingTable(null)
+      openImageModalWith(img, 'figure')
+      return
+    }
+    const html = e.clipboardData?.getData('text/html') ?? ''
+    const plain = e.clipboardData?.getData('text/plain') ?? ''
+    const detected = detectClipboardTable(html, plain)
+    if (detected) {
+      e.preventDefault()
+      setPendingTable({
+        result: detected,
+        plain,
+        missingPackages: detectMissingLatexPackages(getPreambleSources(), detected.packages),
+      })
     }
   }
 
@@ -244,11 +286,22 @@ export function LatexEditorPane({
           className="shrink-0 rounded px-1.5 py-0.5 text-xs text-fg-muted transition-colors hover:bg-hover hover:text-fg disabled:opacity-50"
           disabled={!canEdit || !active || fileLoading}
           title={tr('上传或粘贴截图至 figures/ 并插入 figure 环境（亦支持 Ctrl+V / 拖放图片）', 'Upload or paste screenshot to figures/ and insert figure (also Ctrl+V / drag & drop)')}
-          onClick={() => openImageModalWith(null)}
+          onClick={() => openImageModalWith(null, 'figure')}
           data-testid="latex-insert-image-btn"
         >
           <ImagePlus aria-hidden className="mr-0.5 inline size-3.5" />
           {tr('插图', 'Figure')}
+        </button>
+        <button
+          type="button"
+          className="shrink-0 rounded px-1.5 py-0.5 text-xs text-fg-muted transition-colors hover:bg-hover hover:text-fg disabled:opacity-50"
+          disabled={!canEdit || !active || fileLoading}
+          title={tr('截图转公式或三线表（亦支持 Ctrl+V 粘贴截图后切换模式）', 'Screenshot to formula or booktabs table (also Ctrl+V paste)')}
+          onClick={() => openImageModalWith(null, 'formula')}
+          data-testid="latex-vision-ocr-btn"
+        >
+          <ScanText aria-hidden className="mr-0.5 inline size-3.5" />
+          {tr('截图转TeX', 'OCR TeX')}
         </button>
         <button
           type="button"
@@ -360,15 +413,81 @@ export function LatexEditorPane({
           pid={pid}
           open={pasteOpen}
           initialFile={pasteFile}
+          initialMode={pasteMode}
           existingPaths={existingPaths}
+          preambleSources={dialogPreambleSources}
           onOpenChange={setPasteOpen}
           onUploaded={onUploadedFile}
           onInsert={onInsertSymbol}
         />
       )}
+      {pendingTable && (
+        <div
+          role="region"
+          aria-label={tr('剪贴板表格转换提示', 'Clipboard table conversion prompt')}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setPendingTable(null)
+          }}
+          className="flex shrink-0 flex-wrap items-center gap-2 border-b border-primary/30 bg-primary-soft/50 px-2.5 py-1.5 text-xs text-fg"
+          data-testid="paste-table-banner"
+        >
+          <Table2 aria-hidden className="size-3.5 shrink-0 text-primary" />
+          <span className="font-medium">
+            {tr(
+              `检测到 ${pendingTable.result.source === 'html' ? 'HTML' : 'TSV'} 表格（${pendingTable.result.rows} 行 × ${pendingTable.result.cols} 列）：`,
+              `Detected ${pendingTable.result.source.toUpperCase()} table (${pendingTable.result.rows}×${pendingTable.result.cols}):`,
+            )}
+          </span>
+          {pendingTable.missingPackages.length > 0 && (
+            <span className="inline-flex items-center gap-1 rounded bg-warning/15 px-1.5 py-0.5 text-2xs text-fg">
+              <AlertTriangle aria-hidden className="size-3 text-warning" />
+              {tr(
+                `导言区可能缺 \\usepackage{${pendingTable.missingPackages.join(',')}}`,
+                `Missing \\usepackage{${pendingTable.missingPackages.join(',')}}`,
+              )}
+            </span>
+          )}
+          <div className="ml-auto flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              className="rounded border border-border bg-panel px-2 py-0.5 text-xs text-fg hover:bg-hover"
+              onClick={() => {
+                onInsertSymbol(pendingTable.plain)
+                setPendingTable(null)
+              }}
+              data-testid="paste-table-plain-btn"
+            >
+              {tr('按纯文本粘贴', 'Paste as plain text')}
+            </button>
+            <button
+              type="button"
+              className="rounded bg-primary px-2 py-0.5 text-xs font-medium text-primary-fg hover:opacity-90"
+              onClick={() => {
+                onInsertSymbol(`\n${pendingTable.result.latex}\n`)
+                setPendingTable(null)
+              }}
+              data-testid="paste-table-booktabs-btn"
+            >
+              {tr('转为 booktabs 三线表插入', 'Insert as booktabs table')}
+            </button>
+            <button
+              type="button"
+              aria-label={tr('关闭表格粘贴提示', 'Dismiss table paste prompt')}
+              className="rounded p-0.5 text-fg-muted hover:bg-hover hover:text-fg"
+              onClick={() => setPendingTable(null)}
+            >
+              <X aria-hidden className="size-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
       {symbolsOpen && (
         <div className="shrink-0 border-b border-line bg-panel">
-          <SymbolPanel onInsert={onInsertSymbol} onClose={onToggleSymbols} />
+          <SymbolPanel
+            onInsert={onInsertSymbol}
+            onClose={onToggleSymbols}
+            onOpenVisionOcr={() => openImageModalWith(null, 'formula')}
+          />
         </div>
       )}
       {snippetsOpen && (

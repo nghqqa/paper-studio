@@ -74,6 +74,32 @@ export interface RebuttalItemPatch {
   snapshot?: RebuttalSnapshot | null
 }
 
+export interface SimulatedReviewWeakness {
+  severity: 'major' | 'minor'
+  section: string
+  comment: string
+  actionable_fix: string
+}
+
+export interface SimulatedReviewResult {
+  simulated: true
+  venue: string
+  focus: string[]
+  generated_at: string
+  summary: string
+  strengths: string[]
+  weaknesses: SimulatedReviewWeakness[]
+  questions: string[]
+  overall_readiness: 'ready' | 'minor_revision' | 'major_revision'
+  meta: {
+    source_chars: number
+    excerpt_chars: number
+    truncated: boolean
+    max_chars: number
+    preflight_included: boolean
+  }
+}
+
 export interface RebuttalRoundSummary {
   round: number
   items: number
@@ -125,6 +151,13 @@ export const rebuttalApi = {
       { context: context ?? null },
       opts,
     ),
+
+  /** 投稿前 AI 模拟同行评审（预演，明确打标 simulated=true）。 */
+  simulateReview: (pid: string, body: { venue?: string; focus?: string[]; max_chars?: number }) =>
+    req<SimulatedReviewResult>(`/api/projects/${enc(pid)}/rebuttal/simulate-review`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
 
   /** 产物 URL 不 fetch，交给 downloadFile 触发浏览器下载（Content-Disposition 命名）。 */
   exportUrl: (pid: string, format: RebuttalExportFormat) =>

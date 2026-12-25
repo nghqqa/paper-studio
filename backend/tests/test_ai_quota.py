@@ -59,6 +59,13 @@ def test_check_gate_and_zero_means_off(env):
 
 
 def test_resolve_ai_client_byok_exempt_and_org_counted(env, monkeypatch):
+    import socket
+
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda host, port, *a, **kw: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port or 443))],
+    )
     projects, q, org, ua, config = env
     # 机构接入 + 上限 10
     data = org.load_org()

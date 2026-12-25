@@ -16,10 +16,11 @@ from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
-from app import auth
+from app import auth, config
 from app.domain import latex_build, latex_files, latex_history, latex_issues
 from app.domain.projects import ProjectError
 
+from . import read_bounded
 from .latex_exports import _ARTIFACT_MEDIA, _NO_STORE, LATEX_TEMPLATES, _out  # noqa: F401
 
 router = APIRouter(prefix="/api/projects/{pid}", tags=["latex"])
@@ -114,7 +115,7 @@ async def upload_source_file(
 ):
     store = request.app.state.store
     project = store.get(pid)
-    data = await file.read()
+    data = await read_bounded(file, "content", latex_files.UPLOAD_MAX_BYTES)
     saved = await asyncio.to_thread(latex_files.upload_file, project, rel, data, overwrite)
     await asyncio.to_thread(
         latex_history.commit, project.dir, f"upload {saved}", user.email if user is not None else None, True
@@ -131,7 +132,7 @@ async def upload_zip_merge(
 ):
     store = request.app.state.store
     project = store.get(pid)
-    payload = await file.read()
+    payload = await read_bounded(file, "content", config.IMPORT_MAX_UPLOAD_MB * 1024 * 1024)
     result = await asyncio.to_thread(latex_files.merge_zip, project, payload)
     if result["added"]:
         await asyncio.to_thread(
@@ -145,9 +146,10 @@ async def upload_zip_merge(
 
 
 @router.get("/latex/export-zip")
-async def export_zip(pid: str, request: Request):
+async def export_zip(pid: str, request: Request, user: auth.CurrentUser = None):
     store = request.app.state.store
     project = store.get(pid)
+    await auth.check_download_allowed(pid, user, request=request)
     data = await asyncio.to_thread(latex_files.export_zip_bytes, project)
     filename = f"{project.title or pid}.zip"
     return Response(

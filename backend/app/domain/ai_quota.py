@@ -42,6 +42,84 @@ def limit() -> int:
     return max(0, int(getattr(load_org(), "ai_user_daily_tokens", 0) or 0))
 
 
+def org_limit() -> int:
+    """机构级每日总上限（org.ai_daily_tokens）；0=不限。"""
+    return max(0, int(getattr(load_org(), "ai_daily_tokens", 0) or 0))
+
+
+def project_limit(project_dir: str | None) -> int:
+    """项目级每日上限（studio.json ai_daily_tokens）；未设置或 0=不限。"""
+    if not project_dir:
+        return 0
+    settings_path = os.path.join(project_dir, "studio.json")
+    if not os.path.isfile(settings_path):
+        return 0
+    try:
+        with open(settings_path, encoding="utf-8") as f:
+            raw = json.load(f)
+        val = raw.get("ai_daily_tokens")
+        if isinstance(val, int) and not isinstance(val, bool) and val > 0:
+            return val
+    except Exception:  # noqa: BLE001
+        pass
+    return 0
+
+
+def _sum_today_dir_org_tokens(directory: str, day_str: str) -> int:
+    """统计指定目录下今日机构通道（排除 source=user BYOK）的已消耗 token 总量。"""
+    from app.ai.client import USAGE_FILE
+
+    path = os.path.join(directory, USAGE_FILE)
+    if not os.path.isfile(path):
+        return 0
+    total = 0
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    r = json.loads(line)
+                except ValueError:
+                    continue
+                if not r.get("ok", True) or r.get("source") == "user":
+                    continue
+                ts = r.get("ts")
+                if not isinstance(ts, (int, float)):
+                    continue
+                if datetime.fromtimestamp(float(ts), config.TZ).strftime("%Y-%m-%d") == day_str:
+                    total += max(0, int(r.get("total_tokens") or 0))
+    except OSError:
+        return 0
+    return total
+
+
+def org_used_today(now: float | None = None) -> int:
+    """机构级今日总用量（机构级台账 + 全部项目台账，仅统计机构通道）。"""
+    day_str = _day_now(now)
+    root = config.PROJECTS_DIR
+    total = _sum_today_dir_org_tokens(root, day_str)
+    if os.path.isdir(root):
+        try:
+            for name in os.listdir(root):
+                if name.startswith("."):
+                    continue
+                pdir = os.path.join(root, name)
+                if os.path.isdir(pdir) and os.path.isfile(os.path.join(pdir, "studio.json")):
+                    total += _sum_today_dir_org_tokens(pdir, day_str)
+        except OSError:
+            pass
+    return total
+
+
+def project_used_today(project_dir: str | None, now: float | None = None) -> int:
+    """项目级今日机构通道用量。"""
+    if not project_dir:
+        return 0
+    return _sum_today_dir_org_tokens(project_dir, _day_now(now))
+
+
 def _load(uid: str | None, now: float | None = None) -> dict:
     day = _day_now(now)
     p = quota_path(uid)
@@ -90,15 +168,39 @@ def check(uid: str | None, now: float | None = None) -> None:
 _INFLIGHT_ESTIMATE = 2000  # 在途请求的预留估值：上游 usage 未知前，按典型调用预留一档
 
 
-def reserve(uid: str | None, est: int = _INFLIGHT_ESTIMATE, now: float | None = None) -> int:
+def reserve(uid: str | None, est: int = _INFLIGHT_ESTIMATE, now: float | None = None,
+            project_dir: str | None = None) -> int:
     """请求时预留（check+扣减在同一 flock 内，封住「上游调用在途时排队请求继续放行」的超额窗口）。
+    同步校验：per-user (org.ai_user_daily_tokens)、机构总预算 (org.ai_daily_tokens)、项目级 (settings.ai_daily_tokens)。
     返回实际预留值（不限额时 0）。落账用 settle(actual, cushion) 多退少补；
     上游失败未回调 on_record 的极端路径会滞留预留值（≤est，跨日自然归零）。"""
     cap = limit()
-    if cap <= 0:
+    org_cap = org_limit()
+    proj_cap = project_limit(project_dir)
+    if cap <= 0 and org_cap <= 0 and proj_cap <= 0:
         return 0
     est = max(1, int(est))
     with atomic.studio_lock(config.PROJECTS_DIR, "ai-quota"):
+        if org_cap > 0:
+            org_used = org_used_today(now)
+            if org_used >= org_cap:
+                raise kind_error(
+                    "budget",
+                    f"团队今日 AI 总用量已达预算上限（{org_used}/{org_cap} tokens）。"
+                    "自带 API Key（账户 → AI 接入）不受此限，或明日再试／联系管理员调整。",
+                    detail={"scope": "org", "used": org_used, "quota": org_cap},
+                )
+        if proj_cap > 0 and project_dir:
+            proj_used = project_used_today(project_dir, now)
+            if proj_used >= proj_cap:
+                raise kind_error(
+                    "budget",
+                    f"本项目今日 AI 用量已达预算上限（{proj_used}/{proj_cap} tokens）。"
+                    "自带 API Key（账户 → AI 接入）不受此限，或明日再试／调整项目预算。",
+                    detail={"scope": "project", "used": proj_used, "quota": proj_cap},
+                )
+        if cap <= 0:
+            return 0
         row = _load(uid, now)
         used = int(row.get("used") or 0)
         if used >= cap:
@@ -106,7 +208,7 @@ def reserve(uid: str | None, est: int = _INFLIGHT_ESTIMATE, now: float | None = 
                 "budget",
                 f"你的今日 AI 用量已达上限（{used}/{cap} tokens）。自带 API Key（账户 → AI 接入）不受此限，"
                 "或明日再试／联系管理员调整。",
-                detail={"used": used, "quota": cap},
+                detail={"scope": "user", "used": used, "quota": cap},
             )
         grant = min(est, max(0, cap - used))
         row["used"] = used + grant

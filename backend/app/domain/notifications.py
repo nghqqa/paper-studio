@@ -3,8 +3,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 import os
+import threading
 import uuid
 from collections.abc import Callable
 
@@ -14,7 +17,9 @@ from sqlalchemy.orm import Session
 from app import config
 from app.auth.models import Notification, ProjectAcl, User
 from app.domain import db_sink as sink
-from app.domain import events
+from app.domain import events, mail
+
+log = logging.getLogger("paper_studio.notifications")
 
 _ROLE_ZH = {
     "owner": "所有者",
@@ -57,6 +62,53 @@ def _actor_name(ev: events.Event, fallback: str = "协作者") -> str:
 
 def _actor_uuid(ev: events.Event) -> uuid.UUID | None:
     return _uuid(ev.actor.get("id")) if ev.actor else None
+
+
+def _recipient_emails(user_ids: list[uuid.UUID]) -> list[str]:
+    if not user_ids:
+        return []
+    with Session(sink.engine()) as s:
+        rows = (
+            s.execute(select(User.email).where(User.id.in_(user_ids), User.is_active.is_(True)))
+            .scalars()
+            .all()
+        )
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in rows:
+        email = str(raw or "").strip()
+        if email and "@" in email and email not in seen:
+            seen.add(email)
+            out.append(email)
+    return out
+
+
+def _dispatch_mail(user_ids: list[uuid.UUID], subject: str, body: str) -> None:
+    """异步投递通知邮件（未配置 SMTP 或无有效邮箱时静默跳过；失败仅记日志，绝不阻塞主流程）。"""
+    if not mail.configured() or not user_ids:
+        return
+    try:
+        emails = _recipient_emails(user_ids)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("查询通知收件邮箱失败（%s）：%s", type(exc).__name__, exc)
+        return
+    if not emails:
+        return
+    text_body = body.strip() if body and body.strip() else subject
+
+    async def _send_all() -> None:
+        for addr in emails:
+            try:
+                await mail.send(addr, f"[研稿] {subject}", text_body)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("异步邮件通知失败（%s）：%s", type(exc).__name__, exc)
+
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        threading.Thread(target=lambda: asyncio.run(_send_all()), daemon=True).start()
+    else:
+        loop.create_task(_send_all())
 
 
 def _project_recipients(pid: str, *, exclude_ids: set[str] | None = None) -> list[uuid.UUID]:
@@ -113,6 +165,7 @@ def _on_member_changed(ev: events.Event) -> None:
             }
         ],
     )
+    _dispatch_mail([target_uid], f"已加入论文项目：{title}"[:200], f"{_actor_name(ev)} 将你设为「{role_zh}」")
 
 
 def _on_comment_mention(ev: events.Event) -> None:
@@ -148,6 +201,11 @@ def _on_comment_mention(ev: events.Event) -> None:
         )
     if rows:
         sink.write(Notification, rows)
+        _dispatch_mail(
+            list(seen),
+            f"{_actor_name(ev)} 在《{title}》中提到了你"[:200],
+            str(ev.data.get("file") or ""),
+        )
 
 
 def _on_comment_created(ev: events.Event) -> None:
@@ -182,6 +240,7 @@ def _on_comment_created(ev: events.Event) -> None:
         for uid in recipients
     ]
     sink.write(Notification, rows)
+    _dispatch_mail(recipients, f"{_actor_name(ev)} 在《{title}》{action}"[:200], snippet)
 
 
 def _on_share_commented(ev: events.Event) -> None:
@@ -212,6 +271,7 @@ def _on_share_commented(ev: events.Event) -> None:
         for uid in recipients
     ]
     sink.write(Notification, rows)
+    _dispatch_mail(recipients, f"外部审阅者 {guest} 在《{title}》留下了批注"[:200], quote)
 
 
 def _on_share_confirmed(ev: events.Event) -> None:
@@ -242,6 +302,7 @@ def _on_share_confirmed(ev: events.Event) -> None:
         for uid in recipients
     ]
     sink.write(Notification, rows)
+    _dispatch_mail(recipients, f"{guest} 已确认《{title}》定稿"[:200], body)
 
 
 def install() -> Callable[[], None]:

@@ -16,7 +16,7 @@ from pydantic import BaseModel
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
-from app import config
+from app import auth, config
 from app.auth import CurrentUser
 from app.domain import events
 from app.errors import error_detail, not_implemented
@@ -151,6 +151,7 @@ async def list_invites(pid: str):
 @router.post("/invites", status_code=201)
 async def create_invite(pid: str, body: InviteIn, user: CurrentUser):
     _check_on()
+    auth.forbid_demo(user, "邀请或修改项目成员")
     _check_role(body.role)
     from app.auth import acl
 
@@ -172,8 +173,9 @@ async def create_invite(pid: str, body: InviteIn, user: CurrentUser):
 
 
 @router.put("/invites/{email}")
-async def set_invite_role(pid: str, email: str, body: InviteRoleIn):
+async def set_invite_role(pid: str, email: str, body: InviteRoleIn, user: CurrentUser):
     _check_on()
+    auth.forbid_demo(user, "修改项目成员邀请")
     _check_role(body.role)
     out = await set_pending_role(pid, email, body.role)
     if out is None:
@@ -182,8 +184,9 @@ async def set_invite_role(pid: str, email: str, body: InviteRoleIn):
 
 
 @router.delete("/invites/{email}")
-async def revoke_invite(pid: str, email: str):
+async def revoke_invite(pid: str, email: str, user: CurrentUser):
     _check_on()
+    auth.forbid_demo(user, "撤销项目成员邀请")
     if not await delete_pending(pid, email):
         raise HTTPException(404, error_detail("not_found", "邀请不存在或已被接受"))
     return await list_pending(pid)

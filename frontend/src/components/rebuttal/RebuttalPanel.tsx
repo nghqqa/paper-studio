@@ -1,10 +1,12 @@
-import { Download, Loader2 } from 'lucide-react'
+import { useState } from 'react'
+import { Download, Loader2, Sparkles } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useI18n } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 import { RebuttalArchiveView } from './RebuttalArchiveView'
 import { RebuttalImportList } from './RebuttalImportList'
 import { RebuttalItemDetail } from './RebuttalItemDetail'
+import { RebuttalSimulateView } from './RebuttalSimulateView'
 import { EXPORTS } from './rebuttalHelpers'
 import { useRebuttalState } from './useRebuttalState'
 
@@ -26,6 +28,7 @@ export function RebuttalPanel({
 }) {
   const { tr } = useI18n()
   const rb = useRebuttalState({ pid, canEdit, activeFile, cursorLine })
+  const [simulateOpen, setSimulateOpen] = useState(false)
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-panel" data-testid="rebuttal-panel">
@@ -44,6 +47,17 @@ export function RebuttalPanel({
           </p>
         </div>
         <div className="flex items-center gap-0.5">
+          <Button
+            variant={simulateOpen ? 'primary' : 'ghost'}
+            size="sm"
+            className="h-6 gap-0.5 px-1.5 text-2xs"
+            onClick={() => setSimulateOpen((v) => !v)}
+            data-testid="rebuttal-simulate-toggle"
+            title={tr('投稿前 AI 模拟审稿（预演）', 'Pre-submission simulated peer review')}
+          >
+            <Sparkles aria-hidden className="size-3" />
+            {tr('模拟审稿', 'Simulate')}
+          </Button>
           {EXPORTS.map(({ fmt, label }) => (
             <Button
               key={fmt}
@@ -100,7 +114,18 @@ export function RebuttalPanel({
           </div>
         )}
 
-        {rb.viewRound !== 'current' && rb.roundDetail ? (
+        {simulateOpen ? (
+          <RebuttalSimulateView
+            pid={pid}
+            canEdit={canEdit}
+            mode={mode}
+            activeFile={activeFile}
+            onImportedToRebuttal={async () => {
+              await rb.load()
+              setSimulateOpen(false)
+            }}
+          />
+        ) : rb.viewRound !== 'current' && rb.roundDetail ? (
           <RebuttalArchiveView roundDetail={rb.roundDetail} />
         ) : rb.selected && rb.form ? (
           <RebuttalItemDetail

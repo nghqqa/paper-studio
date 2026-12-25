@@ -345,7 +345,9 @@ def test_download_policy_has_server_enforcement(matrix):
     assert r.status_code == 200, r.text
     try:
         assert matrix["users"]["viewer"].get(f"/api/projects/{pid}/word/download").status_code == 403
-        assert owner.post(f"/api/projects/{pid}/word/export/pdf").status_code == 403
+        assert matrix["users"]["viewer"].post(f"/api/projects/{pid}/word/export/pdf").status_code == 403
+        # P0-F4: allow_download=False 不得拦截 owner（穿过 ACL 校验到达 DS）
+        assert owner.post(f"/api/projects/{pid}/word/export/pdf").status_code != 403
     finally:
         owner.put(f"/api/projects/{pid}/collab-settings", json={"allow_download": True})
 

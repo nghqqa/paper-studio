@@ -34,6 +34,18 @@ RUN if [ -n "$APT_MIRROR" ]; then \
         texlive-plain-generic latexdiff latexmk pandoc git poppler-utils curl fontconfig \
     && rm -rf /var/lib/apt/lists/*
 
+# Harden TeX Live defaults: disable shell-escape and restrict file I/O to paranoid mode
+RUN mkdir -p /etc/texmf/texmf.d && \
+    printf 'openin_any = p\nopenout_any = p\nshell_escape = f\n' > /etc/texmf/texmf.d/99-paper-studio-sandbox.cnf && \
+    if command -v update-texmf >/dev/null 2>&1; then \
+      update-texmf; \
+    else \
+      TEXMF_CNF="$(kpsewhich texmf.cnf 2>/dev/null || true)"; \
+      if [ -n "$TEXMF_CNF" ] && [ -w "$TEXMF_CNF" ]; then \
+        cat /etc/texmf/texmf.d/99-paper-studio-sandbox.cnf >> "$TEXMF_CNF"; \
+      fi; \
+    fi
+
 # Map common CJK font names (SimSun/SimHei/FangSong/KaiTi) to bundled open-source Fandol fonts
 COPY docker/fonts-cjk-alias.conf /etc/fonts/conf.d/65-cjk-alias.conf
 RUN mkdir -p /usr/local/share/fonts && \

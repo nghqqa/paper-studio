@@ -1,4 +1,4 @@
-import { goDashboard, readHashShareToken, takeShareToken } from '@/lib/hash'
+import { goDashboard, normalizeReturnHash, parseHash, readHashShareToken, takeReturnHash, takeShareToken } from '@/lib/hash'
 import { getLocale, type Locale } from '@/lib/i18n'
 import { useStudio } from '@/store'
 
@@ -28,7 +28,7 @@ export function authErrorText(raw: string, locale: Locale = getLocale()): string
 }
 
 /** 登录成功后的去向：分享链接 → 留在 / 恢复 #/share/<token>（ShareAccept 接手）；来处是可见案卷（深链接）→ 回该案；否则落地面板 #/（13 §5） */
-export async function enterWorkspace(returnPid: string | null): Promise<void> {
+export async function enterWorkspace(returnPid: string | null, returnHash?: string | null): Promise<void> {
   const s = useStudio.getState()
   await s.loadProjects()
   if (readHashShareToken()) return
@@ -37,6 +37,18 @@ export async function enterWorkspace(returnPid: string | null): Promise<void> {
   if (stashed) {
     window.location.hash = `/share/${encodeURIComponent(stashed)}`
     return
+  }
+  const safeHash = normalizeReturnHash(returnHash ?? takeReturnHash())
+  if (safeHash) {
+    const parsed = parseHash(safeHash)
+    if (parsed.kind === 'project') {
+      const projects = useStudio.getState().projects
+      if (projects.some((p) => p.id === parsed.pid)) {
+        window.location.hash = safeHash.replace(/^#/, '')
+        await useStudio.getState().openProject(parsed.pid)
+        return
+      }
+    }
   }
   const projects = useStudio.getState().projects
   if (returnPid && projects.some((p) => p.id === returnPid)) await useStudio.getState().openProject(returnPid)

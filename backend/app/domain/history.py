@@ -272,10 +272,22 @@ def commit(project_dir: str, message: str = "save", author: str | None = None) -
         return head(project_dir)
 
 
+def _is_latex_dir(project_dir: str) -> bool:
+    import json
+
+    sp = os.path.join(project_dir, "studio.json")
+    try:
+        with open(sp, encoding="utf-8") as f:
+            return json.load(f).get("source_format") == "latex"
+    except (OSError, ValueError):
+        return False
+
+
 def commit_case(project_dir: str, message: str, author: str | None = None) -> str | None:
     """只提交 case.json（台账 / 状态事件，W4-A）：add -- case.json；无变化 / git 缺失 ⇒ None。
+    LaTeX 工程共用 .studio/history（黑名单模式排除 case.json），不得调用白名单 ensure_repo 覆写 exclude。
     与 commit() 分开：保存正文不会顺手把台账改动混进「save」版本，状态事件在 log 里独立成行（added/deleted 都是 0）。"""
-    if _git_bin() is None or not os.path.isfile(os.path.join(project_dir, CASE_FILE)):
+    if _git_bin() is None or not os.path.isfile(os.path.join(project_dir, CASE_FILE)) or _is_latex_dir(project_dir):
         return None
     with repo_lock(project_dir):
         if ensure_repo(project_dir):

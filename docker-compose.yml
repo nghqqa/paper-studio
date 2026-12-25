@@ -118,7 +118,7 @@ services:
         exec /app/ds/run-document-server.sh "$$@"
       - --
     ports:
-      - "${ONLYOFFICE_BIND:-0.0.0.0}:${ONLYOFFICE_PORT:-9980}:80"
+      - "${ONLYOFFICE_BIND:-127.0.0.1}:${ONLYOFFICE_PORT:-9980}:80"
     environment:
       JWT_ENABLED: "true"
       JWT_SECRET: ${ONLYOFFICE_JWT_SECRET:-}

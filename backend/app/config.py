@@ -51,6 +51,11 @@ def validate_auth_secret(env: dict[str, str] | None = None) -> None:
 COOKIE_SECURE = _env("PAPER_STUDIO_COOKIE_SECURE", "PATENT_STUDIO_COOKIE_SECURE", "off").strip().lower() == "on"
 # AI 中转站 key 只从这一个变量读；provider=mock 时不出站
 AI_KEY = _env("PAPER_STUDIO_AI_KEY", "PATENT_STUDIO_AI_KEY", "").strip()
+AI_BASE_URL = _env("PAPER_STUDIO_AI_BASE_URL", "PATENT_STUDIO_AI_BASE_URL", "").strip()
+# 可信反向代理 IP/CIDR（逗号分隔）：仅当直连来源命中时才采信 X-Forwarded-For
+TRUSTED_PROXIES: frozenset[str] = frozenset(
+    x.strip() for x in _env("PAPER_STUDIO_TRUSTED_PROXIES", "PATENT_STUDIO_TRUSTED_PROXIES", "").split(",") if x.strip()
+)
 
 # 业务统一本地时区：期限倒计时/日历语义一律按此（UTC 容器内不得用本地 tz）
 TZ = ZoneInfo("Asia/Shanghai")
@@ -61,6 +66,13 @@ LATEX_LATEXMK = _env("PAPER_STUDIO_LATEXMK", "PATENT_STUDIO_LATEXMK", "latexmk")
 LATEX_EXTRA_PATH = _env("PAPER_STUDIO_LATEX_EXTRA_PATH", "PATENT_STUDIO_LATEX_EXTRA_PATH", "").strip()
 LATEX_TIMEOUT_S = int(_env("PAPER_STUDIO_LATEX_TIMEOUT", "PATENT_STUDIO_LATEX_TIMEOUT", "240"))
 LATEX_ENGINES = ("pdflatex", "xelatex", "lualatex")
+_RAW_ALLOW_LUALATEX = _env("PAPER_STUDIO_ALLOW_LUALATEX", "PATENT_STUDIO_ALLOW_LUALATEX", "").strip().lower()
+if _RAW_ALLOW_LUALATEX in ("on", "true", "1", "yes"):
+    ALLOW_LUALATEX = True
+elif _RAW_ALLOW_LUALATEX in ("off", "false", "0", "no"):
+    ALLOW_LUALATEX = False
+else:
+    ALLOW_LUALATEX = not AUTH_ON
 
 # 任务运行边界：并发上限（默认单任务）与子进程资源上限（POSIX RLIMIT）
 LATEX_CONCURRENCY = int(_env("PAPER_STUDIO_LATEX_CONCURRENCY", "PATENT_STUDIO_LATEX_CONCURRENCY", "1"))
@@ -163,6 +175,7 @@ CONTACT_NOTE = _env("PAPER_STUDIO_CONTACT_NOTE", "PATENT_STUDIO_CONTACT_NOTE", "
 # 免注册一键体验模式（默认关闭；开启后开放 POST /api/auth/demo-login 隔离非超管访客账号）
 DEMO_MODE = _env("PAPER_STUDIO_DEMO_MODE", "PATENT_STUDIO_DEMO_MODE", "off").strip().lower() == "on"
 DEMO_USER_EMAIL = "demo@demo.paperstudio.org"
+DEMO_MAX_PROJECTS = 3
 
 # 注册访问控制（默认开放注册，可通过环境变量预设或由管理员在平台设置中实时调整）
 _RAW_REG_MODE = _env("PAPER_STUDIO_REGISTRATION_MODE", "PATENT_STUDIO_REGISTRATION_MODE", "open").strip().lower()

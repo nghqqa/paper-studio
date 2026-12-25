@@ -266,6 +266,8 @@ def export_tree(project_dir: str, ref: str, dst_dir: str) -> None:
     full = resolve(project_dir, ref)
     ls = _run(project_dir, "ls-tree", "-r", "--name-only", "-z", full).stdout
     for rel in (p for p in ls.split("\0") if p):
+        if not _is_source_rel(rel):
+            continue
         target = os.path.realpath(os.path.join(dst_real, *rel.split("/")))
         if target != dst_real and not target.startswith(dst_real + os.sep):
             continue
@@ -291,11 +293,13 @@ def restore(project_dir: str, sha: str, author: str | None = None) -> dict:
     with repo_lock(project_dir):
         _ensure_repo(project_dir)
         ls = _run(project_dir, "ls-tree", "-r", "--name-only", "-z", full).stdout
-        target = [p for p in ls.split("\0") if p]
+        target = [p for p in ls.split("\0") if p and _is_source_rel(p)]
         written = 0
         for rel in target:
+            p = os.path.realpath(os.path.join(root, *rel.split("/")))
+            if p != root and not p.startswith(root + os.sep):
+                continue
             data = _run(project_dir, "cat-file", "blob", f"{full}:{rel}", binary=True).stdout
-            p = os.path.join(root, *rel.split("/"))
             os.makedirs(os.path.dirname(p) or root, exist_ok=True)
             with open(p, "wb") as f:
                 f.write(data)

@@ -473,8 +473,9 @@ def test_word_milestones_diff_restore_and_revision_kit(env):
 
     owner.put(f"/api/projects/{pid}/collab-settings", json={"allow_download": False})
     try:
-        assert owner.post(f"/api/projects/{pid}/word/export-revision-kit", json={}).status_code == 403
-        assert owner.get(f"/api/projects/{pid}/word/diff?base_vid={v1_id}&target_vid={v2_id}").status_code == 403
+        # P0-F4: allow_download=False 不得把 owner 锁死
+        assert owner.post(f"/api/projects/{pid}/word/export-revision-kit", json={}).status_code == 200
+        assert owner.get(f"/api/projects/{pid}/word/diff?base_vid={v1_id}&target_vid={v2_id}").status_code == 200
     finally:
         owner.put(f"/api/projects/{pid}/collab-settings", json={"allow_download": True})
 

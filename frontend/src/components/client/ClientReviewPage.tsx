@@ -21,6 +21,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { StatusDot } from '@/components/ui/status-dot'
 import { useIsDesktop } from '@/hooks/useMisc'
 import { api } from '@/lib/api'
+import { publicShareApi, type PublicRevisionsResponse } from '@/lib/api/public_share'
 import { cn } from '@/lib/utils'
 import { pageTitle } from '@/lib/brand'
 import { fmtDateTime } from '@/lib/format'
@@ -103,12 +104,27 @@ export function ClientReviewPage({ token }: { token: string }) {
   const [composer, setComposer] = useState<{ open: boolean; anchor: PublicAnchor | null }>({ open: false, anchor: null })
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [page, setPage] = useState<{ current: number; total: number }>({ current: 1, total: 0 })
+  const [revisions, setRevisions] = useState<PublicRevisionsResponse | null>(null)
   const onPage = useCallback((current: number, total: number) => setPage({ current, total }), [])
 
   useEffect(() => {
     void st().openPublic(token)
     return () => st().resetPublic()
   }, [token, st])
+
+  useEffect(() => {
+    if (!meta || expired || invalid) return
+    const ctrl = new AbortController()
+    void publicShareApi
+      .publicRevisions(token, ctrl.signal)
+      .then((res) => {
+        if (!ctrl.signal.aborted) setRevisions(res)
+      })
+      .catch(() => {
+        if (!ctrl.signal.aborted) setRevisions(null)
+      })
+    return () => ctrl.abort()
+  }, [token, meta, expired, invalid])
 
   useEffect(() => {
     document.title = meta
@@ -327,6 +343,48 @@ export function ClientReviewPage({ token }: { token: string }) {
               <div className="min-h-0 flex-1 overflow-y-auto">
                 <CommentThreads comments={comments} canComment={canComment} />
               </div>
+              {revisions && (revisions.versions.length > 0 || revisions.latest_diff) && (
+                <details className="shrink-0 border-t border-border bg-panel px-4 py-2 text-xs" data-testid="client-revisions">
+                  <summary className="cursor-pointer select-none font-medium text-fg-strong">
+                    {t(`历史版本与修订摘要（${revisions.versions.length}）`, `Revision History (${revisions.versions.length})`)}
+                  </summary>
+                  <div className="mt-2 max-h-48 space-y-1.5 overflow-y-auto">
+                    {revisions.versions.map((v, i) => (
+                      <div key={String(v.id ?? i)} className="rounded border border-border bg-app px-2 py-1">
+                        <div className="flex items-center justify-between gap-2 text-2xs text-fg-muted">
+                          <span className="font-mono">{v.id ?? '—'}</span>
+                          <span className="tabular-nums">
+                            {v.added != null || v.deleted != null ? `+${v.added ?? 0} / -${v.deleted ?? 0}` : ''}
+                          </span>
+                        </div>
+                        {(v.message || v.label) && (
+                          <div className="mt-0.5 truncate text-fg">{v.message || v.label}</div>
+                        )}
+                      </div>
+                    ))}
+                    {revisions.latest_diff && (
+                      <div className="rounded border border-border bg-app px-2 py-1.5 text-2xs text-fg-muted" data-testid="client-latest-diff">
+                        <div className="font-medium text-fg-strong">
+                          {revisions.latest_diff.kind === 'latexdiff'
+                            ? t('最近差异对比（latexdiff）', 'Latest Diff (latexdiff)')
+                            : t('最近差异摘要（Word）', 'Latest Diff Summary (Word)')}
+                        </div>
+                        {revisions.latest_diff.kind === 'latexdiff' ? (
+                          <div className="mt-0.5 font-mono">
+                            {String(revisions.latest_diff.base_ref ?? '').slice(0, 8)} → {String(revisions.latest_diff.target_ref ?? '').slice(0, 8)}
+                          </div>
+                        ) : revisions.latest_diff.redacted ? (
+                          <div className="mt-0.5">{t('此链接禁复制，差异文本已脱敏隐藏', 'Diff text hidden (copying disabled)')}</div>
+                        ) : (
+                          <div className="mt-0.5 tabular-nums">
+                            +{revisions.latest_diff.added ?? 0} / -{revisions.latest_diff.removed ?? 0}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </details>
+              )}
             </aside>
           </div>
 

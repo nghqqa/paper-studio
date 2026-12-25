@@ -23,6 +23,7 @@ import threading
 import time
 import uuid
 import zipfile
+import zlib
 
 from app import config
 from app.domain.projects import ProjectError
@@ -51,6 +52,32 @@ def _candidate_sort_key(path: str) -> tuple:
 
 class ImportRejected(ProjectError):
     """导入被拒绝：带明确原因清单（不静默删减）。"""
+
+
+def read_zip_member_bounded(
+    zf: zipfile.ZipFile,
+    info: zipfile.ZipInfo,
+    max_bytes: int,
+    *,
+    chunk_size: int = 65536,
+    label: str | None = None,
+) -> bytes:
+    """流式读取 ZIP 条目并按真实解压字节数强制截断（不信任头部 file_size，防 ZIP 炸弹）。"""
+    if max_bytes < 0:
+        raise ImportRejected(f"解压总量超过上限：{label or info.filename}", 413)
+    buf = bytearray()
+    try:
+        with zf.open(info, "r") as src:
+            while True:
+                chunk = src.read(chunk_size)
+                if not chunk:
+                    break
+                buf.extend(chunk)
+                if len(buf) > max_bytes:
+                    raise ImportRejected(f"解压大小超过上限：{label or info.filename}", 413)
+    except (RuntimeError, zlib.error, zipfile.BadZipFile, OSError) as e:
+        raise ImportRejected(f"损坏或不支持的压缩条目（{label or info.filename}）：{e}", 422) from e
+    return bytes(buf)
 
 
 def _prune_stale() -> None:
@@ -122,32 +149,51 @@ def stage_zip(filename: str, payload: bytes) -> dict:
             if any(d in FORBIDDEN_DIRS for d in low_parts[:-1]) or base_low in FORBIDDEN_FILES:
                 raise ImportRejected(
                     f"拒绝覆盖平台内部路径：{norm}（.studio/reviews/figs-src/attachments/docs 与平台元数据文件不可导入）", 422)
-            # 单文件大小
-            size = info.file_size
-            if size > config.IMPORT_MAX_FILE_MB * 1024 * 1024:
+            # 单文件声明大小预检（真实字节数仍在下方流式校验）
+            file_limit = config.IMPORT_MAX_FILE_MB * 1024 * 1024
+            total_limit = config.IMPORT_MAX_TOTAL_MB * 1024 * 1024
+            if info.file_size > file_limit:
                 raise ImportRejected(
-                    f"条目 {norm} {size / 1048576:.1f}MB 超过单文件上限 {config.IMPORT_MAX_FILE_MB}MB", 413)
-            total += size
-            if total > config.IMPORT_MAX_TOTAL_MB * 1024 * 1024:
-                raise ImportRejected(
-                    f"解压总量超过上限 {config.IMPORT_MAX_TOTAL_MB}MB", 413)
+                    f"条目 {norm} {info.file_size / 1048576:.1f}MB 超过单文件上限 {config.IMPORT_MAX_FILE_MB}MB", 413)
             # 重名（大小写不敏感，Windows/Linux 互操作）
             key = norm.lower()
             if key in seen:
                 raise ImportRejected(f"重名路径（大小写不敏感）：{norm} 与 {seen[key]}", 422)
             seen[key] = norm
 
-            data = zf.read(info)
             rel = norm.replace("/", os.sep)
             dst = os.path.join(check_dir, rel)
             os.makedirs(os.path.dirname(dst) or check_dir, exist_ok=True)
-            with open(dst, "wb") as f:
-                f.write(data)
+            actual_size = 0
+            head_buf = bytearray()
+            try:
+                with zf.open(info, "r") as src, open(dst, "wb") as f:
+                    while True:
+                        chunk = src.read(65536)
+                        if not chunk:
+                            break
+                        actual_size += len(chunk)
+                        total += len(chunk)
+                        if actual_size > file_limit:
+                            raise ImportRejected(
+                                f"条目 {norm} 真实解压大小超过单文件上限 {config.IMPORT_MAX_FILE_MB}MB", 413
+                            )
+                        if total > total_limit:
+                            raise ImportRejected(
+                                f"解压总量超过上限 {config.IMPORT_MAX_TOTAL_MB}MB", 413
+                            )
+                        if len(head_buf) < 8192:
+                            head_buf.extend(chunk[: 8192 - len(head_buf)])
+                        f.write(chunk)
+            except ImportRejected:
+                raise
+            except (RuntimeError, zlib.error, zipfile.BadZipFile, OSError) as e:
+                raise ImportRejected(f"解压条目失败（{norm}）：{e}", 422) from e
 
             editable = norm.lower().endswith((".tex", ".bib", ".cls", ".sty", ".bst", ".txt"))
-            files.append({"path": norm, "size": size, "editable": editable})
+            files.append({"path": norm, "size": actual_size, "editable": editable})
             if editable and norm.lower().endswith(".tex"):
-                head = data[:8192].decode("utf-8", "replace")
+                head = bytes(head_buf).decode("utf-8", "replace")
                 if "\\documentclass" in head:
                     main_candidates.append(norm)
 

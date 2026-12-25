@@ -29,6 +29,7 @@ def _uid(user) -> str:
 
 @router.get("/tokens")
 async def list_tokens(user: auth.CurrentUser = None):
+    auth.forbid_demo(user, "创建或管理个人访问令牌")
     uid = _uid(user)
     items = await asyncio.to_thread(pat.list_tokens, uid)
     return {"tokens": items}
@@ -37,6 +38,7 @@ async def list_tokens(user: auth.CurrentUser = None):
 @router.post("/tokens", status_code=201)
 async def create_token(body: CreateTokenIn, request: Request, user: auth.CurrentUser = None):
     del request
+    auth.forbid_demo(user, "创建或管理个人访问令牌")
     uid = _uid(user)
     created = await asyncio.to_thread(pat.create_token, uid, body.name, body.expires_days)
     return {"token": created}
@@ -44,6 +46,7 @@ async def create_token(body: CreateTokenIn, request: Request, user: auth.Current
 
 @router.delete("/tokens/{token_id}")
 async def revoke_token(token_id: str, user: auth.CurrentUser = None):
+    auth.forbid_demo(user, "创建或管理个人访问令牌")
     uid = _uid(user)
     ok = await asyncio.to_thread(pat.revoke_token, uid, token_id)
     if not ok:

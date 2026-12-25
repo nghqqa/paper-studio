@@ -109,7 +109,14 @@ export class SaveBuildController {
   private notice: string | null = null
 
   private cancelIdle: (() => void) | null = null
+  private saveWaiters: Array<(ok: boolean) => void> = []
   private listeners = new Set<(s: ControllerSnapshot) => void>()
+
+  private resolveSaveWaiters(ok: boolean) {
+    if (!this.saveWaiters.length) return
+    const waiters = this.saveWaiters.splice(0, this.saveWaiters.length)
+    for (const fn of waiters) fn(ok)
+  }
 
   constructor(deps: SaveBuildDeps, events: ControllerEvents = {}, engine = 'pdflatex') {
     this.deps = deps
@@ -174,6 +181,27 @@ export class SaveBuildController {
     this.notice = null
     this.buildAfterSave = false
     this.manualBuildAfterSave = false
+    this.resolveSaveWaiters(false)
+    this.emit()
+  }
+
+  /** 清空当前文件缓冲与调度（如删除最后一个文件或关闭最后一个标签后防止继续向已删路径发 PUT）。 */
+  clear() {
+    this.cancelIdle?.()
+    this.cancelIdle = null
+    this.path = null
+    this.content = ''
+    this.savedSha = null
+    this.dirty = false
+    this.conflict = false
+    this.draftPaused = false
+    this.permLost = false
+    this.saveQueued = false
+    this.error = null
+    this.notice = null
+    this.buildAfterSave = false
+    this.manualBuildAfterSave = false
+    this.resolveSaveWaiters(false)
     this.emit()
   }
 
@@ -215,16 +243,23 @@ export class SaveBuildController {
     this.cancelIdle = this.deps.schedule(() => this.onIdle(), AUTO_SAVE_DEBOUNCE_MS)
   }
 
-  /** 手动保存（单飞：飞行中调用只排队）。显式保存视为草稿确认，成功后解除暂停。 */
-  saveNow(): void {
-    if (this.conflict) return
+  /** 手动保存（单飞：飞行中调用只排队）。显式保存视为草稿确认，成功后解除暂停。返回是否干净落盘。 */
+  saveNow(): Promise<boolean> {
+    if (this.conflict) return Promise.resolve(false)
     this.permLost = false
     if (this.draftPaused) this.draftPaused = false
+    if (!this.path) return Promise.resolve(true)
+    if (!this.dirty && !this.saving) return Promise.resolve(true)
     if (this.saving) {
       this.saveQueued = true
-      return
+      return new Promise<boolean>((resolve) => {
+        this.saveWaiters.push(resolve)
+      })
     }
-    void this.runSave()
+    return new Promise<boolean>((resolve) => {
+      this.saveWaiters.push(resolve)
+      void this.runSave()
+    })
   }
 
   /** 手动编译：dirty 先保存（显式编译同样确认草稿），保存完成点再启动编译；保存失败则不编译。 */
@@ -276,8 +311,14 @@ export class SaveBuildController {
       return
     }
     const rel = this.path
-    if (!rel) return
-    if (!this.dirty && forceBase === undefined) return
+    if (!rel) {
+      this.resolveSaveWaiters(true)
+      return
+    }
+    if (!this.dirty && forceBase === undefined) {
+      this.resolveSaveWaiters(true)
+      return
+    }
     const contentAtSend = this.content
     const base = forceBase !== undefined ? forceBase : this.savedSha
     this.saving = true
@@ -289,6 +330,7 @@ export class SaveBuildController {
       if (this.path !== rel) {
         // 飞行中切换了文件：绝不覆盖当前文件状态，仅通知调用方按内容一致与否清理旧文件草稿
         this.events.onSaved?.(rel, reply.sha, contentAtSend, false)
+        this.resolveSaveWaiters(false)
         this.emit()
         this.pump()
         return
@@ -306,12 +348,16 @@ export class SaveBuildController {
       this.conflict = false
       this.permLost = false
       this.events.onSaved?.(rel, reply.sha, contentAtSend, true)
+      if (!this.saveQueued) {
+        this.resolveSaveWaiters(!this.dirty)
+      }
       this.emit()
       this.chainBuildIfDue()
     } catch (e) {
       this.saving = false
       if (this.path !== rel) {
         this.events.onSaveError?.(rel, contentAtSend, base, e, false)
+        this.resolveSaveWaiters(false)
         this.emit()
         this.pump()
         return
@@ -342,6 +388,7 @@ export class SaveBuildController {
         this.error = tr(`保存失败：${this.deps.message(e)}`, `Save failed: ${this.deps.message(e)}`)
       }
       this.events.onSaveError?.(rel, contentAtSend, base, e, true)
+      this.resolveSaveWaiters(false)
       this.emit()
     }
     this.pump()
@@ -447,5 +494,6 @@ export class SaveBuildController {
   dispose() {
     this.cancelIdle?.()
     this.cancelIdle = null
+    this.resolveSaveWaiters(false)
   }
 }

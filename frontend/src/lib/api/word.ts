@@ -49,11 +49,19 @@ export interface WordEditorConfig {
   }
 }
 
+export interface WordPreflightFixHint {
+  file: string
+  line: number | null
+  action: string
+  suggested_instruction: string
+}
+
 export interface WordPreflightItem {
   rule_id: string
   status: 'pass' | 'warn' | 'unknown'
   evidence: string
   source: string
+  fix_hint?: WordPreflightFixHint
 }
 
 export interface WordPreflightReport {
@@ -84,7 +92,7 @@ export interface WordPreflightGet {
 }
 
 /** 规则集（多规则集架构，backend domain/word_preflight.py RULESETS） */
-export type WordPreflightRuleset = 'jcip-preflight' | 'cn-general' | 'double-blind'
+export type WordPreflightRuleset = 'jcip-preflight' | 'cn-general' | 'double-blind' | 'submission-readiness'
 
 export interface WordPreflightRunOptions {
   ruleset?: WordPreflightRuleset

@@ -121,6 +121,7 @@ def export_word(
             os.makedirs(os.path.dirname(dst) or src_dir, exist_ok=True)
             shutil.copy2(os.path.join(src_root, rel), dst)
         pandoc_runner.copy_docx_assets(assets_dir)
+        latex_build.scan_tex_unsafe_includes(src_dir)
 
         main_rel = main.replace(os.sep, "/")
         main_dir = os.path.dirname(main_rel)
@@ -147,30 +148,37 @@ def export_word(
         t0 = time.perf_counter()
         rc, out, err, pandoc_version = 0, "", "", ""
         if config.DOCX_EXPORT_RUNTIME == "docker":
-            parts = [
-                "pandoc --from=latex --to=docx --standalone --number-sections --wrap=auto",
+            docker_args = [
+                "--from=latex",
+                "--to=docx",
+                "--standalone",
+                "--number-sections",
+                "--wrap=auto",
             ]
             if prof.get("top_level"):
-                parts.append(f"--top-level-division={prof['top_level']}")
+                docker_args.append(f"--top-level-division={prof['top_level']}")
             if has_ref:
-                parts.append(f"--reference-doc=/proj/assets/{ref_name}")
+                docker_args.append(f"--reference-doc=/proj/assets/{ref_name}")
             if bib_rel:
-                parts.append("--citeproc")
+                docker_args.append("--citeproc")
                 if has_csl:
-                    parts.append("--csl=/proj/assets/gb7714-2015-numeric.csl")
-                parts.append(f"--metadata reference-section-title={ref_title}")
-                parts.append(f"--bibliography=/proj/src/{bib_rel}")
+                    docker_args.append("--csl=/proj/assets/gb7714-2015-numeric.csl")
+                docker_args.extend(["--metadata", f"reference-section-title={ref_title}"])
+                docker_args.append(f"--bibliography=/proj/src/{bib_rel}")
             if has_num_lua:
-                parts.append("--lua-filter=/proj/assets/numbering.lua")
+                docker_args.append("--lua-filter=/proj/assets/numbering.lua")
             if has_layout_lua:
-                parts.append("--lua-filter=/proj/assets/layout.lua")
-            parts.append(f"--resource-path={res_docker}")
-            parts.append(f"--output=/proj/paper.docx /proj/src/{main_rel}")
-            cmd = "pandoc --version | head -1; " + " ".join(parts)
+                docker_args.append("--lua-filter=/proj/assets/layout.lua")
+            docker_args.extend([
+                f"--resource-path={res_docker}",
+                "--output=/proj/paper.docx",
+                "--",
+                f"/proj/src/{main_rel}",
+            ])
             rc, out, err = pandoc_runner.run_pandoc_docker(
                 mount_dir=e_dir,
                 workdir="/proj/src",
-                cmd=cmd,
+                args=docker_args,
                 env_vars={
                     "PANDOC_NUMBERING_REPORT": "/proj/numbering.json",
                     "PANDOC_NUMBERING_SOFT": "1",
@@ -182,7 +190,7 @@ def export_word(
                 timeout_s=config.DOCX_EXPORT_TIMEOUT_S,
                 subprocess_run=subprocess.run,
             )
-            pandoc_version = out.strip().splitlines()[0] if out.strip() else ""
+            pandoc_version = out.strip().splitlines()[0] if out.strip().lower().startswith("pandoc") else ""
         else:
             # local：cwd=src（\input 相对主文件解析，同 jcip 实测教训）
             res_local = os.path.pathsep.join([".", main_dir] if main_dir else ["."])

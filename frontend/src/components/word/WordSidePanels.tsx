@@ -3,6 +3,7 @@ import { GlossaryPanel } from '@/components/paper/GlossaryPanel'
 import { LibraryPanel, type CitationStyle } from '@/components/paper/LibraryPanel'
 import { ProposalPanel } from '@/components/paper/ProposalPanel'
 import { RebuttalPanel } from '@/components/rebuttal/RebuttalPanel'
+import { PanelErrorBoundary } from '@/components/ui/error-boundary'
 import type { WordRenumberResult } from '@/lib/api/word'
 import { useI18n } from '@/lib/i18n'
 import { compressCitationNumbers, mergeCitationBrackets } from './citationBrackets'
@@ -17,6 +18,7 @@ type Tab = 'library' | 'glossary' | 'proposals' | 'preflight' | 'rebuttal' | 'co
 interface Props {
   pid: string
   docKey: string | null
+  allowedOrigin?: string | null
   canEdit: boolean
   canComment?: boolean
   canResolveComments?: boolean
@@ -28,11 +30,14 @@ interface Props {
   onClose: () => void
   onRenumberCitations?: (style?: CitationStyle) => Promise<WordRenumberResult | null>
   renumberBusy?: boolean
+  highlightCommentId?: string | null
+  onHighlightDone?: () => void
 }
 
 export function WordSidePanels({
   pid,
   docKey: docKeyProp,
+  allowedOrigin,
   canEdit,
   canComment = canEdit,
   canResolveComments = canEdit,
@@ -44,9 +49,11 @@ export function WordSidePanels({
   onClose,
   onRenumberCitations,
   renumberBusy = false,
+  highlightCommentId,
+  onHighlightDone,
 }: Props) {
   const { tr } = useI18n()
-  const br = useWordRefsBridge({ pid, docKeyProp, onRenumberCitations })
+  const br = useWordRefsBridge({ pid, docKeyProp, allowedOrigin, onRenumberCitations })
 
   return (
     <aside className="flex w-96 max-w-[90vw] min-h-0 flex-col border-l border-border bg-panel" data-testid="word-side-panel">
@@ -153,63 +160,81 @@ export function WordSidePanels({
       )}
 
       {open === 'library' && (
-        <LibraryPanel
-          pid={pid}
-          canEdit={canEdit}
-          activePath={null}
-          onInsertCitations={(keys) => void br.insertCitations(keys)}
-          onUpdateBibliography={() => void br.refreshBibliography()}
-          bibliographyBusy={br.bibBusy}
-          citationStyle={br.citationStyle}
-          onCitationStyleChange={br.setCitationStyle}
-          onStripBibMarkers={() => void br.stripBibMarkers()}
-          stripBibMarkersBusy={br.stripBusy}
-          onRenumberCitations={br.renumberCitations}
-          renumberBusy={renumberBusy}
-        />
+        <PanelErrorBoundary key="library" label={tr('文献', 'References')} onClose={onClose}>
+          <LibraryPanel
+            pid={pid}
+            canEdit={canEdit}
+            activePath={null}
+            onInsertCitations={(keys) => void br.insertCitations(keys)}
+            onUpdateBibliography={() => void br.refreshBibliography()}
+            bibliographyBusy={br.bibBusy}
+            citationStyle={br.citationStyle}
+            onCitationStyleChange={br.setCitationStyle}
+            onStripBibMarkers={() => void br.stripBibMarkers()}
+            stripBibMarkersBusy={br.stripBusy}
+            onRenumberCitations={br.renumberCitations}
+            renumberBusy={renumberBusy}
+          />
+        </PanelErrorBoundary>
       )}
 
-      {open === 'glossary' && <GlossaryPanel pid={pid} canEdit={canEdit} />}
+      {open === 'glossary' && (
+        <PanelErrorBoundary key="glossary" label={tr('术语表', 'Glossary')} onClose={onClose}>
+          <GlossaryPanel pid={pid} canEdit={canEdit} />
+        </PanelErrorBoundary>
+      )}
 
-      {open === 'preflight' && <WordPreflightPanel pid={pid} canEdit={canEdit} saving={saving} stateSha={stateSha} stateVersion={stateVersion} />}
+      {open === 'preflight' && (
+        <PanelErrorBoundary key="preflight" label={tr('投稿检查', 'Preflight')} onClose={onClose}>
+          <WordPreflightPanel pid={pid} canEdit={canEdit} saving={saving} stateSha={stateSha} stateVersion={stateVersion} />
+        </PanelErrorBoundary>
+      )}
 
       {open === 'rebuttal' && (
-        <div className="flex min-h-0 flex-1 flex-col">
-          <RebuttalPanel pid={pid} canEdit={canEdit} activeFile={null} cursorLine={null} onJump={() => {}} mode="word" />
-        </div>
+        <PanelErrorBoundary key="rebuttal" label={tr('回复信', 'Rebuttal')} onClose={onClose}>
+          <div className="flex min-h-0 flex-1 flex-col">
+            <RebuttalPanel pid={pid} canEdit={canEdit} activeFile={null} cursorLine={null} onJump={() => {}} mode="word" />
+          </div>
+        </PanelErrorBoundary>
       )}
 
       {open === 'comments' && (
-        <WordCommentsPanel
-          pid={pid}
-          canEdit={canEdit}
-          canComment={canComment}
-          canResolve={canResolveComments}
-          canPromoteRebuttal={canPromoteRebuttal}
-        />
+        <PanelErrorBoundary key="comments" label={tr('批注', 'Comments')} onClose={onClose}>
+          <WordCommentsPanel
+            pid={pid}
+            canEdit={canEdit}
+            canComment={canComment}
+            canResolve={canResolveComments}
+            canPromoteRebuttal={canPromoteRebuttal}
+            highlightCommentId={highlightCommentId}
+            onHighlightDone={onHighlightDone}
+          />
+        </PanelErrorBoundary>
       )}
 
       {open === 'proposals' && (
-        <ProposalPanel
-          pid={pid}
-          canEdit={canEdit}
-          activePath="document.docx"
-          dirty={false}
-          saving={false}
-          mode="word"
-          hideSectionOption
-          getSelection={br.getWordSelection}
-          captureCursorAnchor={br.captureWordCursorAnchor}
-          selectionChars={br.selection.trim().length}
-          applyProposal={canEdit ? br.applyWordProposal : async () => ({ ok: false, reason: 'readonly' as const })}
-          revertProposal={canEdit ? br.revertWordProposal : async () => ({ ok: false, reason: 'readonly' as const })}
-          onOpenFile={undefined}
-          locateProposal={() => {}}
-          headerNote={tr(
-            `Word 采纳为「原文全文精确检索 + 纯文本替换」（与采纳时的选区无关；保留段落样式，字符级格式不保留）；原文变化/多处命中/跨段一律阻断。${br.selection.trim() ? `已捕获选区 ${br.selection.trim().length} 字。` : '在左侧正文选中文字后生成。'}`,
-            `Word apply uses exact full-text search & plain-text replacement (preserves paragraph style, not inline formatting); blocked if text changed, ambiguous, or multi-paragraph. ${br.selection.trim() ? `Captured selection: ${br.selection.trim().length} chars.` : 'Select text in the document to generate.'}`,
-          )}
-        />
+        <PanelErrorBoundary key="proposals" label={tr('论文助手', 'Assistant')} onClose={onClose}>
+          <ProposalPanel
+            pid={pid}
+            canEdit={canEdit}
+            activePath="document.docx"
+            dirty={false}
+            saving={false}
+            mode="word"
+            hideSectionOption
+            getSelection={br.getWordSelection}
+            captureCursorAnchor={br.captureWordCursorAnchor}
+            selectionChars={br.selection.trim().length}
+            applyProposal={canEdit ? br.applyWordProposal : async () => ({ ok: false, reason: 'readonly' as const })}
+            revertProposal={canEdit ? br.revertWordProposal : async () => ({ ok: false, reason: 'readonly' as const })}
+            onOpenFile={undefined}
+            locateProposal={() => {}}
+            headerNote={tr(
+              `Word 采纳为「原文全文精确检索 + 纯文本替换」（与采纳时的选区无关；保留段落样式，字符级格式不保留）；原文变化/多处命中/跨段一律阻断。${br.selection.trim() ? `已捕获选区 ${br.selection.trim().length} 字。` : '在左侧正文选中文字后生成。'}`,
+              `Word apply uses exact full-text search & plain-text replacement (preserves paragraph style, not inline formatting); blocked if text changed, ambiguous, or multi-paragraph. ${br.selection.trim() ? `Captured selection: ${br.selection.trim().length} chars.` : 'Select text in the document to generate.'}`,
+            )}
+          />
+        </PanelErrorBoundary>
       )}
     </aside>
   )

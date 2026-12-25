@@ -711,6 +711,247 @@ async def generate_draft(
     return it, warnings
 
 
+# ---------------- 投稿前 AI 模拟同行评审（预演，非真实审稿意见）----------------
+
+SIM_MAX_CHARS_HARD = 16000
+SIM_READINESS_VALUES = ("ready", "minor_revision", "major_revision")
+_INPUT_CMD_RE = re.compile(r"\\(?:input|include)\s*\{([^}]+)\}")
+
+
+def _expand_latex_excerpt(project, max_chars: int) -> tuple[str, int]:
+    from app.domain import latex_build, latex_preflight
+
+    root = os.path.realpath(latex_build.source_root(project))
+    settings = project.settings if isinstance(project.settings, dict) else {}
+    latex_cfg = settings.get("latex") if isinstance(settings.get("latex"), dict) else {}
+    main_rel = str(latex_cfg.get("main") or "main.tex").strip() or "main.tex"
+    if not os.path.isfile(os.path.join(root, main_rel)):
+        tex_files = sorted(
+            item["path"] for item in latex_build.list_source_files(project)
+            if item["path"].lower().endswith(".tex")
+        )
+        main_rel = tex_files[0] if tex_files else main_rel
+
+    visited: set[str] = set()
+
+    def _read_recursive(rel: str, depth: int = 0) -> str:
+        if depth > 4:
+            return ""
+        candidate = rel.strip()
+        if not candidate:
+            return ""
+        if not os.path.splitext(candidate)[1]:
+            candidate += ".tex"
+        full = os.path.realpath(os.path.join(root, candidate))
+        try:
+            if os.path.commonpath([root, full]) != root:
+                return ""
+        except ValueError:
+            return ""
+        if full in visited or not os.path.isfile(full):
+            return ""
+        visited.add(full)
+        try:
+            with open(full, encoding="utf-8", errors="replace") as f:
+                raw = f.read()
+        except OSError:
+            return ""
+        cleaned = "\n".join(latex_preflight.strip_comment(ln) for ln in raw.splitlines())
+
+        def _repl(m: re.Match) -> str:
+            return "\n" + _read_recursive(m.group(1), depth + 1) + "\n"
+
+        return _INPUT_CMD_RE.sub(_repl, cleaned)
+
+    expanded = _read_recursive(main_rel)
+    if not expanded.strip():
+        return "", 0
+    total = len(expanded)
+    return expanded[:max_chars], total
+
+
+def _extract_word_excerpt(project, max_chars: int) -> tuple[str, int]:
+    docx_path = os.path.join(project.dir, "document.docx")
+    if not os.path.isfile(docx_path):
+        return "", 0
+    try:
+        from docx import Document as _Doc
+
+        doc = _Doc(docx_path)
+        text = "\n".join(p.text.strip() for p in doc.paragraphs if p.text and p.text.strip())
+    except Exception:  # noqa: BLE001
+        return "", 0
+    return text[:max_chars], len(text)
+
+
+def extract_manuscript_excerpt(project, max_chars: int = SIM_MAX_CHARS_HARD) -> tuple[str, dict]:
+    cap = max(500, min(int(max_chars or SIM_MAX_CHARS_HARD), SIM_MAX_CHARS_HARD))
+    settings = project.settings if isinstance(project.settings, dict) else {}
+    src_fmt = str(settings.get("source_format") or "").lower()
+    if src_fmt == "docx":
+        excerpt, source_chars = _extract_word_excerpt(project, cap)
+    elif src_fmt == "latex":
+        excerpt, source_chars = _expand_latex_excerpt(project, cap)
+    else:
+        excerpt, source_chars = "", 0
+        md_path = os.path.join(project.dir, "content.md")
+        if os.path.isfile(md_path):
+            try:
+                with open(md_path, encoding="utf-8", errors="replace") as f:
+                    raw = f.read()
+                excerpt = raw[:cap]
+                source_chars = len(raw)
+            except OSError:
+                pass
+    return excerpt, {
+        "source_chars": source_chars,
+        "excerpt_chars": len(excerpt),
+        "truncated": source_chars > len(excerpt),
+        "max_chars": cap,
+    }
+
+
+def load_latest_preflight_summary(project) -> str:
+    candidates = [
+        os.path.join(project.dir, ".studio", "latex", "preflight-submission-readiness.json"),
+        os.path.join(project.dir, ".studio", "latex", "preflight-latex-general.json"),
+        os.path.join(project.dir, ".studio", "word", "preflight-submission-readiness.json"),
+        os.path.join(project.dir, ".studio", "word", "preflight-report.json"),
+    ]
+    for path in candidates:
+        if not os.path.isfile(path):
+            continue
+        try:
+            with open(path, encoding="utf-8") as f:
+                report = json.load(f)
+        except (OSError, ValueError):
+            continue
+        items = report.get("items") or []
+        flagged = [it for it in items if it.get("status") in ("warn", "unknown")]
+        if not flagged:
+            return f"最近投稿检查（{report.get('ruleset_id', 'preflight')}）：全部通过。"
+        lines = [f"- [{it.get('status')}] {it.get('rule_id')}: {str(it.get('evidence') or '')[:160]}" for it in flagged[:10]]
+        return (f"最近投稿检查（{report.get('ruleset_id', 'preflight')}）告警摘要：\n" + "\n".join(lines))[:1500]
+    return ""
+
+
+def _parse_simulated_review(raw_text: str) -> dict:
+    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", (raw_text or "").strip(), flags=re.MULTILINE).strip()
+    obj = None
+    try:
+        obj = json.loads(cleaned)
+    except Exception:  # noqa: BLE001
+        m = re.search(r"\{[\s\S]*\}", cleaned)
+        if m:
+            try:
+                obj = json.loads(m.group(0))
+            except Exception:  # noqa: BLE001
+                obj = None
+    if not isinstance(obj, dict):
+        return {
+            "summary": (raw_text or "").strip()[:2000] or "模型未返回结构化审稿意见，请重试。",
+            "strengths": [],
+            "weaknesses": [],
+            "questions": [],
+            "overall_readiness": "minor_revision",
+        }
+    strengths = [str(x).strip()[:500] for x in (obj.get("strengths") or []) if str(x).strip()][:12]
+    questions = [str(x).strip()[:500] for x in (obj.get("questions") or []) if str(x).strip()][:12]
+    weaknesses: list[dict] = []
+    for w in (obj.get("weaknesses") or [])[:20]:
+        if isinstance(w, dict):
+            sev = str(w.get("severity") or "minor").lower()
+            sev = "major" if sev == "major" else "minor"
+            comment = str(w.get("comment") or "").strip()[:1000]
+            if not comment:
+                continue
+            weaknesses.append({
+                "severity": sev,
+                "section": str(w.get("section") or "General").strip()[:120],
+                "comment": comment,
+                "actionable_fix": str(w.get("actionable_fix") or "").strip()[:800],
+            })
+        elif str(w).strip():
+            weaknesses.append({
+                "severity": "minor",
+                "section": "General",
+                "comment": str(w).strip()[:1000],
+                "actionable_fix": "",
+            })
+    readiness = str(obj.get("overall_readiness") or "minor_revision").strip().lower()
+    if readiness not in SIM_READINESS_VALUES:
+        readiness = "minor_revision"
+    return {
+        "summary": str(obj.get("summary") or "").strip()[:2000],
+        "strengths": strengths,
+        "weaknesses": weaknesses,
+        "questions": questions,
+        "overall_readiness": readiness,
+    }
+
+
+async def simulate_review(
+    store,
+    pid: str,
+    ai_cli,
+    *,
+    venue: str = "",
+    focus: list[str] | None = None,
+    max_chars: int = SIM_MAX_CHARS_HARD,
+    user: str | None = None,
+) -> dict:
+    """投稿前 AI 模拟同行评审（明确打标 simulated=true，绝不修改稿件或真实审稿台账）。"""
+    project = store.get(pid)
+    excerpt, meta = extract_manuscript_excerpt(project, max_chars=max_chars)
+    preflight_summary = load_latest_preflight_summary(project)
+    meta["preflight_included"] = bool(preflight_summary)
+    focus_list = [str(f).strip()[:60] for f in (focus or []) if str(f).strip()][:10]
+    venue_clean = (venue or "").strip()[:160] or "Top International Conference / Journal"
+
+    system_prompt = (
+        f"你是 {venue_clean} 的资深同行评审专家。请基于给定的论文节选与投稿体检摘要，"
+        "开展严格但建设性的投稿前模拟审稿（预演，非正式审稿意见）。"
+        "严禁编造论文中不存在的实验数字或文献。只输出一个 JSON 对象，禁止 Markdown 代码围栏：\n"
+        '{"summary": "总体评价", "strengths": ["优点1"], '
+        '"weaknesses": [{"severity": "major"|"minor", "section": "章节", "comment": "具体问题", "actionable_fix": "可执行修改建议"}], '
+        '"questions": ["待澄清问题1"], "overall_readiness": "ready"|"minor_revision"|"major_revision"}'
+    )
+    user_parts = [f"【论文标题】{project.title or '（未命名）'}"]
+    if focus_list:
+        user_parts.append("【重点关注维度】" + "、".join(focus_list))
+    if preflight_summary:
+        user_parts.append(f"【最新投稿体检摘要】\n{preflight_summary}")
+    if excerpt:
+        trunc_note = "（已截断至字符安全上限）" if meta["truncated"] else ""
+        user_parts.append(f"【论文正文节选{trunc_note}】\n{excerpt}")
+    else:
+        user_parts.append("【论文正文节选】（当前未检测到可读取的正文内容，请仅围绕标题与结构完整性给出保守预演建议。）")
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": "\n\n".join(user_parts)},
+    ]
+    try:
+        res = await ai_cli.chat(
+            messages,
+            "interactive",
+            project_dir=project.dir,
+            max_tokens=4096,
+            temperature=0.4,
+            user=user,
+        )
+    except ai_client.AiError as e:
+        raise RebuttalError(str(e), status=e.status, kind=f"ai_{e.kind}") from e
+    parsed = _parse_simulated_review(res.text)
+    return {
+        "simulated": True,
+        "venue": venue_clean,
+        "focus": focus_list,
+        "generated_at": _now(),
+        **parsed,
+        "meta": meta,
+    }
+
+
 # ---------------- 导出 Response Letter ----------------
 
 

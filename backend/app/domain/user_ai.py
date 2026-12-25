@@ -16,6 +16,7 @@ from fastapi import HTTPException
 
 from app import atomic, config
 from app.ai.client import AiClient, OpenAICompatProvider, normalize_openai_base_url
+from app.domain import net_guard
 from app.domain.org import AiProvider, load_org
 from app.errors import error_detail
 
@@ -54,6 +55,7 @@ def save_user_provider(uid: str | None, provider_in) -> AiProvider:
         data["api_key"] = existing.api_key
     try:
         base = normalize_openai_base_url(data["base_url"])
+        net_guard.assert_public_url(base, schemes=("http", "https"))
     except ValueError as e:
         raise HTTPException(422, error_detail("validation", str(e))) from None
     provider = AiProvider.model_validate({**data, "base_url": base})
@@ -70,13 +72,26 @@ def clear_user_provider(uid: str | None) -> bool:
 
 
 def resolve_provider(uid: str | None) -> tuple[AiProvider | None, str]:
-    """用户自建优先，机构回退。返回 (provider, source: user|org|none)。"""
+    """用户自建优先，其次机构 org.ai_provider，最后回退环境变量 PAPER_STUDIO_AI_KEY。返回 (provider, source: user|org|none)。"""
     up = load_user_provider(uid)
     if up is not None and up.api_key:
         return up, "user"
     org_p = load_org().ai_provider
     if org_p is not None and org_p.api_key:
         return org_p, "org"
+    if config.AI_KEY:
+        from app.ai.client import BASE_URL, MODELS
+
+        return (
+            AiProvider(
+                base_url=config.AI_BASE_URL or BASE_URL,
+                api_key=config.AI_KEY,
+                model_interactive=MODELS["interactive"],
+                model_heavy=MODELS["heavy"],
+                model_fallback=MODELS["fallback"],
+            ),
+            "org",
+        )
     return None, "none"
 
 
@@ -130,6 +145,11 @@ def resolve_ai_client(user):
         raise HTTPException(400, error_detail(
             "ai_not_configured",
             "AI 接入未配置：可在「账户 → AI 接入」自己填写接口地址与 API Key，或联系管理员配置机构接入"))
+    if source == "user":
+        try:
+            net_guard.assert_public_url(provider.base_url, schemes=("http", "https"))
+        except ValueError as e:
+            raise HTTPException(422, error_detail("validation", str(e))) from None
     from app.domain import ai_quota
 
     # 预留制（chat 内惰性）：真正进入 chat 才 check+扣减（同一 flock，封排队超额窗口），
@@ -164,7 +184,8 @@ def resolve_ai_client(user):
 
         if chat_orig is not None:
             async def chat_guard(*args, **kwargs):
-                est = ai_quota.reserve(uid)
+                project_dir = kwargs.get("project_dir")
+                est = ai_quota.reserve(uid, project_dir=project_dir)
                 est_day = ai_quota.today()
                 box = [est]
 

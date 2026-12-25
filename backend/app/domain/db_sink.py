@@ -10,7 +10,7 @@ events.emit 同步派发：订阅者用同步写法就能在 emit 返回前落�
 import secrets
 from datetime import UTC, datetime
 
-from sqlalchemy import create_engine, insert
+from sqlalchemy import create_engine, event, insert
 from sqlalchemy.engine import Engine
 from sqlalchemy.pool import NullPool
 
@@ -33,6 +33,14 @@ def engine() -> Engine:
     eng = _engines.get(config.DB_PATH)
     if eng is None:
         eng = create_engine(f"sqlite:///{config.DB_PATH}", poolclass=NullPool, connect_args={"timeout": 15})
+
+        @event.listens_for(eng, "connect")
+        def _sqlite_pragmas(dbapi_conn, _conn_record) -> None:
+            cur = dbapi_conn.cursor()
+            cur.execute("PRAGMA foreign_keys=ON")
+            cur.execute("PRAGMA busy_timeout=5000")
+            cur.close()
+
         with eng.connect() as c:
             c.exec_driver_sql("PRAGMA journal_mode=WAL")
         Base.metadata.create_all(eng)

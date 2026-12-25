@@ -9,8 +9,17 @@ import { drawSelection, EditorView as EV, EditorView, highlightActiveLine, keyma
 import { applyToText, applyToView, type AnchorLike, locateAnchor, revertInText, revertInView } from '@/components/paper/proposalApply'
 import type { GlossaryEntry } from '@/lib/api/glossary'
 import { latexApi, type LatexDiagnostic, type LatexFileInfo } from '@/lib/api/latex'
+import type { PaperProposal, ProposalAction } from '@/lib/api/paperProposals'
 import { tr } from '@/lib/i18n'
 import { type CiteCandidate, makeCiteSource, makeRefSource } from '../citeCompletions'
+import {
+  createInlineDiffExtension,
+  focusInlineDiffInView,
+  type InlineStreamingPreview,
+  setInlineDiffEffect,
+  setInlineStreamingEffect,
+} from '../latexInlineDiff'
+import { createSelectionToolbarExtension, makeSlashCommandSource } from '../latexQuickAssist'
 import {
   computeWholeDocStats,
   diagnosticsField,
@@ -47,6 +56,19 @@ export function useLatexEditorState({
   onSearchOpen,
   onLocateFlash,
   onProposeFixFromDiag,
+  inlineProposals = [],
+  inlineStreaming = null,
+  inlineFocusedId = null,
+  inlineBusy = false,
+  onInlineAccept,
+  onInlineReject,
+  onInlineRefine,
+  onInlineFocus,
+  onInlineCancelStream,
+  onSelectionAiTrigger,
+  onSlashCite,
+  onSlashTable,
+  onSlashFix,
 }: {
   pid: string
   ctrl: SaveBuildController
@@ -65,6 +87,25 @@ export function useLatexEditorState({
   onSearchOpen: () => void
   onLocateFlash: (msg: string) => void
   onProposeFixFromDiag?: (diag: LatexDiagnostic) => void
+  inlineProposals?: PaperProposal[]
+  inlineStreaming?: InlineStreamingPreview | null
+  inlineFocusedId?: string | null
+  inlineBusy?: boolean
+  onInlineAccept?: (proposal: PaperProposal, opts?: { confirmedProtection?: boolean }) => void
+  onInlineReject?: (proposal: PaperProposal) => void
+  onInlineRefine?: (proposal: PaperProposal, instruction: string) => void
+  onInlineFocus?: (proposalId: string) => void
+  onInlineCancelStream?: () => void
+  onSelectionAiTrigger?: (payload: {
+    action: ProposalAction
+    instruction?: string
+    from: number
+    to: number
+    doc: string
+  }) => void
+  onSlashCite?: () => void
+  onSlashTable?: () => void
+  onSlashFix?: () => void
 }) {
   const viewRef = useRef<EditorView | null>(null)
   const editableCompRef = useRef<Compartment | null>(null)
@@ -80,6 +121,38 @@ export function useLatexEditorState({
   activeRef.current = active
   const filesRef = useRef(files)
   filesRef.current = files
+  const onInlineAcceptRef = useRef(onInlineAccept)
+  onInlineAcceptRef.current = onInlineAccept
+  const onInlineRejectRef = useRef(onInlineReject)
+  onInlineRejectRef.current = onInlineReject
+  const onInlineRefineRef = useRef(onInlineRefine)
+  onInlineRefineRef.current = onInlineRefine
+  const onInlineFocusRef = useRef(onInlineFocus)
+  onInlineFocusRef.current = onInlineFocus
+  const onInlineCancelStreamRef = useRef(onInlineCancelStream)
+  onInlineCancelStreamRef.current = onInlineCancelStream
+  const onSelectionAiTriggerRef = useRef(onSelectionAiTrigger)
+  onSelectionAiTriggerRef.current = onSelectionAiTrigger
+  const onSlashCiteRef = useRef(onSlashCite)
+  onSlashCiteRef.current = onSlashCite
+  const onSlashTableRef = useRef(onSlashTable)
+  onSlashTableRef.current = onSlashTable
+  const onSlashFixRef = useRef(onSlashFix)
+  onSlashFixRef.current = onSlashFix
+  const inlineBusyRef = useRef(inlineBusy)
+  inlineBusyRef.current = inlineBusy
+
+  const inlineDiffExt = useMemo(
+    () =>
+      createInlineDiffExtension({
+        onAccept: (p, opts) => onInlineAcceptRef.current?.(p, opts),
+        onReject: (p) => onInlineRejectRef.current?.(p),
+        onRefine: (p, inst) => onInlineRefineRef.current?.(p, inst),
+        onFocus: (id) => onInlineFocusRef.current?.(id),
+        onCancelStream: () => onInlineCancelStreamRef.current?.(),
+      }),
+    [],
+  )
 
   const isReady = Boolean(active && !fileLoading && ctrl.getPath() === active)
   const isEditable = Boolean(canEdit && isReady)
@@ -147,10 +220,51 @@ export function useLatexEditorState({
           diagnosticsField,
           diagnosticsHoverExtension(canEdit, onProposeFixRef),
           latexHoverTooltipExtension({ pid, activeRef, citeDataRef, contentIndex, filesRef, glossaryRef }),
+          inlineDiffExt.extension,
           ...(canEdit
             ? [
+                createSelectionToolbarExtension({
+                  getCanEdit: () => isEditableRef.current,
+                  isBusy: () => inlineBusyRef.current,
+                  onTrigger: (payload) => {
+                    const view = viewRef.current
+                    if (!view) return
+                    onSelectionAiTriggerRef.current?.({
+                      action: payload.action,
+                      instruction: payload.instruction,
+                      from: payload.from,
+                      to: payload.to,
+                      doc: view.state.doc.toString(),
+                    })
+                  },
+                }),
                 autocompletion({
                   override: [
+                    makeSlashCommandSource({
+                      onRewriteParagraph: ({ from, to }) => {
+                        const view = viewRef.current
+                        if (!view) return
+                        onSelectionAiTriggerRef.current?.({
+                          action: 'polish',
+                          from,
+                          to,
+                          doc: view.state.doc.toString(),
+                        })
+                      },
+                      onWriteDraft: (pos) => {
+                        const view = viewRef.current
+                        if (!view) return
+                        onSelectionAiTriggerRef.current?.({
+                          action: 'writing',
+                          from: pos,
+                          to: pos,
+                          doc: view.state.doc.toString(),
+                        })
+                      },
+                      onCite: () => onSlashCiteRef.current?.(),
+                      onTable: () => onSlashTableRef.current?.(),
+                      onFixLatestError: () => onSlashFixRef.current?.(),
+                    }),
                     (ctx: CompletionContext) => makeCiteSource(citeDataRef.current.cites)(ctx),
                     (ctx: CompletionContext) =>
                       makeRefSource(contentIndex.ready ? contentIndex.collectLabels() : [])(ctx),
@@ -223,6 +337,26 @@ export function useLatexEditorState({
       effects: editableComp.reconfigure(isEditable ? [] : [EditorState.readOnly.of(true), EV.editable.of(false)]),
     })
   }, [editableComp, isEditable, st])
+
+  useEffect(() => {
+    const view = viewRef.current
+    if (!view) return
+    view.dispatch({
+      effects: setInlineDiffEffect.of({
+        proposals: inlineProposals,
+        activePath: active,
+        canEdit: isEditable,
+        busy: inlineBusy,
+        focusedId: inlineFocusedId,
+      }),
+    })
+  }, [inlineProposals, active, isEditable, inlineBusy, inlineFocusedId, st])
+
+  useEffect(() => {
+    const view = viewRef.current
+    if (!view) return
+    view.dispatch({ effects: setInlineStreamingEffect.of(inlineStreaming) })
+  }, [inlineStreaming, st])
 
   useEffect(() => {
     setMathPreview(null)
@@ -369,6 +503,26 @@ export function useLatexEditorState({
     [ctrl, openFile],
   )
 
+  const focusProposal = useCallback(
+    (proposal: PaperProposal) => {
+      const go = () => {
+        const view = viewRef.current
+        if (!view) return
+        const ok = focusInlineDiffInView(view, proposal)
+        if (!ok) {
+          onLocateFlashRef.current(
+            tr('定位：原文已变化或无法唯一定位，请在右侧面板查看', 'Locate: source text changed or ambiguous; review in side panel'),
+          )
+        } else {
+          onLocateFlashRef.current('')
+        }
+      }
+      if (proposal.anchor.file !== ctrl.getPath()) void openFile(proposal.anchor.file).then(go)
+      else go()
+    },
+    [ctrl, openFile],
+  )
+
   const activeRev = docRev.key === stateKey ? docRev.rev : 0
 
   const activeDoc = activeRev > 0 ? (viewRef.current?.state.doc ?? st?.doc) : st?.doc
@@ -437,6 +591,7 @@ export function useLatexEditorState({
     doApplyFileProposal,
     doRevertFileProposal,
     locateProposal,
+    focusProposal,
     docStats,
     wholeDocStats,
     outlineItems,

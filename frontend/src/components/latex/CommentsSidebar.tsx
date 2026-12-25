@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from 'react'
-import { CheckCircle2, Circle, ListTodo, MessageSquarePlus, Reply, RotateCw } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { CheckCircle2, Circle, ListTodo, MessageSquarePlus, Pencil, Reply, RotateCw, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { commentsApi } from '@/lib/api/comments'
 import { type Locale, useI18n } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
+import { useStudio } from '@/store'
 
 /**
  * w21：LaTeX 工作台批注侧栏（学生/导师最小闭环）。
@@ -48,21 +49,36 @@ interface Props {
   onJump(file: string, line: number): void
   onJumpPage?(page: number): void
   reloadSignal: number
+  highlightCommentId?: string | null
+  onHighlightDone?(): void
 }
 
 function timeOf(ts: number, locale: Locale): string {
   return new Date(ts * 1000).toLocaleString(locale === 'en' ? 'en-US' : 'zh-CN')
 }
 
-export function CommentsSidebar({ pid, activePath, savedSha, dirty, currentLine, canEdit = true, onJump, onJumpPage, reloadSignal }: Props) {
+export function CommentsSidebar({ pid, activePath, savedSha, dirty, currentLine, canEdit = true, onJump, onJumpPage, reloadSignal, highlightCommentId, onHighlightDone }: Props) {
   const { tr, locale } = useI18n()
+  const authStatus = useStudio((s) => s.authStatus)
+  const user = useStudio((s) => s.user)
+  const activeProject = useStudio((s) => s.project)
+  const isOwnerOrAdmin = authStatus === 'off' || Boolean(user?.is_superuser) || activeProject?.my_role === 'owner'
+  const canResolveAny = canEdit || authStatus === 'off' || Boolean(user?.is_superuser) || ['owner', 'editor', 'agent', 'reviewer'].includes(activeProject?.my_role ?? '')
+  const isOwnComment = (c: LatexCommentItem) => Boolean(user?.id && c.author.id && c.author.id === user.id)
+  const canModifyComment = (c: LatexCommentItem) => isOwnerOrAdmin || isOwnComment(c)
+  const canResolveComment = (c: LatexCommentItem) => canResolveAny || isOwnComment(c)
+
   const [comments, setComments] = useState<LatexCommentItem[] | null>(null)
   const [scope, setScope] = useState<'current' | 'all'>('current')
   const [status, setStatus] = useState<'open' | 'resolved' | 'all'>('open')
+  const [flashId, setFlashId] = useState<string | null>(null)
+  const jumpedCidRef = useRef<string | null>(null)
   const [error, setError] = useState('')
   const [newBody, setNewBody] = useState('')
   const [replyFor, setReplyFor] = useState<string | null>(null)
-  const [replyBody, setReplyBody] = useState('')
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({})
+  const [editingFor, setEditingFor] = useState<string | null>(null)
+  const [editBody, setEditBody] = useState('')
   const [busy, setBusy] = useState(false)
 
   const refresh = useCallback(async () => {
@@ -79,6 +95,40 @@ export function CommentsSidebar({ pid, activePath, savedSha, dirty, currentLine,
   useEffect(() => {
     void refresh()
   }, [refresh, reloadSignal])
+
+  useEffect(() => {
+    if (!highlightCommentId || !comments) return
+    const target = comments.find((c) => c.id === highlightCommentId)
+    if (!target) {
+      onHighlightDone?.()
+      return
+    }
+    if (target.resolved && status === 'open') {
+      setStatus('all')
+      return
+    }
+    if (scope === 'current' && target.anchor?.file && target.anchor.file !== activePath) {
+      setScope('all')
+      return
+    }
+    if (target.anchor?.file && jumpedCidRef.current !== highlightCommentId) {
+      jumpedCidRef.current = highlightCommentId
+      onJump(target.anchor.file, target.anchor.line_start ?? target.anchor.line ?? 1)
+    }
+    setFlashId(highlightCommentId)
+    const scrollTimer = window.setTimeout(() => {
+      const el = document.querySelector<HTMLElement>(`[data-testid="latex-comment-${highlightCommentId}"]`)
+      el?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
+    }, 0)
+    const clearTimer = window.setTimeout(() => {
+      setFlashId((cur) => (cur === highlightCommentId ? null : cur))
+    }, 3000)
+    onHighlightDone?.()
+    return () => {
+      window.clearTimeout(scrollTimer)
+      window.clearTimeout(clearTimer)
+    }
+  }, [highlightCommentId, comments, status, scope, activePath, onJump, onHighlightDone])
 
   const visible = (comments ?? []).filter((c) => {
     if (scope === 'current' && c.anchor?.file && c.anchor.file !== activePath) return false
@@ -118,12 +168,17 @@ export function CommentsSidebar({ pid, activePath, savedSha, dirty, currentLine,
 
   const reply = useCallback(
     async (cid: string) => {
-      if (!replyBody.trim()) return
+      const text = (replyDrafts[cid] ?? '').trim()
+      if (!text) return
       setBusy(true)
       setError('')
       try {
-        await commentsApi.replyComment(pid, cid, replyBody.trim())
-        setReplyBody('')
+        await commentsApi.replyComment(pid, cid, text)
+        setReplyDrafts((d) => {
+          const next = { ...d }
+          delete next[cid]
+          return next
+        })
         setReplyFor(null)
         await refresh()
       } catch (e) {
@@ -132,7 +187,44 @@ export function CommentsSidebar({ pid, activePath, savedSha, dirty, currentLine,
         setBusy(false)
       }
     },
-    [pid, refresh, replyBody],
+    [pid, refresh, replyDrafts],
+  )
+
+  const saveEdit = useCallback(
+    async (cid: string) => {
+      const text = editBody.trim()
+      if (!text) return
+      setBusy(true)
+      setError('')
+      try {
+        await commentsApi.updateComment(pid, cid, { body: text })
+        setEditingFor(null)
+        setEditBody('')
+        await refresh()
+      } catch (e) {
+        setError(errTextLocal(e))
+      } finally {
+        setBusy(false)
+      }
+    },
+    [editBody, pid, refresh],
+  )
+
+  const removeComment = useCallback(
+    async (cid: string) => {
+      if (!confirm(tr('确认删除该批注？', 'Delete this comment?'))) return
+      setBusy(true)
+      setError('')
+      try {
+        await commentsApi.deleteComment(pid, cid)
+        await refresh()
+      } catch (e) {
+        setError(errTextLocal(e))
+      } finally {
+        setBusy(false)
+      }
+    },
+    [pid, refresh, tr],
   )
 
   const setResolved = useCallback(
@@ -254,7 +346,15 @@ export function CommentsSidebar({ pid, activePath, savedSha, dirty, currentLine,
         {visible.length === 0 && <div className="px-1 text-xs text-fg-muted">{tr('暂无批注', 'No comments yet')}</div>}
         <ul className="space-y-2">
           {visible.map((c) => (
-            <li key={c.id} className="rounded border border-line bg-panel p-2 text-xs" data-testid={`latex-comment-${c.id}`}>
+            <li
+              key={c.id}
+              className={cn(
+                'rounded border border-line bg-panel p-2 text-xs transition-colors',
+                flashId === c.id && 'ring-2 ring-primary bg-primary-soft/40',
+              )}
+              data-highlighted={flashId === c.id ? 'true' : undefined}
+              data-testid={`latex-comment-${c.id}`}
+            >
               <div className="mb-1 flex items-center gap-1 text-fg-muted">
                 {c.resolved ? (
                   <CheckCircle2 aria-hidden className="size-3.5 text-ok" />
@@ -273,7 +373,27 @@ export function CommentsSidebar({ pid, activePath, savedSha, dirty, currentLine,
                   {c.resolved ? tr('已解决', 'Resolved') : tr('未解决', 'Open')}
                 </span>
               </div>
-              <div className="whitespace-pre-wrap text-fg">{c.body}</div>
+              {editingFor === c.id ? (
+                <div className="space-y-1">
+                  <textarea
+                    className="w-full rounded border border-line bg-app p-1.5 text-xs text-fg"
+                    rows={2}
+                    value={editBody}
+                    onChange={(e) => setEditBody(e.target.value)}
+                    data-testid={`latex-comment-edit-body-${c.id}`}
+                  />
+                  <div className="flex items-center gap-1">
+                    <Button size="sm" className="h-6 px-2" onClick={() => void saveEdit(c.id)} disabled={busy || !editBody.trim()} data-testid={`latex-comment-edit-save-${c.id}`}>
+                      {tr('保存', 'Save')}
+                    </Button>
+                    <Button variant="ghost" size="sm" className="h-6 px-2" onClick={() => { setEditingFor(null); setEditBody('') }} disabled={busy} data-testid={`latex-comment-edit-cancel-${c.id}`}>
+                      {tr('取消', 'Cancel')}
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <div className="whitespace-pre-wrap text-fg">{c.body}</div>
+              )}
               {c.anchor?.file && (
                 <div className="mt-1 flex items-center gap-1 text-fg-muted">
                   <button
@@ -353,13 +473,44 @@ export function CommentsSidebar({ pid, activePath, savedSha, dirty, currentLine,
                   <>
                     <input
                       className="min-w-0 flex-1 rounded border border-line bg-app px-1.5 py-1 text-fg"
-                      value={replyBody}
-                      onChange={(e) => setReplyBody(e.target.value)}
+                      value={replyDrafts[c.id] ?? ''}
+                      onChange={(e) => setReplyDrafts((d) => ({ ...d, [c.id]: e.target.value }))}
                       placeholder={tr('回复…', 'Reply…')}
                       data-testid={`latex-comment-reply-body-${c.id}`}
                     />
-                    <Button size="sm" className="h-6 px-1.5" onClick={() => void reply(c.id)} disabled={busy || !replyBody.trim()} data-testid={`latex-comment-reply-send-${c.id}`}>
+                    <Button size="sm" className="h-6 px-1.5" onClick={() => void reply(c.id)} disabled={busy || !(replyDrafts[c.id] ?? '').trim()} data-testid={`latex-comment-reply-send-${c.id}`}>
                       {tr('发送', 'Send')}
+                    </Button>
+                    <Button variant="ghost" size="sm" className="h-6 px-1.5" onClick={() => setReplyFor(null)} disabled={busy} data-testid={`latex-comment-reply-cancel-${c.id}`}>
+                      {tr('取消', 'Cancel')}
+                    </Button>
+                  </>
+                )}
+                {canModifyComment(c) && replyFor !== c.id && editingFor !== c.id && (
+                  <>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-6 px-1.5 text-fg-muted hover:text-fg"
+                      onClick={() => { setEditingFor(c.id); setEditBody(c.body) }}
+                      disabled={busy}
+                      title={tr('编辑批注', 'Edit comment')}
+                      data-testid={`latex-comment-edit-${c.id}`}
+                    >
+                      <Pencil aria-hidden className="size-3" />
+                      {tr('编辑', 'Edit')}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-6 px-1.5 text-fg-muted hover:text-danger"
+                      onClick={() => void removeComment(c.id)}
+                      disabled={busy}
+                      title={tr('删除批注', 'Delete comment')}
+                      data-testid={`latex-comment-delete-${c.id}`}
+                    >
+                      <Trash2 aria-hidden className="size-3" />
+                      {tr('删除', 'Delete')}
                     </Button>
                   </>
                 )}
@@ -395,16 +546,18 @@ export function CommentsSidebar({ pid, activePath, savedSha, dirty, currentLine,
                     )}
                   </>
                 )}
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="ml-auto h-6 px-1.5"
-                  onClick={() => void setResolved(c.id, !c.resolved)}
-                  disabled={busy}
-                  data-testid={`latex-comment-resolve-${c.id}`}
-                >
-                  {c.resolved ? tr('重开', 'Reopen') : tr('标记已解决', 'Resolve')}
-                </Button>
+                {canResolveComment(c) && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="ml-auto h-6 px-1.5"
+                    onClick={() => void setResolved(c.id, !c.resolved)}
+                    disabled={busy}
+                    data-testid={`latex-comment-resolve-${c.id}`}
+                  >
+                    {c.resolved ? tr('重开', 'Reopen') : tr('标记已解决', 'Resolve')}
+                  </Button>
+                )}
               </div>
             </li>
           ))}

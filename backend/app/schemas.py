@@ -118,12 +118,7 @@ OrgAuditKind = Literal[
     "share.confirmed",
     "export.downloaded",
     "ai.sent",
-    "deliver.filed",
-    "oa.round",
-    "deadline.done",
-    "deadline.undone",
-    "deadline.override",
-    "deadline.nudge",
+    "admin.backup_exported",
     "comment.assign",
 ]
 
@@ -244,6 +239,7 @@ class AiUsageByUser(BaseModel):
 
 
 class AiUsageSummary(BaseModel):
+    today: str = ""
     today_tokens: int
     budget: int
     by_project: list[AiUsageByProject] = Field(default_factory=list)

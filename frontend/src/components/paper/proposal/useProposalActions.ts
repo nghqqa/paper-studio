@@ -62,6 +62,7 @@ export function useProposalActions({
   revertFileProposal,
   onOpenFile,
   verifyFix,
+  onProposalsChange,
 }: {
   pid: string
   activePath: string | null
@@ -76,6 +77,7 @@ export function useProposalActions({
   revertFileProposal?: (anchor: AnchorLike, appliedText: string) => Promise<ApplyOutcome>
   onOpenFile?: (file: string) => Promise<unknown>
   verifyFix?: (proposalId: string) => Promise<FixVerification>
+  onProposalsChange?: (proposals: PaperProposal[]) => void
 }) {
   const { locale } = useI18n()
   const [proposals, setProposals] = useState<PaperProposal[] | null>(null)
@@ -114,11 +116,12 @@ export function useProposalActions({
     try {
       const r = await paperProposalApi.list(pid)
       setProposals(r.proposals)
+      onProposalsChange?.(r.proposals)
       setError('')
     } catch (e) {
       setError(errText(e))
     }
-  }, [pid])
+  }, [pid, onProposalsChange])
 
   useEffect(() => {
     void refresh()

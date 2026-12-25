@@ -58,6 +58,21 @@ export async function exportPng(api: DiagramApi): Promise<{ blob: Blob; scale: n
   return fallback
 }
 
+/** 画布 → 矢量 SVG Blob（供下载矢量稿）。 */
+export async function exportSvg(api: DiagramApi): Promise<Blob> {
+  const { exportToSvg } = await import('@excalidraw/excalidraw')
+  const elements = api.getSceneElements()
+  if (!elements.length) throw new Error(tr('画布为空——先绘制内容再导出', 'Canvas is empty — draw something before exporting'))
+  const svg = await exportToSvg({
+    elements,
+    appState: { exportBackground: true, viewBackgroundColor: paperWhite(), exportWithDarkMode: false, theme: 'light' },
+    files: api.getFiles(),
+    exportPadding: 16,
+  })
+  const xml = new XMLSerializer().serializeToString(svg)
+  return new Blob([xml], { type: 'image/svg+xml;charset=utf-8' })
+}
+
 /** Blob → dataURL（FileReader 对非本域 Blob 可能不回调，arrayBuffer+btoa 全环境最稳）。 */
 export async function blobToDataUrl(blob: Blob): Promise<string> {
   const buf = new Uint8Array(await blob.arrayBuffer())

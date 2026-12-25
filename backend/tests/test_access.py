@@ -203,8 +203,11 @@ def test_concurrent_first_write_no_integrity_error(on):
     """R84：并发首写同一 PK（touch/collab-settings/邀请）——插入撞 UNIQUE 时回滚重取而非冒 500。"""
     from app.auth import invites
 
+    anon = TestClient(on.app)
+    reg = _register(anon, "race@example.com", display_name="并发用户")
+    uid = uuid.UUID(reg["id"])
+
     async def go():
-        uid = uuid.uuid4()
         user = type("U", (), {"id": uid})()
         await asyncio.gather(
             access.touch("race", user),

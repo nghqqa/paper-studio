@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react'
-import { BookMarked, CheckCheck, Info, RotateCcw, ShieldCheck, Sparkles, TriangleAlert } from 'lucide-react'
+import { BookMarked, BookOpen, Bug, CheckCheck, GraduationCap, Info, RotateCcw, ShieldCheck, Sparkles, TriangleAlert } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { libraryApi, type LibraryEntry } from '@/lib/api/library'
-import type { FixVerification } from '@/lib/api/paperProposals'
+import type { FixVerification, PaperProposal } from '@/lib/api/paperProposals'
 import { useI18n } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 import { AiDisclosurePanel } from './proposal/AiDisclosurePanel'
@@ -31,6 +31,10 @@ interface Props {
   revertFileProposal?: (anchor: AnchorLike, appliedText: string) => Promise<ApplyOutcome>
   onOpenFile?: (file: string) => Promise<unknown>
   locateProposal: (anchor: AnchorLike & { file: string }) => void
+  onFocusProposal?: (proposal: PaperProposal) => void
+  onProposalsChange?: (proposals: PaperProposal[]) => void
+  onFixLatestError?: () => void
+  hasBuildError?: boolean
   reloadSignal?: number
   headerNote?: string
   mode?: 'latex' | 'word'
@@ -53,6 +57,10 @@ export function ProposalPanel({
   revertFileProposal,
   onOpenFile,
   locateProposal,
+  onFocusProposal,
+  onProposalsChange,
+  onFixLatestError,
+  hasBuildError = false,
   reloadSignal = 0,
   headerNote,
   mode = 'latex',
@@ -103,6 +111,7 @@ export function ProposalPanel({
     revertFileProposal,
     onOpenFile,
     verifyFix,
+    onProposalsChange,
   })
 
   const visible = useMemo(() => {
@@ -302,9 +311,101 @@ export function ProposalPanel({
       <div className="min-h-0 flex-1 overflow-auto p-2" data-testid="proposal-list">
         {act.proposals === null && <div className="p-2 text-xs text-fg-muted">{tr('加载中…', 'Loading…')}</div>}
         {act.proposals !== null && pending.length === 0 && processed.length === 0 && (
-          <div className="p-2 text-xs leading-5 text-fg-muted">
-            {tr('暂无提案——在编辑器选中一段文字，点上方能力卡或底部输入指令生成。', 'No proposals yet — select text in the editor and choose a quick action above or enter an instruction below.')}
-            {dirty && tr('（当前文件有未保存修改，生成锚点以编辑器当前内容为准）', ' (Current file has unsaved changes; anchors use current editor content)')}
+          <div className="space-y-2 p-2" data-testid="proposal-empty-state">
+            <div className="text-xs leading-5 text-fg-muted">
+              {tr('暂无提案——在编辑器选中一段文字，点上方能力卡或下方输入指令生成。', 'No proposals yet — select text in the editor and choose a quick action above or enter an instruction below.')}
+              {dirty && tr('（当前文件有未保存修改，生成锚点以编辑器当前内容为准）', ' (Current file has unsaved changes; anchors use current editor content)')}
+            </div>
+            <div className="grid gap-1.5" data-testid="proposal-empty-scenarios">
+              {!hideSectionOption && canEdit && (
+                <button
+                  type="button"
+                  disabled={act.busy || act.readingBusy}
+                  onClick={() => {
+                    setUseSection(true)
+                    void act.generate('academic', undefined, true, { useGlossary, citeKeys })
+                  }}
+                  className="flex items-start gap-2 rounded-lg border border-line bg-panel px-2.5 py-2 text-left transition-colors hover:border-border-strong hover:bg-hover disabled:opacity-50"
+                  data-testid="empty-scenario-academic"
+                >
+                  <GraduationCap aria-hidden className="mt-0.5 size-3.5 shrink-0 text-primary" />
+                  <span className="min-w-0">
+                    <span className="block text-xs font-medium text-fg-strong">{tr('检查当前节学术语域', 'Check section academic register')}</span>
+                    <span className="block text-2xs text-fg-muted">{tr('自动对光标所在章节生成学术化润色提案', 'Propose academic tone edits for the active section')}</span>
+                  </span>
+                </button>
+              )}
+              {canEdit && (
+                <button
+                  type="button"
+                  disabled={act.busy || act.readingBusy}
+                  onClick={() => {
+                    void (async () => {
+                      let keys = citeKeys
+                      if (keys.length === 0) {
+                        const r = await libraryApi.get(pid).catch(() => ({ entries: [] as LibraryEntry[] }))
+                        keys = r.entries.slice(0, 6).map((e) => e.citation_key)
+                        if (keys.length > 0) setCiteKeys(keys)
+                      }
+                      const prompt = keys.length > 0
+                        ? tr(
+                            '请基于所选项目文献起草一段紧凑的 Related Work 对比综述，并正确插入 \\cite{}。',
+                            'Draft a concise Related Work synthesis citing the selected project references with \\cite{}.',
+                          )
+                        : tr(
+                            '请起草一段规范的 Related Work 研究现状对比框架（使用 [cite] 占位提示待补文献）。',
+                            'Draft a structured Related Work comparison paragraph (use [cite] placeholders where references are needed).',
+                          )
+                      setBottomMode('writing')
+                      void act.generate('writing', prompt, false, { useGlossary, citeKeys: keys })
+                    })()
+                  }}
+                  className="flex items-start gap-2 rounded-lg border border-line bg-panel px-2.5 py-2 text-left transition-colors hover:border-border-strong hover:bg-hover disabled:opacity-50"
+                  data-testid="empty-scenario-related-work"
+                >
+                  <BookOpen aria-hidden className="mt-0.5 size-3.5 shrink-0 text-violet-fg" />
+                  <span className="min-w-0">
+                    <span className="block text-xs font-medium text-fg-strong">{tr('基于项目文献起草 Related Work', 'Draft Related Work from references')}</span>
+                    <span className="block text-2xs text-fg-muted">{tr('自动挂载最多 6 篇文献键，生成可采纳写作提案', 'Attach up to 6 library keys to draft a reviewable paragraph')}</span>
+                  </span>
+                </button>
+              )}
+              {mode === 'latex' && canEdit && (
+                <button
+                  type="button"
+                  disabled={act.busy || act.readingBusy || (!onFixLatestError && !hasBuildError)}
+                  onClick={() => {
+                    if (onFixLatestError) onFixLatestError()
+                    else act.showNotice(tr('当前未检测到编译报错', 'No build errors detected'), 'info')
+                  }}
+                  className="flex items-start gap-2 rounded-lg border border-line bg-panel px-2.5 py-2 text-left transition-colors hover:border-border-strong hover:bg-hover disabled:opacity-50"
+                  data-testid="empty-scenario-fix-error"
+                >
+                  <Bug aria-hidden className="mt-0.5 size-3.5 shrink-0 text-warn-fg" />
+                  <span className="min-w-0">
+                    <span className="block text-xs font-medium text-fg-strong">{tr('解释并修复最近编译报错', 'Explain & fix latest build error')}</span>
+                    <span className="block text-2xs text-fg-muted">
+                      {hasBuildError
+                        ? tr('定位最新诊断行并生成可验证的修复提案', 'Locate latest diagnostic and generate a verifiable fix')
+                        : tr('编译出现报错后可在此一键诊断修复', 'One-click fix once a build reports an error')}
+                    </span>
+                  </span>
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={act.busy || act.readingBusy}
+                onClick={() => void act.runReading(!hideSectionOption)}
+                className="flex items-start gap-2 rounded-lg border border-line bg-panel px-2.5 py-2 text-left transition-colors hover:border-border-strong hover:bg-hover disabled:opacity-50"
+                data-testid="empty-scenario-read"
+              >
+                <Sparkles aria-hidden className="mt-0.5 size-3.5 shrink-0 text-info-fg" />
+                <span className="min-w-0">
+                  <span className="block text-xs font-medium text-fg-strong">{tr('诊断当前节逻辑与清晰度', 'Review section logic & clarity')}</span>
+                  <span className="block text-2xs text-fg-muted">{tr('只读精读分析，不直接改写正文', 'Read-only deep analysis without altering your draft')}</span>
+                </span>
+              </button>
+            </div>
           </div>
         )}
         {pending.length > 1 && (
@@ -337,7 +438,11 @@ export function ProposalPanel({
               p={p}
               activePath={activePath}
               expanded={act.expanded === p.proposal_id}
-              onToggle={() => act.setExpanded(act.expanded === p.proposal_id ? null : p.proposal_id)}
+              onToggle={() => {
+                const next = act.expanded === p.proposal_id ? null : p.proposal_id
+                act.setExpanded(next)
+                if (next && onFocusProposal) onFocusProposal(p)
+              }}
               canEdit={canEdit}
               busy={act.busy || act.readingBusy}
               ackedText={act.protectedAck.get(p.proposal_id)}
@@ -353,7 +458,11 @@ export function ProposalPanel({
                 })
               }
               showBatch={pending.length > 1}
-              onLocate={() =>
+              onLocate={() => {
+                if (onFocusProposal) {
+                  onFocusProposal(p)
+                  return
+                }
                 locateProposal({
                   file: p.anchor.file,
                   base_sha: p.anchor.base_sha,
@@ -369,7 +478,7 @@ export function ProposalPanel({
                   inline_after: p.anchor.inline_after,
                   project_id: p.project_id ?? pid,
                 })
-              }
+              }}
               onOpenTargetFile={onOpenFile ? () => void onOpenFile(p.anchor.file) : undefined}
               onApply={() => void act.doApply(p)}
               onInsertAtCursor={(candidateText) => {

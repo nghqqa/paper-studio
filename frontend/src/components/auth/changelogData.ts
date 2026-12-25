@@ -27,12 +27,45 @@ export const CHANGE_CATEGORY_META: Record<ChangeCategory, { label: string; label
   fix: { label: '问题修复', labelEn: 'Fix', tone: 'ok' },
 }
 
-export const LATEST_RELEASE_VERSION = 'v1.4.10'
+export const LATEST_RELEASE_VERSION = 'v1.5.0'
 
 /**
  * 面向科研用户的版本演进记录（按发布时间倒序）。
  */
 export const CHANGELOG_RELEASES: ReleaseEntry[] = [
+  {
+    id: 'v1.5.0',
+    version: 'v1.5.0',
+    date: '2026-12-25',
+    title: 'LaTeX 行内 AI 协作、截图转公式/三线表与投稿合规返修闭环',
+    titleEn: 'Inline AI Diff & Slash Commands in LaTeX, Vision-to-LaTeX, and Submission Compliance Suite',
+    summary: 'AI 修改建议直接以红删绿增的行内对比嵌入 LaTeX 源码，并带来选区悬浮微条与 / 快捷命令；支持公式与三线表截图识别及网页/Excel 表格直粘转换；补齐投稿就绪度体检、7 大出版商 AI 使用披露卡片与模拟同行评审预演。',
+    summaryEn: 'Review AI edits inline inside the LaTeX editor with selection toolbars and / slash commands; convert formula or table screenshots and pasted spreadsheets directly into booktabs LaTeX; and run publication-grade preflight checks, 7 publisher AI disclosure cards, and pre-submission peer review simulations.',
+    badge: '最新',
+    badgeEn: 'Latest',
+    changes: [
+      {
+        category: 'feature',
+        text: 'LaTeX 行内 Inline Diff 与快捷协作：待审 AI 提案直接在源码位置展示红删绿增对比，支持 Tab / Alt+Y 采纳、Alt+N 拒绝与行内微调，涉及数值、公式或引用改动时仍需二次确认；拖选正文自动浮出快捷工具条，行首或空白后输入 / 可唤起 /rewrite、/write、/cite、/table、/math 与 /fix 命令。',
+        textEn: 'Inline AI Diff and quick actions in LaTeX: pending proposals render directly in source with Tab / Alt+Y accept, Alt+N reject, and inline refine while keeping two-step confirmation for protected numbers, equations, and citations. Selecting text reveals a floating toolbar, and typing / opens /rewrite, /write, /cite, /table, /math, and /fix commands.',
+      },
+      {
+        category: 'feature',
+        text: '多模态截图识图与富表格直粘：粘贴图片弹窗新增「识别为公式」与「识别为三线表」模式，公式支持实时 KaTeX 渲染预览与缺包提醒；从 Excel、Word 或网页直接复制表格粘贴进编辑器，本地零延迟一键转为规范 booktabs 三线表。',
+        textEn: 'Multimodal screenshot-to-LaTeX and rich table paste: the paste dialog now recognizes screenshots as equations (with live KaTeX preview and package hints) or booktabs tables, and pasting tables from Excel, Word, or web pages converts them locally into clean booktabs LaTeX.',
+      },
+      {
+        category: 'feature',
+        text: '投稿合规与模拟审稿闭环：LaTeX 与 Word 投稿就绪度体检新增伦理/利益冲突/基金/数据可用性声明、图表正文双向呼应、摘要关键词规范与文献健康度检测，告警支持一键发起 AI 修复提案；AI 使用披露支持 IEEE、ACM、Elsevier、Springer、NeurIPS、中文学位论文等 7 套模板及 AI Card JSON 导出；回复信面板新增投稿前模拟同行评审并可勾选导入待办。',
+        textEn: 'Submission compliance and simulated peer review: preflight checks for LaTeX and Word now verify ethics/COI/funding/data statements, bidirectional figure/table cross-references, abstract/keyword limits, and reference health, with one-click AI fix proposals. AI disclosure supports 7 publisher templates plus AI Card JSON export, and Rebuttal includes a pre-submission peer review simulator.',
+      },
+      {
+        category: 'improvement',
+        text: '全面安全沙箱与稳定性加固：收紧 LaTeX 编译与文档转换沙箱边界，增强跨文件切换与返回防丢稿保护，打通站内批注通知深链接跳转、公开审阅历史修订视图及管理端 SMTP 邮件通知测试。',
+        textEn: 'Security sandbox and reliability hardening: tightened LaTeX compilation and document export sandboxes, strengthened unsaved-draft protection across file switches and navigation, and connected comment notification deep links, public review revision history, and SMTP email test delivery.',
+      },
+    ],
+  },
   {
     id: 'v1.4.10',
     version: 'v1.4.10',
@@ -41,8 +74,6 @@ export const CHANGELOG_RELEASES: ReleaseEntry[] = [
     titleEn: 'Word project creation recovers automatically, with a session key check for self-hosted upgrades',
     summary: '文档服务短暂离线时，新建项目窗口会自动重试。管理员可以在升级前检查会话密钥，保留已有登录会话。',
     summaryEn: 'The new-project dialog retries when the document server goes offline. Administrators can check their session signing key before upgrading and keep existing sign-ins.',
-    badge: '最新',
-    badgeEn: 'Latest',
     changes: [
       {
         category: 'fix',

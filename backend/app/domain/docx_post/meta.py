@@ -8,7 +8,7 @@ import re
 import shutil
 import zipfile
 
-from .ooxml import W
+from .ooxml import W, _safe_xml_parser
 
 
 def apply_meta_layout(docx_path: str, affil: str = "", lang: str = "zh") -> None:
@@ -24,7 +24,7 @@ def apply_meta_layout(docx_path: str, affil: str = "", lang: str = "zh") -> None
     shutil.copyfile(docx_path, tmp)
     with zipfile.ZipFile(tmp) as zin:
         items = {i.filename: zin.read(i.filename) for i in zin.infolist()}
-    root = ET.fromstring(items["word/document.xml"])
+    root = ET.fromstring(items["word/document.xml"], parser=_safe_xml_parser())
     body = root.find(W + "body")
     affil = (affil or "").strip()
 

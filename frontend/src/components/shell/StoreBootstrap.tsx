@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { useStudio } from '@/store'
 import { goDashboard, parseHash, readHashPid, writeHashPid } from '@/lib/hash'
 import { dispatchHotkey, matchHotkey, registerHotkeys } from '@/lib/hotkeys'
@@ -47,6 +47,7 @@ function syncDocumentTitle(locale: Locale = getLocale()) {
 /** 无 UI 的启动器：拉取 me/projects/health、同步 hash 路由、document.title、主题与全局快捷键 */
 export function StoreBootstrap() {
   const { locale } = useI18n()
+  const bootstrappedRef = useRef(false)
 
   useEffect(() => {
     syncDocumentTitle(locale)
@@ -54,8 +55,10 @@ export function StoreBootstrap() {
 
   useEffect(() => {
     let alive = true
-    void (async () => {
+    const runBootstrap = async () => {
+      if (bootstrappedRef.current) return
       if (parseHash(window.location.hash).kind === 'client') return
+      bootstrappedRef.current = true
       const st = useStudio.getState()
       await st.loadMe()
       try {
@@ -69,9 +72,19 @@ export function StoreBootstrap() {
       if (s.authStatus === 'anon') return
       const pid = readHashPid()
       if (pid) void openFromHash(pid)
-    })()
+    }
 
-    window.addEventListener('hashchange', onHashChange)
+    void runBootstrap()
+
+    const handleHashChange = () => {
+      if (!bootstrappedRef.current && parseHash(window.location.hash).kind !== 'client') {
+        void runBootstrap()
+        return
+      }
+      onHashChange()
+    }
+
+    window.addEventListener('hashchange', handleHashChange)
 
     const applyTitle = () => syncDocumentTitle()
     const unsubTitle = useStudio.subscribe((s) => s.project, applyTitle, { fireImmediately: true })
@@ -127,7 +140,7 @@ export function StoreBootstrap() {
 
     return () => {
       alive = false
-      window.removeEventListener('hashchange', onHashChange)
+      window.removeEventListener('hashchange', handleHashChange)
       window.removeEventListener('hashchange', applyTitle)
       window.removeEventListener('keydown', onKeyDown)
       mq.removeEventListener('change', applyTheme)

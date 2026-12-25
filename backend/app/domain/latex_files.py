@@ -21,6 +21,7 @@ from app.domain.latex_import import (
     ARCHIVE_EXTS,
     JUNK_DIRS,
     JUNK_FILES,
+    read_zip_member_bounded,
 )
 from app.domain.projects import LATEX_TEXT_EXTS, ProjectError
 
@@ -86,34 +87,38 @@ def merge_zip(project, payload: bytes) -> dict:
         raise ProjectError("损坏的 ZIP 压缩包", 422) from e
     total = 0
     staged: list[tuple[str, bytes]] = []
-    for info in zf.infolist():
-        name = info.orig_filename
-        if info.is_dir() or not name:
-            continue
-        parts = name.split("/")
-        base = parts[-1]
-        if parts[0] in JUNK_DIRS or base in JUNK_FILES:
-            continue
-        norm = name.replace("\\", "/")
-        if (name.startswith("/") or name.startswith("\\") or ".." in norm.split("/")
-                or ":" in norm.split("/")[0]):
-            raise ProjectError(f"拒绝路径穿越/绝对路径条目：{norm}", 422)
-        if (info.create_system == 3 and (info.external_attr >> 16) & 0o170000 == 0o120000):
-            raise ProjectError(f"拒绝符号链接条目：{norm}", 422)
-        if norm.lower().endswith(ARCHIVE_EXTS):
-            raise ProjectError(f"拒绝嵌套归档条目：{norm}（请解压后按普通文件上传）", 422)
-        low_parts = [q.lower() for q in norm.split("/")]
-        if any(d in ("studio", "reviews", "figs-src", "attachments", "__pycache__", "docs") for d in low_parts[:-1]) \
-                or low_parts[-1] in ("studio.json", "content.md", "case.json", "project.json", ".env"):
-            skipped_rejected.append(norm)
-            continue
-        if not ext_allowed(norm):
-            skipped_rejected.append(norm)
-            continue
-        total += info.file_size
-        if info.file_size > UPLOAD_MAX_BYTES or total > ZIP_MERGE_MAX_TOTAL:
-            raise ProjectError("解压总量超过上限", 413)
-        staged.append((norm, zf.read(info)))
+    with zf:
+        for info in zf.infolist():
+            name = info.orig_filename
+            if info.is_dir() or not name:
+                continue
+            parts = name.split("/")
+            base = parts[-1]
+            if parts[0] in JUNK_DIRS or base in JUNK_FILES:
+                continue
+            norm = name.replace("\\", "/")
+            if (name.startswith("/") or name.startswith("\\") or ".." in norm.split("/")
+                    or ":" in norm.split("/")[0]):
+                raise ProjectError(f"拒绝路径穿越/绝对路径条目：{norm}", 422)
+            if (info.create_system == 3 and (info.external_attr >> 16) & 0o170000 == 0o120000):
+                raise ProjectError(f"拒绝符号链接条目：{norm}", 422)
+            if norm.lower().endswith(ARCHIVE_EXTS):
+                raise ProjectError(f"拒绝嵌套归档条目：{norm}（请解压后按普通文件上传）", 422)
+            low_parts = [q.lower() for q in norm.split("/")]
+            if any(d in ("studio", "reviews", "figs-src", "attachments", "__pycache__", "docs") for d in low_parts[:-1]) \
+                    or low_parts[-1] in ("studio.json", "content.md", "case.json", "project.json", ".env"):
+                skipped_rejected.append(norm)
+                continue
+            if not ext_allowed(norm):
+                skipped_rejected.append(norm)
+                continue
+            if info.file_size > UPLOAD_MAX_BYTES or total + info.file_size > ZIP_MERGE_MAX_TOTAL:
+                raise ProjectError("解压总量超过上限", 413)
+            data = read_zip_member_bounded(
+                zf, info, min(UPLOAD_MAX_BYTES, ZIP_MERGE_MAX_TOTAL - total), label=norm
+            )
+            total += len(data)
+            staged.append((norm, data))
     # 校验全部通过 → 统一写入（resolve_source_path 在此再做一次穿越兜底）
     for norm, data in staged:
         p = latex_build.resolve_source_path(project, norm)

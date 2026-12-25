@@ -28,7 +28,7 @@ import zipfile
 
 from app import config
 from app.domain import pandoc_runner
-from app.domain.latex_import import STAGING_DIR, ImportRejected, _prune_stale
+from app.domain.latex_import import STAGING_DIR, ImportRejected, _prune_stale, read_zip_member_bounded
 
 DOCX_MAX_BYTES = 25 * 1024 * 1024
 _CJK_RE = re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf]")
@@ -39,7 +39,10 @@ def _cjk_sniff(payload: bytes) -> bool:
     """从 docx 主文档抽文本判断是否含中文（决定 documentclass 与建议引擎；不跑 pandoc）。"""
     try:
         with zipfile.ZipFile(io.BytesIO(payload)) as z:
-            xml = z.read("word/document.xml").decode("utf-8", "replace")
+            info = z.getinfo("word/document.xml")
+            xml = read_zip_member_bounded(
+                z, info, config.WORD_MAX_BYTES, label="word/document.xml"
+            ).decode("utf-8", "replace")
     except (zipfile.BadZipFile, KeyError) as e:
         raise ImportRejected("损坏或非标准的 .docx 文件", 422) from e
     text = re.sub(r"<[^>]+>", "", xml)
@@ -61,15 +64,20 @@ def _run_pandoc(stage: str, src_name: str, cjk: bool) -> tuple[int, str]:
             docker_msg="转换运行时为 docker，但当前环境不可用",
             which_fn=shutil.which,
         )
-        cmd = (
-            "pandoc --from=docx --to=latex --standalone --wrap=auto --extract-media=/proj/media "
-            + ("-V documentclass=ctexart " if cjk else "")
-            + f"--output=/proj/main.tex '/proj/{src_name}'"
-        )
+        docker_args = [
+            "--from=docx",
+            "--to=latex",
+            "--standalone",
+            "--wrap=auto",
+            "--extract-media=/proj/media",
+        ]
+        if cjk:
+            docker_args += ["-V", "documentclass=ctexart"]
+        docker_args += ["--output=/proj/main.tex", "--", f"/proj/{src_name}"]
         rc, _out, err = pandoc_runner.run_pandoc_docker(
             mount_dir=stage,
             workdir="/proj",
-            cmd=cmd,
+            args=docker_args,
             image=config.DOCX_EXPORT_IMAGE,
             timeout_s=_TIMEOUT_S,
             subprocess_run=subprocess.run,

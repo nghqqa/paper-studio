@@ -21,7 +21,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, Field
 
-from app import config
+from app import auth, config
 from app.auth import CurrentUser
 from app.domain import comments as comments_mod
 from app.domain import events, latex_diff, latex_history, org, public_share, word_documents
@@ -89,8 +89,12 @@ def _off():
 
 
 def _client(request: Request) -> tuple[str | None, str | None]:
-    fwd = request.headers.get("x-forwarded-for")
-    ip = fwd.split(",")[0].strip() if fwd else (request.client.host if request.client else None)
+    peer = request.client.host if request.client else None
+    ip = peer
+    if peer and peer in config.TRUSTED_PROXIES:
+        fwd = request.headers.get("x-forwarded-for")
+        if fwd:
+            ip = fwd.split(",")[0].strip() or peer
     return ip, request.headers.get("user-agent")
 
 
@@ -114,6 +118,7 @@ async def list_public_links(pid: str, request: Request):
 async def create_public_link(pid: str, body: PublicLinkIn, request: Request, user: CurrentUser):
     if not config.AUTH_ON or user is None:
         raise _off()
+    auth.forbid_demo(user, "签发公开审阅链接")
     request.app.state.store.get(pid)
     return await public_share.create_link(
         pid,
@@ -130,6 +135,7 @@ async def create_public_link(pid: str, body: PublicLinkIn, request: Request, use
 async def revoke_public_link(pid: str, token: str, request: Request, user: CurrentUser):
     if not config.AUTH_ON or user is None:
         raise _off()
+    auth.forbid_demo(user, "撤销公开审阅链接")
     if not await public_share.revoke_link(pid, token, user):
         raise kind_error("not_found", "审阅链接不存在")
     return Response(status_code=204)
@@ -311,9 +317,11 @@ async def public_revisions(token: str, request: Request):
         latest_diff = (
             {
                 "kind": "latexdiff",
-                "id": ok_diff.get("id"),
-                "base_ref": ok_diff.get("base_ref"),
-                "target_ref": ok_diff.get("target_ref"),
+                "id": ok_diff.get("diff_id") or ok_diff.get("id"),
+                "base_ref": ok_diff.get("base_sha") or ok_diff.get("base_ref"),
+                "target_ref": ok_diff.get("target_sha") or ok_diff.get("target_ref"),
+                "base_label": ok_diff.get("base_label"),
+                "target_label": ok_diff.get("target_label"),
                 "created_at": ok_diff.get("created_at"),
             }
             if ok_diff

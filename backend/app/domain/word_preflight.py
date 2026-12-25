@@ -69,6 +69,22 @@ _JCIP_RULE_IDS = ("jcip-abstract-cn", "jcip-keywords-cn", "jcip-abstract-en", "j
                   "jcip-citation-integrity")
 _CN_RULE_IDS = ("cn-placeholder-residue", "cn-revision", "cn-comment", "cn-citation-integrity")
 _BLIND_RULE_IDS = ("blind-author-terms", "blind-funding-terms", "blind-docprops")
+_SUBMISSION_RULE_IDS = (
+    "word-ethics-statements",
+    "word-figure-table-crossref",
+    "word-abstract-keywords",
+    "word-reference-health",
+)
+
+_WORD_FIG_CAPTION_RE = re.compile(r"^\s*(?:图|Figure|Fig\.)\s*(\d+(?:[-.]\d+)?)\b", re.IGNORECASE)
+_WORD_TAB_CAPTION_RE = re.compile(r"^\s*(?:表|Table|Tab\.)\s*(\d+(?:[-.]\d+)?)\b", re.IGNORECASE)
+_WORD_FIG_REF_RE = re.compile(r"(?:图|Figure|Fig\.)\s*(\d+(?:[-.]\d+)?)\b", re.IGNORECASE)
+_WORD_TAB_REF_RE = re.compile(r"(?:表|Table|Tab\.)\s*(\d+(?:[-.]\d+)?)\b", re.IGNORECASE)
+_WORD_ABS_CN_RE = re.compile(r"^\s*摘\s*要\s*[:：]\s*(.+)$", re.S)
+_WORD_ABS_EN_RE = re.compile(r"(?i)^\s*abstract\s*[:：]\s*(.+)$", re.S)
+_WORD_KW_CN_RE = re.compile(r"^\s*关\s*键\s*词\s*[:：]\s*(.+)$", re.S)
+_WORD_KW_EN_RE = re.compile(r"(?i)^\s*(?:key\s*words|keywords)\s*[:：]\s*(.+)$", re.S)
+_WORD_RAW_CITE_RE = re.compile(r"\[\s*\d{1,3}(?:\s*[,，\-–—]\s*\d{1,3})*\s*\]")
 
 
 def _unknown_items(ids, source: str, parse_error: str) -> list[dict]:
@@ -640,6 +656,166 @@ def run_double_blind(docx_bytes: bytes, blind_terms=()) -> dict:
 # 规则集注册表：id → {version, run(模块属性名字符串), title}。
 # run 存**模块属性名**而非函数对象——路由按名 getattr 取，测试 monkeypatch
 # word_preflight.run_checks 等模块属性时才不会被注册表里的旧引用绕过。
+def _attach_word_fix_hints(items: list[dict]) -> list[dict]:
+    from app.domain import latex_preflight as lp
+
+    for it in items:
+        if it.get("status") != "warn" or it.get("fix_hint"):
+            continue
+        rid = str(it.get("rule_id") or "")
+        ev = str(it.get("evidence") or "")
+        action = "writing" if rid in ("jcip-abstract-cn", "jcip-abstract-en", "jcip-keywords-cn", "jcip-keywords-en") else "custom"
+        it["fix_hint"] = lp.make_fix_hint(
+            "document.docx",
+            None,
+            action,
+            f"修复 Word 投稿体检告警 [{rid}]：{ev[:260]}",
+        )
+    return items
+
+
+def run_submission_readiness(docx_bytes: bytes, *, project_dir: str | None = None, settings: dict | None = None) -> dict:
+    """submission-readiness/1（Word）：伦理与合规声明、图表正文呼应、摘要与关键词硬规范、文献健康度。"""
+    from app.domain import latex_preflight as lp
+    from app.domain import library
+
+    _open_docx(docx_bytes)
+    doc, doc_err = _load_doc(docx_bytes)
+    if doc is None:
+        parse_error = f"段落提取失败：{doc_err}"
+        return {"items": _unknown_items(_SUBMISSION_RULE_IDS, "submission-readiness/1", parse_error), "parse_error": parse_error}
+
+    cfg = (settings or {}).get("preflight") if isinstance((settings or {}).get("preflight"), dict) else {}
+    all_texts = [t.strip() for t in _iter_texts(doc) if (t or "").strip()]
+    full_text = "\n".join(all_texts)
+    items: list[dict] = []
+
+    # 1. 伦理与合规声明
+    items.append(lp.check_ethics_statements_text(
+        full_text, rule_id="word-ethics-statements", target_file="document.docx"
+    ))
+
+    # 2. 图表正文双向呼应（图 N / 表 N）
+    fig_caps: set[str] = set()
+    tab_caps: set[str] = set()
+    fig_refs: set[str] = set()
+    tab_refs: set[str] = set()
+    for t in all_texts:
+        fm = _WORD_FIG_CAPTION_RE.match(t)
+        tm = _WORD_TAB_CAPTION_RE.match(t)
+        is_fig_cap = bool(fm and len(t) <= 120)
+        is_tab_cap = bool(tm and len(t) <= 120)
+        if is_fig_cap and fm:
+            fig_caps.add(fm.group(1))
+        if is_tab_cap and tm:
+            tab_caps.add(tm.group(1))
+        if not is_fig_cap:
+            for rm in _WORD_FIG_REF_RE.finditer(t):
+                fig_refs.add(rm.group(1))
+        if not is_tab_cap:
+            for rm in _WORD_TAB_REF_RE.finditer(t):
+                tab_refs.add(rm.group(1))
+    orphan_figs = sorted(f"图{n}" for n in fig_caps if n not in fig_refs)
+    orphan_tabs = sorted(f"表{n}" for n in tab_caps if n not in tab_refs)
+    dangling_figs = sorted(f"图{n}" for n in fig_refs if n not in fig_caps) if fig_caps else []
+    dangling_tabs = sorted(f"表{n}" for n in tab_refs if n not in tab_caps) if tab_caps else []
+    xparts: list[str] = []
+    if orphan_figs or orphan_tabs:
+        xparts.append("孤立图表（正文未引用）：" + "、".join((orphan_figs + orphan_tabs)[:6]))
+    if dangling_figs or dangling_tabs:
+        xparts.append("悬空图表引用（未见对应题注）：" + "、".join((dangling_figs + dangling_tabs)[:6]))
+    if xparts:
+        items.append({
+            "rule_id": "word-figure-table-crossref",
+            "status": "warn",
+            "evidence": "；".join(xparts),
+            "source": "国际顶刊/国内核心桌面拒稿必查：图表正文双向呼应校验",
+            "fix_hint": lp.make_fix_hint(
+                "document.docx", None, "custom",
+                "补齐孤立图表在正文中的引用分析，或修正无对应题注的图表编号：" + "；".join(xparts),
+            ),
+        })
+    else:
+        items.append({
+            "rule_id": "word-figure-table-crossref",
+            "status": "pass",
+            "evidence": f"图表正文呼应完整（图题注 {len(fig_caps)} 个，表题注 {len(tab_caps)} 个）",
+            "source": "国际顶刊/国内核心桌面拒稿必查：图表正文双向呼应校验",
+        })
+
+    # 3. 摘要与关键词硬规范
+    cn_min = int(cfg.get("abstract_cn_min", 100))
+    cn_max = int(cfg.get("abstract_cn_max", 500))
+    en_min = int(cfg.get("abstract_en_min", 80))
+    en_max = int(cfg.get("abstract_en_max", 350))
+    abs_issues: list[str] = []
+    found_abs = False
+    found_kw = False
+    for t in all_texts:
+        m = _WORD_ABS_CN_RE.match(t)
+        if m:
+            found_abs = True
+            body = m.group(1).strip()
+            if _WORD_RAW_CITE_RE.search(body):
+                abs_issues.append("中文摘要含裸文献编号 [n]")
+            cnt = len(lp._CJK_CHAR_RE.findall(body))
+            if cnt < cn_min or cnt > cn_max:
+                abs_issues.append(f"中文摘要约 {cnt} 字（建议 {cn_min}–{cn_max} 字）")
+        m_en = _WORD_ABS_EN_RE.match(t)
+        if m_en:
+            found_abs = True
+            body = m_en.group(1).strip()
+            if _WORD_RAW_CITE_RE.search(body):
+                abs_issues.append("英文摘要含裸文献编号 [n]")
+            cnt = len(lp._EN_WORD_RE.findall(body))
+            if cnt < en_min or cnt > en_max:
+                abs_issues.append(f"英文摘要约 {cnt} 词（建议 {en_min}–{en_max} 词）")
+        mk = _WORD_KW_CN_RE.match(t) or _WORD_KW_EN_RE.match(t)
+        if mk:
+            found_kw = True
+            kws = lp._split_keywords(mk.group(1))
+            if len(kws) < 3 or len(kws) > 8:
+                abs_issues.append(f"关键词共 {len(kws)} 个（建议 3–8 个）")
+    if not found_abs:
+        abs_issues.append("未检测到中文或英文摘要段（摘要：/ Abstract:）")
+    if not found_kw:
+        abs_issues.append("未检测到关键词段（关键词：/ Key words:）")
+    if abs_issues:
+        items.append({
+            "rule_id": "word-abstract-keywords",
+            "status": "warn",
+            "evidence": "；".join(abs_issues[:4]),
+            "source": "国际顶刊/国内核心桌面拒稿必查：摘要字数、关键词数量（3–8）与禁裸引用校验",
+            "fix_hint": lp.make_fix_hint(
+                "document.docx", None, "custom",
+                "调整摘要与关键词以符合投稿硬规范：" + "；".join(abs_issues[:3]),
+            ),
+        })
+    else:
+        items.append({
+            "rule_id": "word-abstract-keywords",
+            "status": "pass",
+            "evidence": "摘要长度、关键词数量（3–8）符合规范且摘要内无裸文献编号",
+            "source": "国际顶刊/国内核心桌面拒稿必查：摘要字数、关键词数量（3–8）与禁裸引用校验",
+        })
+
+    # 4. 文献健康度
+    ref_entries: list[dict] = []
+    if project_dir:
+        idx = library.load_index(project_dir)
+        ref_entries = [
+            {"year": e.year, "first_author": e.authors[0] if e.authors else ""}
+            for e in idx.entries
+        ]
+    items.append(lp.check_reference_health_entries(
+        ref_entries, cfg, rule_id="word-reference-health", target_file="document.docx"
+    ))
+
+    items = _attach_word_fix_hints(items)
+    items = lp.filter_disabled_items(items, lp._disabled_rules(cfg))
+    return {"items": items}
+
+
 RULESETS: dict[str, dict] = {
     "jcip-preflight": {
         "version": "1",
@@ -655,6 +831,11 @@ RULESETS: dict[str, dict] = {
         "version": "1",
         "run": "run_double_blind",
         "title": "双盲匿名审查",
+    },
+    "submission-readiness": {
+        "version": "1",
+        "run": "run_submission_readiness",
+        "title": "投稿就绪度体检",
     },
 }
 

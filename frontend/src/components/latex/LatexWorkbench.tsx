@@ -2,13 +2,17 @@ import { lazy, Suspense, useEffect, useState } from 'react'
 import { SplitPane } from '@/components/shell/SplitPane'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useProjectPresence } from '@/hooks/useProjectPresence'
+import { clearProjectQuery, readHashProjectQuery } from '@/lib/hash'
 import { useI18n } from '@/lib/i18n'
+import type { PaperProposal, ProposalAction } from '@/lib/api/paperProposals'
 import { useStudio } from '@/store'
 import { CrossFileSearch } from './CrossFileSearch'
 import { LatexConflictDialog } from './LatexConflictDialog'
+import type { InlineStreamingPreview } from './latexInlineDiff'
 import { LatexQuickOpenDialog } from './LatexQuickOpenDialog'
 import { useLatexEditorState } from './hooks/useLatexEditorState'
 import { useLatexFileOps } from './hooks/useLatexFileOps'
+import { useLatexProposalsSync } from './hooks/useLatexProposalsSync'
 import { useLatexReviewActions } from './hooks/useLatexReviewActions'
 import { useLatexSession } from './hooks/useLatexSession'
 import { useLatexSyncTex } from './hooks/useLatexSyncTex'
@@ -54,13 +58,28 @@ export function LatexWorkbench({ pid }: { pid: string }) {
   const userScope = authStatus === 'authed' && userEmail ? `u:${userEmail}` : 'anon'
 
   const [sideTab, setSideTab] = useState<LatexSideTab>(null)
+  const [highlightCommentId, setHighlightCommentId] = useState<string | null>(null)
   const [sideView, setSideView] = useState<LatexLeftSideView>('files')
+
+  useEffect(() => {
+    const consumeCommentQuery = () => {
+      const cid = readHashProjectQuery().c
+      if (!cid) return
+      setSideTab('comments')
+      setHighlightCommentId(cid)
+      clearProjectQuery()
+    }
+    consumeCommentQuery()
+    window.addEventListener('hashchange', consumeCommentQuery)
+    return () => window.removeEventListener('hashchange', consumeCommentQuery)
+  }, [pid])
   const [preview, setPreview] = useState<{ path: string; kind: 'image' | 'pdf' } | null>(null)
   const [symbolsOpen, setSymbolsOpen] = useState(false)
   const [searchSignal, setSearchSignal] = useState(0)
   const [quickOpen, setQuickOpen] = useState(false)
   const [conflictMergeOpen, setConflictMergeOpen] = useState(false)
   const [figuresOpen, setFiguresOpen] = useState(false)
+  const [tableOpenSignal, setTableOpenSignal] = useState(0)
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -88,6 +107,27 @@ export function LatexWorkbench({ pid }: { pid: string }) {
 
   const syncTexRef = useRefPlaceholder<((msg: string) => void) | null>(null)
   const proposeFixRef = useRefPlaceholder<((diag: { file: string; line: number | null; message: string }) => void) | null>(null)
+  const inlineOpsRef = useRefPlaceholder<{
+    accept: (p: PaperProposal, opts?: { confirmedProtection?: boolean }) => void
+    reject: (p: PaperProposal) => void
+    refine: (p: PaperProposal, inst: string) => void
+    focus: (id: string) => void
+    cancelStream: () => void
+    triggerAi: (payload: {
+      action: ProposalAction
+      instruction?: string
+      from: number
+      to: number
+      doc: string
+    }) => void
+    fixLatest: () => void
+  } | null>(null)
+  const [inlineSnapshot, setInlineSnapshot] = useState<{
+    proposals: PaperProposal[]
+    streaming: InlineStreamingPreview | null
+    focusedId: string | null
+    busy: boolean
+  }>({ proposals: [], streaming: null, focusedId: null, busy: false })
   const diagList = session.outcome?.diagnostics ?? []
   const editor = useLatexEditorState({
     pid,
@@ -107,6 +147,19 @@ export function LatexWorkbench({ pid }: { pid: string }) {
     onSearchOpen: () => setSearchSignal((t) => t + 1),
     onLocateFlash: (msg) => syncTexRef.current?.(msg),
     onProposeFixFromDiag: (d) => proposeFixRef.current?.(d),
+    inlineProposals: inlineSnapshot.proposals,
+    inlineStreaming: inlineSnapshot.streaming,
+    inlineFocusedId: inlineSnapshot.focusedId,
+    inlineBusy: inlineSnapshot.busy,
+    onInlineAccept: (p, opts) => inlineOpsRef.current?.accept(p, opts),
+    onInlineReject: (p) => inlineOpsRef.current?.reject(p),
+    onInlineRefine: (p, inst) => inlineOpsRef.current?.refine(p, inst),
+    onInlineFocus: (id) => inlineOpsRef.current?.focus(id),
+    onInlineCancelStream: () => inlineOpsRef.current?.cancelStream(),
+    onSelectionAiTrigger: (payload) => inlineOpsRef.current?.triggerAi(payload),
+    onSlashCite: () => setSideTab('library'),
+    onSlashTable: () => setTableOpenSignal((n) => n + 1),
+    onSlashFix: () => inlineOpsRef.current?.fixLatest(),
   })
 
   const dirty = session.snap?.dirty ?? false
@@ -138,12 +191,35 @@ export function LatexWorkbench({ pid }: { pid: string }) {
     pid,
     active: session.active,
     files: session.files,
+    ctrl: session.ctrl,
+    draftStore: session.draftStore,
+    userScope,
     openFile: session.openFile,
+    clearActive: session.clearActive,
     switchFile: session.switchFile,
     reloadFiles: session.reloadFiles,
     refreshIndex: session.refreshIndex,
     onUploadedZip: () => setSideView('files'),
   })
+
+  const handleLeaveDashboard = async () => {
+    if (!session.ctrl.isDirty() || !canEdit) {
+      window.location.assign('#/')
+      return
+    }
+    const ok = await session.saveBeforeAction()
+    if (ok) {
+      window.location.assign('#/')
+      return
+    }
+    const discard = window.confirm(
+      tr(
+        '当前文件有未保存修改且保存失败（或存在冲突）。\n确定放弃未保存修改并返回项目列表？',
+        'Unsaved changes could not be saved (or have a conflict).\nDiscard unsaved changes and return to all papers?',
+      ),
+    )
+    if (discard) window.location.assign('#/')
+  }
 
   const review = useLatexReviewActions({
     pid,
@@ -158,6 +234,43 @@ export function LatexWorkbench({ pid }: { pid: string }) {
     setLoadErr: session.setLoadErr,
     onShowProposals: () => setSideTab('proposals'),
   })
+  const proposalsSync = useLatexProposalsSync({
+    pid,
+    activePath: session.active,
+    canEdit,
+    externalTick: review.proposalTick + session.reloadTick,
+    applyProposal: editor.doApplyProposal,
+    verifyFix: canEdit ? review.verifyProposalFix : undefined,
+    onOpenFile: session.openFile,
+  })
+  useEffect(() => {
+    setInlineSnapshot({
+      proposals: proposalsSync.proposals,
+      streaming: proposalsSync.streaming,
+      focusedId: proposalsSync.focusedId,
+      busy: proposalsSync.busy,
+    })
+  }, [proposalsSync.proposals, proposalsSync.streaming, proposalsSync.focusedId, proposalsSync.busy])
+  const fixLatestDiag = () => {
+    const firstErr = diagList[0]
+    if (firstErr) {
+      void review.proposeFixFromDiag(firstErr)
+      return
+    }
+    useStudio.getState().toast(
+      tr('当前没有检测到编译报错，无需修复', 'No build errors detected right now'),
+      'info',
+    )
+  }
+  inlineOpsRef.current = {
+    accept: (p, opts) => void proposalsSync.acceptInlineProposal(p, opts),
+    reject: (p) => void proposalsSync.rejectInlineProposal(p),
+    refine: (p, inst) => void proposalsSync.refineInlineProposal(p, inst),
+    focus: (id) => proposalsSync.setFocusedId(id),
+    cancelStream: proposalsSync.cancelStream,
+    triggerAi: (payload) => void proposalsSync.generateFromEditor(payload),
+    fixLatest: fixLatestDiag,
+  }
   proposeFixRef.current = canEdit ? (d) => { void review.proposeFixFromDiag(d) } : null
   const presence = useProjectPresence({
     pid,
@@ -216,6 +329,7 @@ export function LatexWorkbench({ pid }: { pid: string }) {
         onToggleSettings={() => session.setSettingsOpen((v) => !v)}
         onApplySettings={session.applyBuildSettings}
         onOpenFigures={() => setFiguresOpen(true)}
+        onLeaveDashboard={handleLeaveDashboard}
         peers={presence.peers}
         selfClientId={presence.clientId}
       />
@@ -271,6 +385,7 @@ export function LatexWorkbench({ pid }: { pid: string }) {
           onProposeFixFromDiag={canEdit ? (d) => void review.proposeFixFromDiag(d) : undefined}
           onRestoreHistory={session.handleHistoryRestore}
           onPulled={session.onPulled}
+          onBeforePush={session.saveBeforeAction}
           onInsertAtCursor={editor.insertAtCursor}
           onGlossaryChanged={session.onGlossaryChanged}
         />
@@ -286,6 +401,7 @@ export function LatexWorkbench({ pid }: { pid: string }) {
                 fileLoading={session.fileLoading}
                 openTabs={session.openTabs}
                 files={session.files}
+                mainContent={session.contentIndex.getFileContent(main) ?? ''}
                 docStats={editor.docStats}
                 wholeDocStats={editor.wholeDocStats}
                 canEdit={canEdit}
@@ -301,6 +417,7 @@ export function LatexWorkbench({ pid }: { pid: string }) {
                 st={editor.st}
                 viewRef={editor.viewRef}
                 mathPreview={editor.mathPreview}
+                tableOpenSignal={tableOpenSignal}
                 onSwitchTab={session.switchFile}
                 onCloseTab={session.closeTab}
                 onOpenQuickSwitch={() => setQuickOpen(true)}
@@ -360,7 +477,9 @@ export function LatexWorkbench({ pid }: { pid: string }) {
             saving={saving}
             cursorLine={editor.cursorLine}
             reloadTick={session.reloadTick}
-            proposalTick={review.proposalTick}
+            proposalTick={review.proposalTick + proposalsSync.syncTick}
+            highlightCommentId={highlightCommentId}
+            onHighlightDone={() => setHighlightCommentId(null)}
             onClose={() => setSideTab(null)}
             onOpenFile={session.openFile}
             onJump={editor.jumpTo}
@@ -374,6 +493,13 @@ export function LatexWorkbench({ pid }: { pid: string }) {
             applyFileProposal={canEdit ? editor.doApplyFileProposal : undefined}
             revertFileProposal={canEdit ? editor.doRevertFileProposal : undefined}
             locateProposal={editor.locateProposal}
+            onFocusProposal={(p) => {
+              proposalsSync.setFocusedId(p.proposal_id)
+              editor.focusProposal(p)
+            }}
+            onProposalsChange={proposalsSync.handlePanelProposalsChange}
+            onFixLatestError={canEdit ? fixLatestDiag : undefined}
+            hasBuildError={diagList.length > 0}
             verifyProposalFix={canEdit ? review.verifyProposalFix : undefined}
           />
         )}

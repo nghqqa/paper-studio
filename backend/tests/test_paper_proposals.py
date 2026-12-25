@@ -263,20 +263,22 @@ def test_permissions(env, monkeypatch):
     assert outsider.get(f"/api/projects/{pid}/paper-proposals").status_code in (403, 404)
     # viewer 可列表（无提案）
     assert viewer.get(f"/api/projects/{pid}/paper-proposals").status_code == 200
-    # viewer/reviewer 都可发起生成（ROUTE_ROLE=viewer；模型打桩）
+    # viewer/reviewer 不得发起 AI 提案生成（消耗额度，ROUTE_ROLE=editor）
     _mock_chat(monkeypatch)
     for cc in (viewer, reviewer):
         r = cc.post(f"/api/projects/{pid}/paper-proposals/generate", json={
             "mode": "latex", "file": "main.tex", "base_sha": main["sha"],
             "original_text": "在此开始撰写。", "action": "polish"})
-        assert r.status_code == 200, r.text
-    # 状态流转：reviewer 可以；viewer 不可以
-    props = viewer.get(f"/api/projects/{pid}/paper-proposals?status=pending").json()["proposals"]
-    target = props[0]["proposal_id"]
-    r = viewer.post(f"/api/projects/{pid}/paper-proposals/{target}/status", json={"status": "applied"})
-    assert r.status_code == 403
-    r = reviewer.post(f"/api/projects/{pid}/paper-proposals/{target}/status", json={"status": "applied"})
-    assert r.status_code == 200
+        assert r.status_code == 403, r.text
+    # owner 可发起生成；状态流转收紧至 editor+（viewer/reviewer 均 403）
+    r_owner = owner.post(f"/api/projects/{pid}/paper-proposals/generate", json={
+        "mode": "latex", "file": "main.tex", "base_sha": main["sha"],
+        "original_text": "在此开始撰写。", "action": "polish"})
+    assert r_owner.status_code == 200, r_owner.text
+    target = r_owner.json()["proposal"]["proposal_id"]
+    assert viewer.post(f"/api/projects/{pid}/paper-proposals/{target}/status", json={"status": "applied"}).status_code == 403
+    assert reviewer.post(f"/api/projects/{pid}/paper-proposals/{target}/status", json={"status": "applied"}).status_code == 403
+    assert owner.post(f"/api/projects/{pid}/paper-proposals/{target}/status", json={"status": "applied"}).status_code == 200
 
 
 def test_validation_bounds(env, monkeypatch):

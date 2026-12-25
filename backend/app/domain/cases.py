@@ -575,6 +575,8 @@ _DB_INITIALIZED: set[tuple[str, int]] = set()
 def _connect(path: str | None = None) -> sqlite3.Connection:
     target = os.path.abspath(path or _db_path())
     con = sqlite3.connect(target, timeout=15)
+    con.execute("PRAGMA busy_timeout=5000")
+    con.execute("PRAGMA journal_mode=WAL")
     try:
         ino = os.stat(target).st_ino
     except OSError:

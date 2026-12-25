@@ -39,6 +39,7 @@ async def credentials_get(user: CurrentUser = None) -> dict:
 async def credentials_put(body: ZoteroCredentialsIn, user: CurrentUser = None) -> dict:
     if config.AUTH_ON and user is None:
         raise auth.login_required()
+    auth.forbid_demo(user, "配置 Zotero 凭据")
     data = zotero_credentials.save_credentials(_uid(user), api_key=body.api_key,
                                                zotero_user_id=body.zotero_user_id)
     return {"ok": True, "credentials": zotero_credentials.masked_out(data)}
@@ -48,6 +49,7 @@ async def credentials_put(body: ZoteroCredentialsIn, user: CurrentUser = None) -
 async def credentials_delete(user: CurrentUser = None) -> dict:
     if config.AUTH_ON and user is None:
         raise auth.login_required()
+    auth.forbid_demo(user, "配置 Zotero 凭据")
     removed = zotero_credentials.clear_credentials(_uid(user))
     return {"ok": True, "removed": removed,
             "credentials": zotero_credentials.masked_out(None)}

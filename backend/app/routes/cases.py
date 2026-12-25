@@ -25,7 +25,8 @@ import asyncio
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from app import atomic, auth, config
-from app.domain import cases, events, history
+from app.domain import cases, events, history, latex_build
+from app.domain.projects import ProjectError
 from app.errors import error_detail
 from app.routes import project_or_404
 
@@ -64,9 +65,14 @@ def _set_status(project_dir: str, case: cases.Case, status: str) -> tuple[cases.
     return cases.save_case(project_dir, case.model_copy(update={"status": status})), old
 
 
+def _is_latex_project(project_dir: str) -> bool:
+    return history._is_latex_dir(project_dir)
+
+
 def _update(project_dir: str, case: cases.Case, fields: list[str], user) -> cases.Case:
     case = cases.save_case(project_dir, case)
-    history.commit_case(project_dir, "case: update " + ", ".join(fields), author=_author(user))
+    if not _is_latex_project(project_dir):
+        history.commit_case(project_dir, "case: update " + ", ".join(fields), author=_author(user))
     return case
 
 
@@ -80,7 +86,8 @@ def _patch_and_commit(project_dir: str, body: cases.CasePatch, fields: list[str]
 def _status_and_commit(project_dir: str, body: cases.StatusIn, user) -> tuple[cases.Case, str]:
     with atomic.studio_lock(project_dir, "case"):
         case, old = _set_status(project_dir, case_or_404(project_dir), body.status)
-        history.commit_case(project_dir, cases.status_message(old, body.status, body.note), author=_author(user))
+        if not _is_latex_project(project_dir):
+            history.commit_case(project_dir, cases.status_message(old, body.status, body.note), author=_author(user))
         return case, old
 
 
@@ -201,7 +208,7 @@ async def delete_tag(request: Request, name: str, user: auth.CurrentUser):
 # ---------- 用户视角：归档 / 回收站 / 删除 / 退出 ----------
 
 
-@router.post("/api/projects/{pid}/list-state", dependencies=[AGENT])
+@router.post("/api/projects/{pid}/list-state", dependencies=[Depends(auth.require_role("editor"))])
 async def set_list_state(request: Request, pid: str, body: cases.ListStateIn, user: auth.CurrentUser):
     _project(request, pid)
     return {"pid": pid, "list_state": cases.set_state(cases.user_key(user), pid, body.state)}
@@ -234,11 +241,26 @@ async def _forget_acl(pid: str) -> None:
 
 @router.delete("/api/projects/{pid}", status_code=204, dependencies=[OWNER])
 async def delete_project(request: Request, pid: str, user: auth.CurrentUser):
-    _project(request, pid)
+    project = _project(request, pid)
     if cases.get_state(cases.user_key(user), pid) != "trashed":
         raise _conflict("须先移入回收站再永久删除")
-    title = request.app.state.store.get(pid).title
-    request.app.state.store.delete(pid)
+    store = request.app.state.store
+    title = project.title
+    pdir = project.dir
+    if project.settings.get("source_format") == "latex":
+        try:
+            await asyncio.to_thread(latex_build.cancel_build, store, pid)
+        except (ProjectError, HTTPException):
+            pass
+
+    def _delete_locked() -> None:
+        # 先持锁等待在途 LaTeX/Word 读写收尾；Windows 下持有打开句柄无法 unlink 锁文件本身，
+        # 因此释放锁句柄后再执行目录删除，避免 WinError 32。
+        with atomic.studio_lock(pdir, "latex"), atomic.studio_lock(pdir, "word"):
+            pass
+        store.delete(pid)
+
+    await asyncio.to_thread(_delete_locked)
     cases.forget_project(pid)
     if config.AUTH_ON:
         await _forget_acl(pid)
@@ -286,9 +308,10 @@ async def _bulk_one(request: Request, body: cases.BulkIn, pid: str, user) -> Non
         if case.status != body.status:
             # 批80：与 set_status 路由同链——git 提交 offload，事件派发留事件循环
             case, old = _set_status(p.dir, case, body.status)
-            await asyncio.to_thread(
-                history.commit_case, p.dir, cases.status_message(old, body.status, ""), author=_author(user)
-            )
+            if not _is_latex_project(p.dir):
+                await asyncio.to_thread(
+                    history.commit_case, p.dir, cases.status_message(old, body.status, ""), author=_author(user)
+                )
             events.emit(
                 "case.status", pid=pid, actor=events.actor_of(user), data={"from": old, "to": body.status, "note": ""}
             )

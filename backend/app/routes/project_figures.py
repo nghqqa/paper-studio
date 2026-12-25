@@ -224,46 +224,53 @@ async def create_figure(pid: str, body: FigureCreate | DiagramCreate,
     project_dir = _require_project(request, pid)
     fid = f"fig-{int(time.time())}-{os.urandom(3).hex()}"
     if isinstance(body, DiagramCreate):
-        # 校验全部在锁外完成：锁内只做纯同步的磁盘发布。
-        _validate_scene(body.scene)
-        png, width, height = _decode_diagram_png(body.png_data_url)
-        row = _diagram_row(fid, body.name, len(png), width, height, version=1)
+        # 校验、解码、加锁与落盘全部放进工作线程，避免阻塞主事件循环。
+        def _create_diagram() -> dict:
+            _validate_scene(body.scene)
+            png, width, height = _decode_diagram_png(body.png_data_url)
+            row = _diagram_row(fid, body.name, len(png), width, height, version=1)
+            with atomic.studio_lock(project_dir, "project-figures"):
+                rows = _load_meta(pid)
+                scene_path = os.path.join(_fig_dir(pid), fid + ".excalidraw")
+                png_path = os.path.join(_fig_dir(pid), fid + ".png")
+                atomic.write_text(scene_path, body.scene)
+                atomic.write_bytes(png_path, png)
+                try:
+                    _save_meta(pid, [*rows, row])
+                except Exception:
+                    _restore_file(scene_path, None)
+                    os.remove(png_path)
+                    raise
+            return row
+
+        row = await asyncio.to_thread(_create_diagram)
+        return {"figure": row}
+    # 数据图（chart）分支：matplotlib 渲染与磁盘锁落盘放进工作线程。
+    def _create_chart() -> dict:
+        png = _render_png(body)
+        row = {
+            "id": fid, "name": body.name, "type": body.type,
+            "title": body.title, "x_label": body.x_label, "y_label": body.y_label,
+            "categories": body.categories,
+            "series": [s.model_dump(exclude_none=True) for s in body.series],
+            "created_at": time.time(), "bytes": len(png),
+        }
+        if body.palette != "default":
+            row["palette"] = body.palette
+        if body.show_values:
+            row["show_values"] = True
         with atomic.studio_lock(project_dir, "project-figures"):
             rows = _load_meta(pid)
-            scene_path = os.path.join(_fig_dir(pid), fid + ".excalidraw")
             png_path = os.path.join(_fig_dir(pid), fid + ".png")
-            atomic.write_text(scene_path, body.scene)
             atomic.write_bytes(png_path, png)
             try:
                 _save_meta(pid, [*rows, row])
             except Exception:
-                _restore_file(scene_path, None)
                 os.remove(png_path)
                 raise
-        return {"figure": row}
-    # 数据图（chart）分支：行为与行字段保持 v0.3 原样（仅当显式选非 default 配色时追加 palette 键）。
-    png = _render_png(body)
-    row = {
-        "id": fid, "name": body.name, "type": body.type,
-        "title": body.title, "x_label": body.x_label, "y_label": body.y_label,
-        "categories": body.categories,
-        "series": [s.model_dump(exclude_none=True) for s in body.series],
-        "created_at": time.time(), "bytes": len(png),
-    }
-    if body.palette != "default":
-        row["palette"] = body.palette
-    if body.show_values:
-        row["show_values"] = True
-    # PNG 与索引按同一项目串行发布，避免并发创建相互覆盖索引。
-    with atomic.studio_lock(project_dir, "project-figures"):
-        rows = _load_meta(pid)
-        png_path = os.path.join(_fig_dir(pid), fid + ".png")
-        atomic.write_bytes(png_path, png)
-        try:
-            _save_meta(pid, [*rows, row])
-        except Exception:
-            os.remove(png_path)
-            raise
+        return row
+
+    row = await asyncio.to_thread(_create_chart)
     return {"figure": row}
 
 
@@ -331,13 +338,17 @@ async def export_figure(
 @router.delete("/{fid}")
 async def delete_figure(pid: str, fid: FigureId, request: Request, user: CurrentUser) -> dict:
     project_dir = _require_project(request, pid)
-    with atomic.studio_lock(project_dir, "project-figures"):
-        rows = [r for r in _load_meta(pid) if r["id"] != fid]
-        _save_meta(pid, rows)
-        for suffix in (".png", ".excalidraw"):
-            path = os.path.join(_fig_dir(pid), fid + suffix)
-            if os.path.isfile(path):
-                os.remove(path)
+
+    def _delete() -> None:
+        with atomic.studio_lock(project_dir, "project-figures"):
+            rows = [r for r in _load_meta(pid) if r["id"] != fid]
+            _save_meta(pid, rows)
+            for suffix in (".png", ".excalidraw"):
+                path = os.path.join(_fig_dir(pid), fid + suffix)
+                if os.path.isfile(path):
+                    os.remove(path)
+
+    await asyncio.to_thread(_delete)
     return {"ok": True}
 
 
@@ -346,44 +357,47 @@ async def update_diagram(pid: str, fid: FigureId, body: DiagramUpdate,
                          request: Request, user: CurrentUser) -> dict:
     """方法图原地更新：场景与 PNG 双文件原子替换 + version 乐观并发守卫。"""
     project_dir = _require_project(request, pid)
-    # 校验全部在锁外完成（纯 CPU）；锁内只做版本判定与受保护的落盘。
-    _validate_scene(body.scene)
-    png, width, height = _decode_diagram_png(body.png_data_url)
-    scene_path = os.path.join(_fig_dir(pid), fid + ".excalidraw")
-    png_path = os.path.join(_fig_dir(pid), fid + ".png")
-    with atomic.studio_lock(project_dir, "project-figures"):
-        rows = _load_meta(pid)
-        index = next((i for i, r in enumerate(rows) if r.get("id") == fid), None)
-        if index is None:
-            raise HTTPException(404, "图表不存在")
-        row = rows[index]
-        if row.get("kind") != "diagram":
-            raise HTTPException(422, "数据图不支持画布更新")
-        version = int(row.get("version") or 0)
-        if version != body.expected_version:
-            raise HTTPException(409, {"kind": "version_conflict",
-                                      "message": "该方法图已被他人更新，请重新打开编辑器后再保存",
-                                      "current_version": version})
-        # 先备份旧字节：任一步失败即整组回滚，绝不留下场景/PNG/索引不一致的中间态。
-        old_scene_bytes: bytes | None = None
-        if os.path.isfile(scene_path):
-            with open(scene_path, "rb") as f:
-                old_scene_bytes = f.read()
-        old_png_bytes: bytes | None = None
-        if os.path.isfile(png_path):
-            with open(png_path, "rb") as f:
-                old_png_bytes = f.read()
-        updated = _diagram_row(fid, body.name or row["name"], len(png), width, height,
-                               version=version + 1,
-                               created_at=row.get("created_at"))
-        try:
-            atomic.write_text(scene_path, body.scene)
-            atomic.write_bytes(png_path, png)
-            _save_meta(pid, rows[:index] + [updated] + rows[index + 1:])
-        except Exception:
-            _restore_file(scene_path, old_scene_bytes)
-            _restore_file(png_path, old_png_bytes)
-            raise
+
+    def _update() -> dict:
+        _validate_scene(body.scene)
+        png, width, height = _decode_diagram_png(body.png_data_url)
+        scene_path = os.path.join(_fig_dir(pid), fid + ".excalidraw")
+        png_path = os.path.join(_fig_dir(pid), fid + ".png")
+        with atomic.studio_lock(project_dir, "project-figures"):
+            rows = _load_meta(pid)
+            index = next((i for i, r in enumerate(rows) if r.get("id") == fid), None)
+            if index is None:
+                raise HTTPException(404, "图表不存在")
+            row = rows[index]
+            if row.get("kind") != "diagram":
+                raise HTTPException(422, "数据图不支持画布更新")
+            version = int(row.get("version") or 0)
+            if version != body.expected_version:
+                raise HTTPException(409, {"kind": "version_conflict",
+                                          "message": "该方法图已被他人更新，请重新打开编辑器后再保存",
+                                          "current_version": version})
+            old_scene_bytes: bytes | None = None
+            if os.path.isfile(scene_path):
+                with open(scene_path, "rb") as f:
+                    old_scene_bytes = f.read()
+            old_png_bytes: bytes | None = None
+            if os.path.isfile(png_path):
+                with open(png_path, "rb") as f:
+                    old_png_bytes = f.read()
+            updated = _diagram_row(fid, body.name or row["name"], len(png), width, height,
+                                   version=version + 1,
+                                   created_at=row.get("created_at"))
+            try:
+                atomic.write_text(scene_path, body.scene)
+                atomic.write_bytes(png_path, png)
+                _save_meta(pid, rows[:index] + [updated] + rows[index + 1:])
+            except Exception:
+                _restore_file(scene_path, old_scene_bytes)
+                _restore_file(png_path, old_png_bytes)
+                raise
+        return updated
+
+    updated = await asyncio.to_thread(_update)
     return {"figure": updated}
 
 
@@ -458,30 +472,34 @@ async def word_image(pid: str, fid: FigureId, request: Request, response: Respon
     if session.get("closed") or session.get("key") != doc_key:
         raise HTTPException(409, {"kind": "stale", "message": "Word 会话已结束或更新，请重新打开文档"})
 
-    # 与创建/删除使用同一项目锁。只读取服务端已登记 PNG，不接受任意 URL 或客户端图片数据。
-    with atomic.studio_lock(project_dir, "project-figures"):
-        figure = next((row for row in _load_meta(pid) if row.get("id") == fid), None)
-        if figure is None:
-            raise HTTPException(404, "图表不存在")
+    # 与创建/删除使用同一项目锁，并在工作线程内完成读取与 PIL 解码。
+    def _load_and_decode_word_image() -> tuple[dict, bytes, int, int]:
+        with atomic.studio_lock(project_dir, "project-figures"):
+            figure = next((row for row in _load_meta(pid) if row.get("id") == fid), None)
+            if figure is None:
+                raise HTTPException(404, "图表不存在")
+            try:
+                with open(os.path.join(_fig_dir(pid), fid + ".png"), "rb") as f:
+                    png = f.read(MAX_WORD_IMAGE_BYTES + 1)
+            except FileNotFoundError:
+                raise HTTPException(404, "图表图片不存在") from None
+        if len(png) > MAX_WORD_IMAGE_BYTES:
+            raise HTTPException(413, "图表图片超过 5 MB，请缩小图片后重试")
         try:
-            with open(os.path.join(_fig_dir(pid), fid + ".png"), "rb") as f:
-                png = f.read(MAX_WORD_IMAGE_BYTES + 1)
-        except FileNotFoundError:
-            raise HTTPException(404, "图表图片不存在") from None
-    if len(png) > MAX_WORD_IMAGE_BYTES:
-        raise HTTPException(413, "图表图片超过 5 MB，请缩小图片后重试")
-    try:
-        with Image.open(io.BytesIO(png)) as image:
-            if image.format != "PNG":
-                raise HTTPException(422, "图表图片不是有效的 PNG")
-            width, height = image.size
-            if width <= 0 or height <= 0 or width * height > MAX_WORD_IMAGE_PIXELS:
-                raise HTTPException(413, "图表图片像素过大，请缩小图片后重试")
-            image.load()
-    except Image.DecompressionBombError:
-        raise HTTPException(413, "图表图片像素过大，请缩小图片后重试") from None
-    except (OSError, ValueError):
-        raise HTTPException(422, "图表图片损坏，请重新生成图表") from None
+            with Image.open(io.BytesIO(png)) as image:
+                if image.format != "PNG":
+                    raise HTTPException(422, "图表图片不是有效的 PNG")
+                width, height = image.size
+                if width <= 0 or height <= 0 or width * height > MAX_WORD_IMAGE_PIXELS:
+                    raise HTTPException(413, "图表图片像素过大，请缩小图片后重试")
+                image.load()
+        except Image.DecompressionBombError:
+            raise HTTPException(413, "图表图片像素过大，请缩小图片后重试") from None
+        except (OSError, ValueError):
+            raise HTTPException(422, "图表图片损坏，请重新生成图表") from None
+        return figure, png, width, height
+
+    figure, png, width, height = await asyncio.to_thread(_load_and_decode_word_image)
     response.headers["Cache-Control"] = "no-store"
     return {"id": fid, "name": figure["name"],
             "data_url": "data:image/png;base64," + base64.b64encode(png).decode("ascii"),

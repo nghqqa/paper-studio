@@ -15,7 +15,7 @@ from typing import Annotated
 from fastapi import Depends, HTTPException, Request, Response
 from fastapi_users import BaseUserManager, UUIDIDMixin, schemas
 from fastapi_users.db import SQLAlchemyUserDatabase
-from sqlalchemy import func, select, text
+from sqlalchemy import event, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -26,6 +26,16 @@ from app.errors import error_detail
 
 # NullPool：TestClient 每个请求换事件循环、aiosqlite 连接不能跨循环复用；生产单循环下开文件极便宜
 engine = create_async_engine(f"sqlite+aiosqlite:///{config.DB_PATH}", poolclass=NullPool, connect_args={"timeout": 15})
+
+
+@event.listens_for(engine.sync_engine, "connect")
+def _sqlite_pragmas(dbapi_conn, _conn_record) -> None:
+    cur = dbapi_conn.cursor()
+    cur.execute("PRAGMA foreign_keys=ON")
+    cur.execute("PRAGMA busy_timeout=5000")
+    cur.close()
+
+
 SessionLocal = async_sessionmaker(engine, expire_on_commit=False)
 _ready = False
 # R84：并发首调各自跑 create_all 会冒 "table already exists"——临界区串行化 + 双检
@@ -117,11 +127,19 @@ class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
         return await super().create(user_create, safe=safe, request=request)
 
     async def on_after_register(self, user: User, request: Request | None = None) -> None:
-        """第一个注册用户自动 superuser（07 §1 注册策略）。count→update 在锁内，防并发首注册双双超管。"""
+        """第一个真实注册用户自动 superuser（排除 Demo 账号）。count→update 在锁内，防并发双双超管。"""
         async with first_user_lock:
-            n = await self.user_db.session.scalar(select(func.count()).select_from(User))
-            if n == 1 and not user.is_superuser:
-                await self.user_db.update(user, {"is_superuser": True})
+            if user.email != config.DEMO_USER_EMAIL and not user.is_superuser:
+                real_count = await self.user_db.session.scalar(
+                    select(func.count()).select_from(User).where(User.email != config.DEMO_USER_EMAIL)
+                )
+                admin_count = await self.user_db.session.scalar(
+                    select(func.count())
+                    .select_from(User)
+                    .where(User.is_superuser.is_(True), User.email != config.DEMO_USER_EMAIL)
+                )
+                if real_count == 1 and (admin_count or 0) == 0:
+                    await self.user_db.update(user, {"is_superuser": True})
         await self._consume_invites(user)
 
     async def on_after_login(

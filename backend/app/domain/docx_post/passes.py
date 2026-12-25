@@ -20,6 +20,7 @@ from .ooxml import (
     _is_pure_pagebreak,
     _replace_hfill_with_tab,
     _replace_uline_with_run,
+    _safe_xml_parser,
     _set_center_no_indent,
     _set_table_borderless_centered,
     _strip_marker,
@@ -316,7 +317,7 @@ def polish_docx_native(docx_path: str, lang: str = "zh", is_thesis: bool = False
     shutil.copyfile(docx_path, tmp)
     with zipfile.ZipFile(tmp) as zin:
         items = {i.filename: zin.read(i.filename) for i in zin.infolist()}
-    root = ET.fromstring(items["word/document.xml"])
+    root = ET.fromstring(items["word/document.xml"], parser=_safe_xml_parser())
     body = root.find(W + "body")
     if body is None:
         os.remove(tmp)

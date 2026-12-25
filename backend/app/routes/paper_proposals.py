@@ -270,6 +270,12 @@ async def generate(pid: str, body: GenerateIn, request: Request, user: auth.Curr
         failed = placeholder.model_copy(update={"status": "failed", "error": str(e), "updated_at": time.time()})
         pp.append(project.dir, pid, failed, by=who)
         raise HTTPException(e.status or 502, error_detail("ai", str(e)))
+    except HTTPException as e:
+        detail = e.detail if isinstance(e.detail, dict) else {}
+        err_msg = str(detail.get("message") or e.detail or "生成失败")
+        failed = placeholder.model_copy(update={"status": "failed", "error": err_msg, "updated_at": time.time()})
+        pp.append(project.dir, pid, failed, by=who)
+        raise
     parsed = _parse_model_json(result.text)
     if not parsed["text"].strip():
         final, msg, is_empty = _finalize_empty(placeholder, parsed, result.model)
@@ -406,14 +412,20 @@ async def list_proposals(pid: str, request: Request, status: str | None = None, 
 
 
 @router.get("/paper-proposals/disclosure")
-async def get_disclosure(pid: str, request: Request, lang: str = "zh", format: str = "markdown"):
+async def get_disclosure(
+    pid: str,
+    request: Request,
+    lang: str = "zh",
+    format: str = "markdown",
+    template: str = "generic",
+):
     """只读导出 AI 使用披露声明（严格依据提案落盘台账，不调用 AI，不依赖机构 AI 开关）。"""
     project = request.app.state.store.get(pid)
     settings = project.settings if isinstance(project.settings, dict) else {}
     sub = settings.get("submission") if isinstance(settings.get("submission"), dict) else {}
     title = str(getattr(project, "title", "") or settings.get("title") or "").strip()
     venue = str((sub or {}).get("venue") or "").strip()
-    return pp.build_disclosure(project.dir, pid, title=title, venue=venue, lang=lang, fmt=format)
+    return pp.build_disclosure(project.dir, pid, title=title, venue=venue, lang=lang, fmt=format, template=template)
 
 
 @router.get("/paper-proposals/{proposal_id}")

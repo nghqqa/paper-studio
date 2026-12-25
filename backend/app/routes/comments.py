@@ -7,6 +7,7 @@ GET /comments 在返回前按当前 AST 重锚（结构不成立时原样返回�
 （events.py 的枚举名；规格 R-REV-03 写作 comment.mentioned）；off 时无成员表，只记 mentions 不发事件。
 """
 
+import asyncio
 import logging
 import time
 from typing import Literal
@@ -198,14 +199,20 @@ async def list_comments(
 
 @router.post("/comments", status_code=201)
 async def create_comment(pid: str, body: CommentIn, request: Request, user: CurrentUser):
-    _validate_latex_anchor(request, pid, body.anchor)
+    await auth.check_comment_allowed(pid, user, request=request)
+    await asyncio.to_thread(_validate_latex_anchor, request, pid, body.anchor)
     d = _project_dir(request, pid)
-    async with store_mod.ledger_lock(d):
+
+    def _write() -> Comment:
         with store_mod.file_lock(d):  # R92：跨进程（stdio MCP）同写 comments.json——锁内重读+改写
             comments = store_mod.load(d)
             c = store_mod.create(body.anchor.to_anchor(), body.body, _author(user), source=body.source)
             comments.append(c)
             store_mod.save(d, comments)
+            return c
+
+    async with store_mod.ledger_lock(d):
+        c = await asyncio.to_thread(_write)
     mentioned = await emit_mentions(pid, user, c, c.mentions)
     events.emit(
         "comment.created",
@@ -218,17 +225,24 @@ async def create_comment(pid: str, body: CommentIn, request: Request, user: Curr
 
 @router.patch("/comments/{cid}")
 async def update_comment(pid: str, cid: str, body: CommentPatch, request: Request, user: CurrentUser):
+    if body.anchor is not None:
+        await asyncio.to_thread(_validate_latex_anchor, request, pid, body.anchor)
     d = _project_dir(request, pid)
     async with store_mod.ledger_lock(d):
-        comments = store_mod.load(d)
+        comments = await asyncio.to_thread(store_mod.load, d)
         c = _get(comments, cid)
         await _comment_perm(pid, user, c, "editor")
         before = set(c.mentions)
-        with store_mod.file_lock(d):  # R92：perm 检查过后锁内重读——他进程删/改不丢
-            comments = store_mod.load(d)
-            c = _get(comments, cid)
-            store_mod.update(c, body.body, body.anchor.to_anchor() if body.anchor else None)
-            store_mod.save(d, comments)
+
+        def _write() -> Comment:
+            with store_mod.file_lock(d):  # R92：perm 检查过后锁内重读——他进程删/改不丢
+                rows = store_mod.load(d)
+                item = _get(rows, cid)
+                store_mod.update(item, body.body, body.anchor.to_anchor() if body.anchor else None)
+                store_mod.save(d, rows)
+                return item
+
+        c = await asyncio.to_thread(_write)
     await emit_mentions(pid, user, c, [m for m in c.mentions if m not in before])
     return c.to_dict()
 
@@ -237,24 +251,34 @@ async def update_comment(pid: str, cid: str, body: CommentPatch, request: Reques
 async def delete_comment(pid: str, cid: str, request: Request, user: CurrentUser):
     d = _project_dir(request, pid)
     async with store_mod.ledger_lock(d):
-        comments = store_mod.load(d)
+        comments = await asyncio.to_thread(store_mod.load, d)
         c = _get(comments, cid)
         await _comment_perm(pid, user, c, "editor")
-        with store_mod.file_lock(d):
-            comments = store_mod.load(d)
-            _get(comments, cid)  # 锁外窗内他进程已删 → 404
-            store_mod.save(d, [x for x in comments if x.id != cid])
+
+        def _write() -> None:
+            with store_mod.file_lock(d):
+                rows = store_mod.load(d)
+                _get(rows, cid)  # 锁外窗内他进程已删 → 404
+                store_mod.save(d, [x for x in rows if x.id != cid])
+
+        await asyncio.to_thread(_write)
     return None
 
 
 @router.post("/comments/{cid}/replies")
 async def reply_comment(pid: str, cid: str, body: ReplyIn, request: Request, user: CurrentUser):
+    await auth.check_comment_allowed(pid, user, request=request)
     d = _project_dir(request, pid)
-    async with store_mod.ledger_lock(d):
+
+    def _write() -> Comment:
         with store_mod.file_lock(d):
-            comments = store_mod.load(d)
-            c = store_mod.reply(_get(comments, cid), body.body, _author(user), source=body.source)
-            store_mod.save(d, comments)
+            rows = store_mod.load(d)
+            item = store_mod.reply(_get(rows, cid), body.body, _author(user), source=body.source)
+            store_mod.save(d, rows)
+            return item
+
+    async with store_mod.ledger_lock(d):
+        c = await asyncio.to_thread(_write)
     r = c.replies[-1]
     mentioned = await emit_mentions(pid, user, c, r.mentions, reply_id=r.id)
     events.emit(
@@ -270,14 +294,19 @@ async def reply_comment(pid: str, cid: str, body: ReplyIn, request: Request, use
 async def resolve_comment(pid: str, cid: str, body: ResolveIn, request: Request, user: CurrentUser):
     d = _project_dir(request, pid)
     async with store_mod.ledger_lock(d):
-        comments = store_mod.load(d)
+        comments = await asyncio.to_thread(store_mod.load, d)
         c = _get(comments, cid)
         await _comment_perm(pid, user, c, "reviewer")
-        with store_mod.file_lock(d):
-            comments = store_mod.load(d)
-            c = _get(comments, cid)
-            store_mod.resolve(c, body.resolved, by=_author(user))
-            store_mod.save(d, comments)
+
+        def _write() -> Comment:
+            with store_mod.file_lock(d):
+                rows = store_mod.load(d)
+                item = _get(rows, cid)
+                store_mod.resolve(item, body.resolved, by=_author(user))
+                store_mod.save(d, rows)
+                return item
+
+        c = await asyncio.to_thread(_write)
     return c.to_dict()
 
 
@@ -285,14 +314,19 @@ async def resolve_comment(pid: str, cid: str, body: ResolveIn, request: Request,
 async def reopen_comment(pid: str, cid: str, request: Request, user: CurrentUser):
     d = _project_dir(request, pid)
     async with store_mod.ledger_lock(d):
-        comments = store_mod.load(d)
+        comments = await asyncio.to_thread(store_mod.load, d)
         c = _get(comments, cid)
         await _comment_perm(pid, user, c, "reviewer")
-        with store_mod.file_lock(d):
-            comments = store_mod.load(d)
-            c = _get(comments, cid)
-            store_mod.resolve(c, False, by=_author(user))
-            store_mod.save(d, comments)
+
+        def _write() -> Comment:
+            with store_mod.file_lock(d):
+                rows = store_mod.load(d)
+                item = _get(rows, cid)
+                store_mod.resolve(item, False, by=_author(user))
+                store_mod.save(d, rows)
+                return item
+
+        c = await asyncio.to_thread(_write)
     return c.to_dict()
 
 

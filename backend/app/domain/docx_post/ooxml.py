@@ -12,6 +12,13 @@ W = "{%s}" % NS_W
 M = "{%s}" % NS_M
 
 
+def _safe_xml_parser():
+    """安全的 lxml XMLParser（禁用实体解析、外部 DTD 与网络访问，防 XXE）。"""
+    import lxml.etree as ET
+
+    return ET.XMLParser(resolve_entities=False, no_network=True, load_dtd=False)
+
+
 def _text_width_twips(body) -> int:
     """单栏可用版心宽（twips）：单栏取 pgSz.w - left - right；双栏取 (版心宽 - 栏间距) // 栏数。
 

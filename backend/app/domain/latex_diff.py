@@ -137,11 +137,13 @@ def generate_diff_pdf(
 
     cfg = project.settings.get("latex") or {}
     eng = engine or cfg.get("engine") or "xelatex"
-    if eng not in config.LATEX_ENGINES:
-        raise ProjectError(f"未知 LaTeX 引擎：{eng}", 422)
-    main = str(cfg.get("main") or "")
+    latex_build.check_engine_allowed(eng)
+    try:
+        main = latex_build._safe_rel(str(cfg.get("main") or ""))
+    except ProjectError as e:
+        raise ProjectError(str(e), 422) from e
     src_root = latex_build.source_root(project)
-    if not main or not os.path.isfile(os.path.join(src_root, main)):
+    if not os.path.isfile(os.path.join(src_root, main)):
         raise ProjectError(f"主文件不存在：{main}", 422)
 
     base_full = latex_history.resolve(src_root, base_sha)
@@ -177,6 +179,8 @@ def generate_diff_pdf(
             work_dir = os.path.join(tmp, "diff")
             latex_history.export_tree(src_root, base_full, old_dir)
             latex_history.export_tree(src_root, target_full, new_dir)
+            latex_build.scan_tex_unsafe_includes(old_dir)
+            latex_build.scan_tex_unsafe_includes(new_dir)
 
             old_main = os.path.join(old_dir, *main.split("/"))
             new_main = os.path.join(new_dir, *main.split("/"))
@@ -200,7 +204,7 @@ def generate_diff_pdf(
             ]
             if not _has_ulem(env):
                 diff_cmd.append("--type=CFONT")
-            diff_cmd.extend([old_rel_arg, new_rel_arg])
+            diff_cmd.extend(["--", old_rel_arg, new_rel_arg])
             try:
                 with open(work_main, "wb") as tex_out, open(log_path, "w", encoding="utf-8", errors="replace") as log_f:
                     proc = subprocess.run(
@@ -218,6 +222,7 @@ def generate_diff_pdf(
 
             if err is None:
                 stem = os.path.splitext(main)[0]
+                main_arg = f"./{main}"
                 compile_log = os.path.join(work_dir, "latexmk.log")
                 cmd = [
                     config.LATEX_LATEXMK,
@@ -226,7 +231,7 @@ def generate_diff_pdf(
                     "-interaction=nonstopmode",
                     "-no-shell-escape",
                     "-f",
-                    main,
+                    main_arg,
                 ]
                 try:
                     rc = task_runner.run_task(

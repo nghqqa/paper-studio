@@ -1,9 +1,26 @@
 import { useEffect, useState } from 'react'
-import { ArrowRight, BookOpenCheck, CheckCircle2, FileText, GraduationCap, Landmark, Mail, MessageSquare, RefreshCw, Server, ShieldCheck, Sparkles, Users } from 'lucide-react'
+import {
+  ArrowRight,
+  BookOpenCheck,
+  CheckCircle2,
+  ChevronDown,
+  FileText,
+  GraduationCap,
+  Landmark,
+  Mail,
+  Menu,
+  MessageSquare,
+  RefreshCw,
+  Server,
+  ShieldCheck,
+  Sparkles,
+  Users,
+  X,
+} from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { BrandMark } from '@/components/auth/AuthFrame'
 import { LanguageToggle } from '@/components/shell/LanguageToggle'
-import { brandCapabilities, brandCopyright, brandTagline, brandTitle } from '@/lib/brand'
+import { brandCopyright, brandTagline, brandTitle } from '@/lib/brand'
 import { brandNameFull, useI18n } from '@/lib/i18n'
 import { enterWorkspace } from '@/components/auth/session'
 import { useStudio } from '@/store'
@@ -12,32 +29,75 @@ import paperWordImg from '@/assets/lp/paper-word.webp'
 import paperProjectsImg from '@/assets/lp/paper-projects.webp'
 
 /**
- * 产品落地页（anon 访客入口）：顶栏 + hero + 数字带 + 能力卡 + 深介栏 + 适用角色 + FAQ + 收尾 CTA + 页脚。
- * 登录态用户直接进工作台，#/login 深链仍直达登录框——本页只面向未登录访客。
- * 文案与截图反映论文项目、Word 模板、LaTeX 工程与科研图表能力。
+ * 产品落地页（anon 访客入口）：
+ * - 克制交替底色（bg-panel / bg-sunken），兼容浅色与深色系统主题
+ * - 面向研究生与导师使用清晰学术语言，工程与部署细节收折于「开发者与部署说明」
+ * - 移动端提供完整折叠导航菜单，免注册体验与工作台入口清晰分层
  */
 
-const FEATURE_ICONS = [FileText, BookOpenCheck, RefreshCw, MessageSquare, Users, Server]
-
-const STATS: [string, string, string, string][] = [
-  ['双模写作', 'Word 期刊模板 · LaTeX 工程', 'Dual-Mode Writing', 'Word Templates · LaTeX Projects'],
-  ['投稿与返修', '干净打包 · Diff PDF · 回复信', 'Submit & Revise', 'Clean ZIP · Diff PDF · Rebuttal'],
-  ['科研与 AI', '文献核验 · 10 类图表 · MCP', 'Research & AI', 'Citation Check · 10 Charts · MCP'],
-  ['开源可自托管', 'Apache-2.0 · OIDC · 整档迁移', 'Open Self-Hosting', 'Apache-2.0 · OIDC · Portable ZIP'],
+const FEATURES: ReadonlyArray<{
+  icon: typeof FileText
+  title: string
+  titleEn: string
+  desc: string
+  descEn: string
+}> = [
+  {
+    icon: FileText,
+    title: '熟悉的 Word 期刊模板',
+    titleEn: 'Native Word Templates',
+    desc: '直接打开完整 DOCX 模板写作，公式、标题、页眉与分栏原样保留，改完随时导出标准稿件。',
+    descEn: 'Write directly in full DOCX templates with equations, headings, headers, and columns preserved.',
+  },
+  {
+    icon: BookOpenCheck,
+    title: 'LaTeX 工程与实时预览',
+    titleEn: 'LaTeX & Live Preview',
+    desc: '自动保存、实时编译 PDF、公式即时预览，遇到报错直接定位到对应源码行，写作少被打断。',
+    descEn: 'Auto-save, live PDF preview, instant math rendering, and inline diagnostics jump right to the source line.',
+  },
+  {
+    icon: RefreshCw,
+    title: '文献核验与科研图表',
+    titleEn: 'Citations & Figures',
+    desc: '导入 PDF 自动提取题录并核验文献真伪，内置 10 类科研图表绘制与多轮审稿回复信整理。',
+    descEn: 'Extract PDF metadata, verify references against real indexes, plot 10 chart types, and organize rebuttal letters.',
+  },
+  {
+    icon: MessageSquare,
+    title: '批注与协作',
+    titleEn: 'Comments & Collaboration',
+    desc: '按项目权限邀请合作者编辑、按行批注或只读审阅，每一轮修改建议都需作者人工确认。',
+    descEn: 'Collaborate with per-project permissions, line-level comments, and safe review threads confirmed by authors.',
+  },
+  {
+    icon: Users,
+    title: '论文与投稿计划',
+    titleEn: 'Submission Planning',
+    desc: '区分 Word 与 LaTeX 论文进度，集中跟踪目标期刊、截稿日历与跨项目共享文献片段。',
+    descEn: 'Track Word & LaTeX manuscripts, target venues, deadline calendars, and reusable citation snippets in one place.',
+  },
+  {
+    icon: Server,
+    title: '数据自主、私有部署',
+    titleEn: 'Self-Hosted Control',
+    desc: '支持团队独立部署，文稿、历史版本与批注记录都留在自有服务器，管理员可维护专属模板。',
+    descEn: 'Deploy on your own infrastructure so manuscripts, versions, and comments stay completely under your control.',
+  },
 ]
 
-const VIEW_POINTS: [string, string][] = [
-  ['内置开源中文学术 Word 模板，并支持管理员上传任意期刊原件', 'Includes built-in academic Word templates and lets admins upload custom journal originals'],
-  ['LaTeX 输入转换为可编辑的 Word 数学公式', 'Converts LaTeX input into native editable Word equations'],
-  ['支持版本里程碑命名、段落级 Diff 对比与非破坏式恢复', 'Named version milestones, paragraph-level diffs, and non-destructive rollback'],
-  ['下载标准 DOCX，保留正文、公式、页眉与分栏，支持导出返修包', 'Exports standard DOCX preserving text, math, headers, and columns, plus revision packages'],
+const VIEW_POINTS: ReadonlyArray<[string, string]> = [
+  ['内置中文学术 Word 模板，管理员可上传团队或目标期刊原件', 'Includes built-in academic Word templates and lets admins upload custom journal originals'],
+  ['输入 LaTeX 即可插入并再次编辑原生 Word 数学公式', 'Converts LaTeX input into native editable Word equations'],
+  ['支持保存重要版本里程碑、段落对比与随时回退', 'Named version milestones, paragraph comparisons, and safe rollback'],
+  ['导出标准 DOCX，保留正文、公式、页眉与分栏版式', 'Exports standard DOCX preserving text, math, headers, and columns'],
 ]
 
-const REVIEW_POINTS: [string, string][] = [
-  ['区分 Word 与 LaTeX，支持列表与看板拖拽管理论文', 'Distinguishes Word & LaTeX manuscripts across list and drag-and-drop Kanban boards'],
-  ['投稿截稿月历与 .ics 订阅提醒，清晰把握期刊与会议节点', 'Submission deadline calendar and .ics subscriptions to stay ahead of venue dates'],
-  ['为合作者分配编辑、审阅或只读权限，跨项目复用共享文献与片段库', 'Assign editor, reviewer, or viewer roles and reuse shared citations and snippets across papers'],
-  ['归档已完成论文，支持便携整档 .zip 导出迁移与回收站恢复', 'Archive completed papers, export portable .zip bundles, or restore from trash'],
+const REVIEW_POINTS: ReadonlyArray<[string, string]> = [
+  ['区分 Word 与 LaTeX 项目，列表和看板自由切换', 'Distinguishes Word & LaTeX manuscripts across list and Kanban views'],
+  ['集中查看截稿月历，提前把握期刊与会议节点', 'Track submission deadlines clearly across journals and conferences'],
+  ['按项目权限分配编辑、审阅或只读角色，共享常用文献', 'Assign editor, reviewer, or viewer roles and reuse shared citations across papers'],
+  ['归档已完成论文，支持整项目打包迁移与误删恢复', 'Archive completed papers, export portable bundles, or restore from trash'],
 ]
 
 const PERSONAS = [
@@ -45,33 +105,33 @@ const PERSONAS = [
     icon: FileText,
     title: '学生 / 研究生',
     titleEn: 'Students & Researchers',
-    desc: '在熟悉的分栏里写作：自动保存与实时预览减少打断，编译错误直接定位到行',
-    descEn: 'Write with fewer interruptions: auto-save, live PDF preview, and inline build diagnostics jump straight to the source line.',
+    desc: '自动保存与实时预览减少打断，报错直达源码行，专注把论文写顺',
+    descEn: 'Auto-save, live PDF preview, and inline diagnostics help you stay in flow.',
   },
   {
     icon: GraduationCap,
     title: '导师',
     titleEn: 'Advisors',
-    desc: '只读审阅不干扰写作：按行批注、查看学生回复，处理完成标记已解决',
-    descEn: 'Review without altering source files: add line-level comments, track student replies, and mark threads resolved.',
+    desc: '只读审阅不担心误改原稿，按行批注并跟踪每一轮修改答复',
+    descEn: 'Review safely without altering source files, leaving line-level comments and replies.',
   },
   {
     icon: Users,
     title: '科研团队',
     titleEn: 'Research Teams',
-    desc: '论文工程、编译产物与批注记录同处一个项目，本地部署数据自持',
-    descEn: 'Keep LaTeX/Word projects, compiled PDFs, and review logs together on your own infrastructure.',
+    desc: '稿件、图表、文献与审稿记录收在同一处，进度透明可追溯',
+    descEn: 'Keep manuscripts, figures, references, and review logs together and traceable.',
   },
   {
     icon: Server,
-    title: '自部署爱好者',
+    title: '自部署团队',
     titleEn: 'Self-Hosters',
-    desc: 'Apache-2.0 可自托管；编译与数据都在自己的机器上，不依赖外部服务',
-    descEn: 'Apache-2.0 open source: run compilation and storage on your own machine with zero mandatory cloud lock-in.',
+    desc: '开源可私有化运行，编译与存储都在自己掌握的服务器内',
+    descEn: 'Open source and self-hosted: compilation and data remain on your own machine.',
   },
 ]
 
-const FAQ: [string, string, string, string][] = [
+const FAQ: ReadonlyArray<[string, string, string, string]> = [
   [
     '研稿是做什么的？',
     '研稿面向科研团队，支持 Word 期刊模板、原生数学公式、LaTeX 源码与 PDF 预览，并统一管理论文项目、投稿计划和团队协作。',
@@ -104,13 +164,43 @@ const FAQ: [string, string, string, string][] = [
   ],
 ]
 
-function LoginLink() {
-  const { tr } = useI18n()
-  return <a href="#/login" className="text-sm text-fg-muted hover:text-fg transition-colors">{tr('登录', 'Sign In')}</a>
+function SectionHeading({ title, subtitle }: { title: string; subtitle?: string }) {
+  return (
+    <div className="mx-auto max-w-2xl text-center">
+      <h2 className="text-balance text-2xl font-semibold tracking-tight text-fg-strong md:text-3xl">{title}</h2>
+      {subtitle && <p className="mx-auto mt-3 max-w-xl text-balance text-sm leading-6 text-fg-muted md:text-base">{subtitle}</p>}
+    </div>
+  )
 }
 
-function SectionTitle({ children }: { children: React.ReactNode }) {
-  return <h2 className="text-center text-xl font-semibold text-fg-strong md:text-2xl">{children}</h2>
+function ScreenshotFrame({
+  src,
+  alt,
+  caption,
+  eager = false,
+}: {
+  src: string
+  alt: string
+  caption?: string
+  eager?: boolean
+}) {
+  return (
+    <figure className="m-0">
+      <div className="overflow-hidden rounded-xl border border-border bg-panel shadow-md dark:border-border-strong dark:shadow-2xl">
+        <img
+          src={src}
+          alt={alt}
+          width={1280}
+          height={720}
+          className="block aspect-video w-full bg-sunken object-cover object-top"
+          loading={eager ? 'eager' : 'lazy'}
+          fetchPriority={eager ? 'high' : undefined}
+          decoding="async"
+        />
+      </div>
+      {caption && <figcaption className="mt-3 text-center text-xs text-fg-muted">{caption}</figcaption>}
+    </figure>
+  )
 }
 
 export function LandingPage() {
@@ -118,12 +208,15 @@ export function LandingPage() {
   const siteContact = useStudio((s) => s.siteContact)
   const demoMode = useStudio((s) => s.demoMode)
   const [demoBusy, setDemoBusy] = useState(false)
+  const [menuOpen, setMenuOpen] = useState(false)
   const contactEmail = siteContact.email || import.meta.env.VITE_CONTACT_EMAIL || ''
   const contactWechat = siteContact.wechat || ''
   const contactNote = siteContact.note || ''
+
   useEffect(() => {
     document.title = brandTitle(locale)
   }, [locale])
+
   const onDemoEnter = async () => {
     setDemoBusy(true)
     try {
@@ -133,124 +226,137 @@ export function LandingPage() {
       setDemoBusy(false)
     }
   }
-  const features = brandCapabilities(locale).map((f, i) => ({ ...f, icon: FEATURE_ICONS[i] ?? FileText }))
+
   return (
-    <main className="min-h-dvh bg-app">
+    <main className="min-h-dvh bg-panel text-fg">
       {/* 顶栏 */}
-      <header className="sticky top-0 z-sticky border-b border-border bg-panel/90 backdrop-blur">
+      <header className="sticky top-0 z-sticky border-b border-border bg-panel/95 backdrop-blur-md">
         <div className="mx-auto flex h-12 max-w-5xl items-center gap-2.5 px-4">
-          <BrandMark size="sm" />
-          <span className="text-sm font-semibold text-fg-strong">{isEn ? 'Paper Studio' : '研稿'}</span>
-          {!isEn && <span className="text-xs text-fg-muted max-sm:hidden">· Paper Studio</span>}
-          <nav className="ml-auto flex items-center gap-3 sm:gap-4">
-            <a href="#features" className="text-sm text-fg-muted hover:text-fg transition-colors max-md:hidden">{tr('功能', 'Features')}</a>
-            <a href="#scenes" className="text-sm text-fg-muted hover:text-fg transition-colors max-md:hidden">{tr('场景', 'Workflows')}</a>
-            <a href="#faq" className="text-sm text-fg-muted hover:text-fg transition-colors max-md:hidden">FAQ</a>
-            <a href="#/changelog" className="text-sm text-fg-muted hover:text-fg transition-colors max-md:hidden" data-testid="landing-nav-changelog">{tr('更新日志', 'Changelog')}</a>
-            <a href="https://github.com/nghqqa/paper-studio" target="_blank" rel="noreferrer" className="text-sm text-fg-muted hover:text-fg transition-colors max-sm:hidden">GitHub</a>
+          <a href="#/" className="flex items-center gap-2 text-fg-strong hover:opacity-85">
+            <BrandMark size="sm" />
+            <span className="text-sm font-semibold">{isEn ? 'Paper Studio' : '研稿'}</span>
+            {!isEn && <span className="text-xs text-fg-muted max-sm:hidden">· Paper Studio</span>}
+          </a>
+          <nav className="ml-auto flex items-center gap-2.5 sm:gap-4" aria-label={tr('页面导航', 'Site navigation')}>
+            <a href="#features" className="text-sm text-fg-muted transition-colors hover:text-fg max-md:hidden">{tr('功能', 'Features')}</a>
+            <a href="#scenes" className="text-sm text-fg-muted transition-colors hover:text-fg max-md:hidden">{tr('场景', 'Workflows')}</a>
+            <a href="#faq" className="text-sm text-fg-muted transition-colors hover:text-fg max-md:hidden">{tr('常见问题', 'FAQ')}</a>
+            <a href="#/changelog" className="text-sm text-fg-muted transition-colors hover:text-fg max-md:hidden" data-testid="landing-nav-changelog">{tr('更新日志', 'Changelog')}</a>
+            <a href="https://github.com/nghqqa/paper-studio" target="_blank" rel="noreferrer" className="text-sm text-fg-muted transition-colors hover:text-fg max-lg:hidden">GitHub</a>
             <LanguageToggle />
-            <LoginLink />
+            <a href="#/login" className="text-sm text-fg-muted transition-colors hover:text-fg max-sm:hidden">{tr('登录', 'Sign In')}</a>
             <Button asChild size="sm">
               <a href="#/login">{tr('进入工作台', 'Workspace')}</a>
             </Button>
+            <button
+              type="button"
+              className="inline-flex size-8 items-center justify-center rounded-md border border-border text-fg hover:bg-hover md:hidden"
+              aria-label={menuOpen ? tr('收起菜单', 'Close menu') : tr('展开菜单', 'Open menu')}
+              aria-expanded={menuOpen}
+              onClick={() => setMenuOpen((prev) => !prev)}
+            >
+              {menuOpen ? <X className="size-4" aria-hidden /> : <Menu className="size-4" aria-hidden />}
+            </button>
           </nav>
         </div>
+        {menuOpen && (
+          <nav className="border-t border-border bg-panel px-4 py-2 md:hidden" aria-label={tr('移动端菜单', 'Mobile menu')}>
+            <div className="flex flex-col">
+              <a href="#features" className="flex h-touch items-center text-sm text-fg hover:text-primary" onClick={() => setMenuOpen(false)}>{tr('功能', 'Features')}</a>
+              <a href="#scenes" className="flex h-touch items-center text-sm text-fg hover:text-primary" onClick={() => setMenuOpen(false)}>{tr('场景', 'Workflows')}</a>
+              <a href="#faq" className="flex h-touch items-center text-sm text-fg hover:text-primary" onClick={() => setMenuOpen(false)}>{tr('常见问题', 'FAQ')}</a>
+              <a href="#/manual" className="flex h-touch items-center text-sm text-fg hover:text-primary" onClick={() => setMenuOpen(false)}>{tr('使用手册', 'User Manual')}</a>
+              <a href="#/changelog" className="flex h-touch items-center text-sm text-fg hover:text-primary" onClick={() => setMenuOpen(false)}>{tr('更新日志', 'Changelog')}</a>
+              <a href="https://github.com/nghqqa/paper-studio" target="_blank" rel="noreferrer" className="flex h-touch items-center text-sm text-fg-muted hover:text-fg" onClick={() => setMenuOpen(false)}>GitHub</a>
+              <a href="#/login" className="mt-1 flex h-touch items-center border-t border-border text-sm font-medium text-primary hover:opacity-85" onClick={() => setMenuOpen(false)}>{tr('登录', 'Sign In')}</a>
+            </div>
+          </nav>
+        )}
       </header>
 
-      {/* Hero */}
-      <section className="brand-hero border-b border-border">
-        <div className="mx-auto flex max-w-5xl flex-col items-center px-4 py-14 text-center md:py-20">
-          <BrandMark className="size-12 rounded-lg shadow-md" />
-          <h1 className="mt-5 text-balance text-3xl font-semibold text-fg-strong md:text-4xl">
-            {brandNameFull(locale)}
-          </h1>
-          <p className="mt-4 max-w-[56ch] text-base text-fg-muted md:text-lg">
-            {isEn
-              ? `${brandTagline(locale)}. Write with journal Word templates or native LaTeX projects—keep equations, review comments, submission deadlines, and saved versions around one paper.`
-              : `${brandTagline(locale)}。Word 沿用期刊模板，LaTeX 保留原生工程；公式、批注、投稿计划和保存版本都围绕同一篇论文管理。`}
+      {/* 01 · Hero 首屏（bg-panel） */}
+      <section className="bg-panel">
+        <div className="mx-auto flex max-w-5xl flex-col items-center px-4 pb-12 pt-10 text-center sm:pt-14 md:pb-16 md:pt-16">
+          <p className="text-xs font-medium tracking-wide text-primary">
+            {tr('开源自托管 · 论文协作工作空间', 'Open-source & self-hosted · Academic workspace')}
           </p>
-          <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
-            <Button asChild size="lg">
-              <a href="#/login">{tr('开始使用', 'Get Started')} <ArrowRight className="size-4" aria-hidden /></a>
-            </Button>
-            {demoMode && (
-              <Button variant="secondary" size="lg" loading={demoBusy} loadingLabel={tr('进入体验中…', 'Opening Demo…')} onClick={() => void onDemoEnter()} data-testid="landing-demo-btn">
-                <Sparkles className="size-4" aria-hidden /> {tr('免注册一键体验', 'Try Live Demo')}
-              </Button>
+          <h1 className="mt-3 text-balance text-3xl font-semibold tracking-tight text-fg-strong sm:text-4xl md:text-5xl">
+            {brandNameFull(locale)}
+            <span className="mt-2 block text-lg font-normal text-fg-muted sm:text-xl md:text-2xl">
+              {isEn
+                ? brandTagline(locale)
+                : '把 Word 期刊模板与 LaTeX 工程，收进同一个项目。'}
+            </span>
+          </h1>
+          <p className="mt-4 max-w-xl text-balance text-sm leading-6 text-fg-muted sm:text-base">
+            {isEn
+              ? 'Keep equations, citations, advisor comments, submission deadlines, and version snapshots organized around a single manuscript.'
+              : '公式、文献、导师批注、投稿计划与历史版本收于同一篇论文，自动化仅作辅助，最终内容由作者确认。'}
+          </p>
+          <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
+            {demoMode ? (
+              <>
+                <Button
+                  size="lg"
+                  loading={demoBusy}
+                  loadingLabel={tr('进入体验中…', 'Opening Demo…')}
+                  onClick={() => void onDemoEnter()}
+                  data-testid="landing-demo-btn"
+                >
+                  <Sparkles className="size-4" aria-hidden /> {tr('免注册一键体验', 'Try Live Demo')}
+                </Button>
+                <Button asChild variant="secondary" size="lg">
+                  <a href="#/login">
+                    {tr('开始使用', 'Get Started')} <ArrowRight className="size-4" aria-hidden />
+                  </a>
+                </Button>
+              </>
+            ) : (
+              <>
+                <Button asChild size="lg">
+                  <a href="#/login">
+                    {tr('开始使用', 'Get Started')} <ArrowRight className="size-4" aria-hidden />
+                  </a>
+                </Button>
+                <Button asChild variant="secondary" size="lg">
+                  <a href="#features">{tr('了解功能', 'Explore Features')}</a>
+                </Button>
+              </>
             )}
-            <Button asChild variant="secondary" size="lg">
-              <a href="#features">{tr('了解功能', 'Explore Features')}</a>
-            </Button>
           </div>
-          <p className="mt-3 text-xs text-fg-muted">{tr('开源自托管 · 自动化产出为辅助，最终内容由作者确认', 'Open-source & self-hosted · Automation assists; authors confirm all final content')}</p>
-          <img
-            src={paperLatexImg}
-            alt={tr('研稿 LaTeX 论文工作台：工程文件、源码和论文 PDF 预览', 'Paper Studio LaTeX Workspace: project files, source editor, and live PDF preview')}
-            width={1280}
-            height={720}
-            className="mt-10 aspect-video w-full max-w-3xl rounded-xl border border-border/60 bg-panel shadow-md dark:ring-1 dark:ring-white/10 dark:shadow-2xl"
-            loading="eager"
-            fetchPriority="high"
-            decoding="async"
-          />
-          <p className="mt-3 text-xs text-fg-muted">{tr('LaTeX 论文工作台 · 官方会议模板与 PDF 编译预览', 'LaTeX Workspace · Journal & conference templates with live PDF preview')}</p>
+          <div className="mt-10 w-full max-w-4xl">
+            <ScreenshotFrame
+              src={paperLatexImg}
+              alt={tr('研稿 LaTeX 论文工作台：工程文件、源码和论文 PDF 预览', 'Paper Studio LaTeX Workspace: project files, source editor, and live PDF preview')}
+              caption={tr('LaTeX 论文工作台 · 期刊模板与实时 PDF 预览', 'LaTeX Workspace · Journal & conference templates with live PDF preview')}
+              eager
+            />
+          </div>
         </div>
       </section>
 
-      {/* 数字带 */}
-      <section className="border-b border-border">
-        <div className="mx-auto grid max-w-5xl grid-cols-2 gap-6 px-4 py-10 text-center md:grid-cols-4">
-          {STATS.map(([num, label, numEn, labelEn]) => (
-            <div key={label}>
-              <div className="text-xl font-semibold text-fg-strong tabular-nums">{isEn ? numEn : num}</div>
-              <div className="mt-1 text-xs text-fg-muted">{isEn ? labelEn : label}</div>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* 功能 */}
-      <section id="features" className="mx-auto max-w-5xl scroll-mt-14 px-4 py-14 md:py-20">
-        <SectionTitle>{tr('写作、编译、批注，一个项目收拢', 'Write, Compile, and Review in One Project')}</SectionTitle>
-        <p className="mx-auto mt-3 max-w-[60ch] text-center text-sm text-fg-muted">
-          {tr(
-            '从打开示例工程到导师批注闭环——自动保存、实时预览、错误定位、草稿恢复环环相扣；少一次打断，多一段专注。',
-            'From starter templates to advisor review loops—auto-save, live preview, inline error diagnostics, and draft recovery keep you focused.',
-          )}
-        </p>
-        <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {features.map((f) => (
-            <div key={f.title} className="rounded-xl border border-border bg-panel p-5 shadow-sm">
-              <f.icon className="size-5 text-primary" aria-hidden />
-              <h3 className="mt-3 text-sm font-semibold text-fg-strong">{f.title}</h3>
-              <p className="mt-1.5 text-sm leading-6 text-fg-muted">{f.desc}</p>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* 深介 A：实时编译 */}
-      <section className="border-y border-border bg-sunken/50">
-        <div className="mx-auto grid max-w-5xl items-center gap-8 px-4 py-14 md:grid-cols-2 md:py-18">
-          <img
+      {/* 02 · Word 期刊模板深介（bg-sunken） */}
+      <section className="bg-sunken">
+        <div className="mx-auto grid max-w-5xl items-center gap-8 px-4 py-14 md:grid-cols-2 md:gap-12 md:py-20">
+          <ScreenshotFrame
             src={paperWordImg}
             alt={tr('研稿 Word 论文工作台：中文期刊模板与原生文档编辑', 'Paper Studio Word Workspace: journal templates and native document editing')}
-            width={1280}
-            height={720}
-            className="aspect-video w-full rounded-xl border border-border/60 bg-panel shadow-sm dark:ring-1 dark:ring-white/10"
-            loading="lazy"
-            decoding="async"
           />
           <div>
-            <h3 className="text-lg font-semibold text-fg-strong md:text-xl">{tr('熟悉的 Word，完整的期刊模板', 'Familiar Word, Full Journal Templates')}</h3>
-            <p className="mt-2 text-sm leading-6 text-fg-muted">
-              {tr('从期刊原件开始写作，公式、标题和分栏留在标准 DOCX 中。', 'Start from authentic journal DOCX originals with equations, headings, and multi-column layouts preserved.')}
+            <h2 className="text-balance text-xl font-semibold text-fg-strong md:text-2xl">
+              {tr('熟悉的 Word，完整的期刊模板', 'Familiar Word, Full Journal Templates')}
+            </h2>
+            <p className="mt-2.5 text-sm leading-6 text-fg-muted">
+              {tr(
+                '直接从期刊原件开始写作，正文、公式、标题和分栏都留在标准 DOCX 中。',
+                'Start from authentic journal DOCX originals with equations, headings, and multi-column layouts preserved.',
+              )}
             </p>
-            <ul className="mt-4 space-y-2.5">
+            <ul className="mt-5 space-y-2.5">
               {VIEW_POINTS.map(([zh, en]) => (
-                <li key={zh} className="flex gap-2 text-sm leading-6 text-fg-muted">
+                <li key={zh} className="flex gap-2.5 text-sm leading-6 text-fg">
                   <CheckCircle2 className="mt-1 size-4 shrink-0 text-primary" aria-hidden />
-                  {isEn ? en : zh}
+                  <span>{isEn ? en : zh}</span>
                 </li>
               ))}
             </ul>
@@ -258,30 +364,52 @@ export function LandingPage() {
         </div>
       </section>
 
-      {/* 深介 B：批注闭环 */}
-      <section>
-        <div className="mx-auto grid max-w-5xl items-center gap-8 px-4 py-14 md:grid-cols-2 md:py-18">
+      {/* 03 · 六项核心能力（bg-panel） */}
+      <section id="features" className="scroll-mt-14 bg-panel">
+        <div className="mx-auto max-w-5xl px-4 py-14 md:py-20">
+          <SectionHeading
+            title={tr('写作、编译、批注，一个项目收拢', 'Write, Compile, and Review in One Project')}
+            subtitle={tr(
+              '从创建模板到导师审阅闭环，把精力留在研究本身，而不是来回切工具和整理文件。',
+              'From starter templates to advisor review loops, spend less time juggling files and more time on research.',
+            )}
+          />
+          <div className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {FEATURES.map((f) => (
+              <div key={f.title} className="rounded-xl bg-sunken p-5">
+                <f.icon className="size-5 text-primary" aria-hidden />
+                <h3 className="mt-3 text-sm font-semibold text-fg-strong">{isEn ? f.titleEn : f.title}</h3>
+                <p className="mt-1.5 text-sm leading-6 text-fg-muted">{isEn ? f.descEn : f.desc}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* 04 · 项目与投稿计划深介（bg-sunken） */}
+      <section className="bg-sunken">
+        <div className="mx-auto grid max-w-5xl items-center gap-8 px-4 py-14 md:grid-cols-2 md:gap-12 md:py-20">
           <div className="md:order-2">
-            <img
+            <ScreenshotFrame
               src={paperProjectsImg}
               alt={tr('研稿论文项目列表：文档类型、所有者、投稿目标与截止日期', 'Paper Studio Project List: format, owner, target venue, and deadlines')}
-              width={1280}
-              height={720}
-              className="aspect-video w-full rounded-xl border border-border/60 bg-panel shadow-sm dark:ring-1 dark:ring-white/10"
-              loading="lazy"
-              decoding="async"
             />
           </div>
           <div className="md:order-1">
-            <h3 className="text-lg font-semibold text-fg-strong md:text-xl">{tr('论文与投稿计划，一处管理', 'Papers & Submission Plans in One Place')}</h3>
-            <p className="mt-2 text-sm leading-6 text-fg-muted">
-              {tr('项目列表保留清楚的文档类型和投稿目标，团队可以继续写作、审阅并准备下一轮投稿。', 'Keep formats, target venues, and deadlines organized so your team can write, review, and prepare every submission round.')}
+            <h2 className="text-balance text-xl font-semibold text-fg-strong md:text-2xl">
+              {tr('论文与投稿计划，一处管理', 'Papers & Submission Plans in One Place')}
+            </h2>
+            <p className="mt-2.5 text-pretty text-sm leading-6 text-fg-muted">
+              {tr(
+                '清楚列出每篇稿件的类型、负责人和截稿日期，团队安心衔接每轮审阅与返修。',
+                'Keep formats, owners, and deadlines organized so your team can coordinate every review and revision round.',
+              )}
             </p>
-            <ul className="mt-4 space-y-2.5">
+            <ul className="mt-5 space-y-2.5">
               {REVIEW_POINTS.map(([zh, en]) => (
-                <li key={zh} className="flex gap-2 text-sm leading-6 text-fg-muted">
+                <li key={zh} className="flex gap-2.5 text-sm leading-6 text-fg">
                   <CheckCircle2 className="mt-1 size-4 shrink-0 text-primary" aria-hidden />
-                  {isEn ? en : zh}
+                  <span>{isEn ? en : zh}</span>
                 </li>
               ))}
             </ul>
@@ -289,95 +417,150 @@ export function LandingPage() {
         </div>
       </section>
 
-      {/* 角色场景 */}
-      <section id="scenes" className="mx-auto max-w-5xl scroll-mt-14 px-4 py-14 md:py-20">
-        <SectionTitle>{tr('写作与审阅，各归其位', 'Built for Authors and Advisors Alike')}</SectionTitle>
-        <p className="mx-auto mt-3 max-w-[60ch] text-center text-sm text-fg-muted">
-          {tr('学生专注写作不被打断，导师只读审阅不惧误改；批注与回复让每一轮迭代有迹可循。', 'Students stay in flow while advisors review safely in read-only mode—every comment and revision stays traceable.')}
-        </p>
-        <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {PERSONAS.map((p) => (
-            <div key={p.title} className="rounded-xl border border-border bg-panel p-5 text-center shadow-sm">
-              <p.icon className="mx-auto size-6 text-primary" aria-hidden />
-              <h3 className="mt-3 text-sm font-semibold text-fg-strong">{isEn ? p.titleEn : p.title}</h3>
-              <p className="mt-1.5 text-xs leading-5 text-fg-muted">{isEn ? p.descEn : p.desc}</p>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* 合规/安全 */}
-      <section className="border-y border-border bg-sunken/50">
-        <div className="mx-auto flex max-w-5xl flex-col items-center gap-6 px-4 py-12 text-center md:flex-row md:text-left">
-          <ShieldCheck className="size-10 shrink-0 text-primary" aria-hidden />
-          <div>
-            <h3 className="text-base font-semibold text-fg-strong">{tr('私有部署，边界清晰', 'Self-Hosted with Clear Data Boundaries')}</h3>
-            <p className="mt-1.5 max-w-[62ch] text-sm leading-6 text-fg-muted">
-              {tr(
-                '论文、编译产物与批注记录留存在部署方自有存储；项目按成员角色授权、会话失效即收权。编译在本机或部署方配置的引擎上完成——数据边界由部署方掌控。',
-                'Manuscripts, build artifacts, and review logs remain on your own storage with per-project role permissions. Compilation runs locally or on your configured server—you control the boundary.',
-              )}
-            </p>
+      {/* 05 · 适用角色（bg-panel） */}
+      <section id="scenes" className="scroll-mt-14 bg-panel">
+        <div className="mx-auto max-w-5xl px-4 py-14 md:py-20">
+          <SectionHeading
+            title={tr('写作与审阅，各归其位', 'Built for Authors and Advisors Alike')}
+            subtitle={tr(
+              '学生专注写作不被打断，导师只读审阅不担心误改，每条批注与回复都有迹可循。',
+              'Students stay in flow while advisors review safely in read-only mode, with every comment traceable.',
+            )}
+          />
+          <div className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {PERSONAS.map((p) => (
+              <div key={p.title} className="rounded-xl bg-sunken p-5 text-center">
+                <p.icon className="mx-auto size-5 text-primary" aria-hidden />
+                <h3 className="mt-3 text-sm font-semibold text-fg-strong">{isEn ? p.titleEn : p.title}</h3>
+                <p className="mt-1.5 text-xs leading-5 text-fg-muted">{isEn ? p.descEn : p.desc}</p>
+              </div>
+            ))}
           </div>
         </div>
       </section>
 
-      {/* FAQ */}
-      <section id="faq" className="mx-auto max-w-3xl scroll-mt-14 px-4 py-14 md:py-20">
-        <SectionTitle>{tr('常见问题', 'Frequently Asked Questions')}</SectionTitle>
-        <div className="mt-8 space-y-3">
-          {FAQ.map(([q, a, qEn, aEn]) => (
-            <details key={q} className="group rounded-xl border border-border bg-panel px-5 py-4 shadow-sm">
-              <summary className="cursor-pointer list-none text-sm font-semibold text-fg-strong marker:hidden [&::-webkit-details-marker]:hidden">
-                <span className="inline-flex w-full items-center justify-between gap-3">
-                  {isEn ? qEn : q}
-                  <ArrowRight className="size-4 shrink-0 rotate-90 text-fg-muted transition-transform group-open:-rotate-90" aria-hidden />
-                </span>
-              </summary>
-              <p className="mt-3 text-sm leading-6 text-fg-muted">{isEn ? aEn : a}</p>
-            </details>
-          ))}
+      {/* 06 · 数据边界与开发者说明（bg-sunken） */}
+      <section className="bg-sunken">
+        <div className="mx-auto max-w-3xl px-4 py-12 md:py-16">
+          <div className="flex flex-col items-center gap-4 text-center md:flex-row md:items-start md:text-left">
+            <ShieldCheck className="size-8 shrink-0 text-primary" aria-hidden />
+            <div>
+              <h2 className="text-lg font-semibold text-fg-strong">
+                {tr('私有部署，数据边界清晰', 'Self-Hosted with Clear Data Boundaries')}
+              </h2>
+              <p className="mt-1.5 max-w-[65ch] text-sm leading-6 text-fg-muted">
+                {tr(
+                  '论文、编译产物与批注记录保存在部署方自有存储，项目按成员角色授权。编译在本机或部署方配置的引擎上完成，数据去向完全由部署方掌控。',
+                  'Manuscripts, build artifacts, and review logs remain on your own storage with per-project role permissions. Compilation runs locally or on your configured server.',
+                )}
+              </p>
+            </div>
+          </div>
+
+          <details className="group mt-6 rounded-xl border border-border bg-panel px-5 py-3.5">
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-sm font-medium text-fg-strong [&::-webkit-details-marker]:hidden">
+              <span>{tr('开发者与私有部署说明（协议、集成与架构）', 'Developer & Self-Hosting Details')}</span>
+              <ChevronDown className="size-4 shrink-0 text-fg-muted transition-transform group-open:rotate-180" aria-hidden />
+            </summary>
+            <div className="mt-3 space-y-2 border-t border-border pt-3 text-xs leading-6 text-fg-muted">
+              <p>
+                {tr(
+                  '开源协议: Apache-2.0。支持 Docker Compose 一键私有化部署、可选 Word 社区版引擎、企业 OIDC 单点登录、原生 MCP Server 开放接入、.ics 截稿订阅、latexdiff 返修包与 SQLite 一致性热备。',
+                  'License: Apache-2.0. Supports Docker Compose self-hosting, optional ONLYOFFICE Word engine, enterprise OIDC SSO, native MCP Server, .ics deadline feeds, latexdiff revision kits, and consistent SQLite backups.',
+                )}
+              </p>
+              <p className="flex flex-wrap gap-x-5 gap-y-1">
+                <a href="https://github.com/nghqqa/paper-studio" target="_blank" rel="noreferrer" className="text-primary hover:underline">GitHub</a>
+                <a href="https://github.com/nghqqa/paper-studio/releases" target="_blank" rel="noreferrer" className="text-primary hover:underline">{tr('版本发布', 'Releases')}</a>
+                <a href="#/manual" className="text-primary hover:underline">{tr('使用手册', 'User Manual')}</a>
+                <a href="#/changelog" className="text-primary hover:underline">{tr('更新日志', 'Changelog')}</a>
+              </p>
+            </div>
+          </details>
         </div>
       </section>
 
-      {/* 收尾 CTA */}
-      <section className="border-t border-border">
+      {/* 07 · FAQ（bg-panel） */}
+      <section id="faq" className="scroll-mt-14 bg-panel">
+        <div className="mx-auto max-w-3xl px-4 py-14 md:py-20">
+          <SectionHeading title={tr('常见问题', 'Frequently Asked Questions')} />
+          <div className="mt-8 divide-y divide-border border-y border-border">
+            {FAQ.map(([q, a, qEn, aEn]) => (
+              <details key={q} className="group py-4">
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-4 text-sm font-semibold text-fg-strong [&::-webkit-details-marker]:hidden">
+                  <span>{isEn ? qEn : q}</span>
+                  <ChevronDown className="size-4 shrink-0 text-fg-muted transition-transform group-open:rotate-180" aria-hidden />
+                </summary>
+                <p className="mt-3 text-sm leading-6 text-fg-muted">{isEn ? aEn : a}</p>
+              </details>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* 08 · 收尾 CTA（bg-sunken） */}
+      <section className="bg-sunken">
         <div className="mx-auto flex max-w-5xl flex-col items-center px-4 py-14 text-center md:py-20">
           <GraduationCap className="size-8 text-primary" aria-hidden />
-          <h2 className="mt-4 text-xl font-semibold text-fg-strong md:text-2xl">{tr('现在开始你的论文项目', 'Start Your Next Paper Today')}</h2>
-          <p className="mt-3 max-w-[46ch] text-sm text-fg-muted">{tr('登录进入工作台，从内置示例工程开始写作与审阅。', 'Sign in to open your workspace and start from built-in journal or conference templates.')}</p>
-          <Button asChild size="lg" className="mt-6">
-            <a href="#/login">{tr('进入工作台', 'Open Workspace')} <ArrowRight className="size-4" aria-hidden /></a>
-          </Button>
+          <h2 className="mt-4 text-balance text-xl font-semibold text-fg-strong md:text-2xl">
+            {tr('现在开始你的论文项目', 'Start Your Next Paper Today')}
+          </h2>
+          <p className="mt-2.5 max-w-lg text-balance text-sm text-fg-muted">
+            {tr('登录或一键体验演示工作台，从内置期刊模板开始写作与审阅。', 'Open your workspace or launch the live demo with built-in journal templates.')}
+          </p>
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+            <Button asChild size="lg">
+              <a href="#/login">
+                {tr('进入工作台', 'Open Workspace')} <ArrowRight className="size-4" aria-hidden />
+              </a>
+            </Button>
+            {demoMode && (
+              <Button variant="secondary" size="lg" loading={demoBusy} loadingLabel={tr('进入体验中…', 'Opening Demo…')} onClick={() => void onDemoEnter()}>
+                <Sparkles className="size-4" aria-hidden /> {tr('免注册一键体验', 'Try Live Demo')}
+              </Button>
+            )}
+          </div>
         </div>
       </section>
 
-      <footer className="border-t border-border">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-x-8 gap-y-3 px-4 py-6 text-xs text-fg-muted">
-          <span className="flex items-center gap-2"><BrandMark size="sm" className="size-5" />{brandCopyright(undefined, locale)}</span>
-          <span className="flex items-center gap-5">
-            <a href="#features" className="hover:text-fg transition-colors">{tr('功能', 'Features')}</a>
-            <a href="#scenes" className="hover:text-fg transition-colors">{tr('场景', 'Workflows')}</a>
-            <a href="#faq" className="hover:text-fg transition-colors">FAQ</a>
-            <a href="#/manual" className="hover:text-fg transition-colors" data-testid="landing-manual">{tr('使用手册', 'User Manual')}</a>
-            <a href="#/changelog" className="hover:text-fg transition-colors" data-testid="landing-changelog">{tr('更新日志', 'Changelog')}</a>
-            <a href="#/login" className="hover:text-fg transition-colors">{tr('登录', 'Sign In')}</a>
+      <footer className="border-t border-border bg-panel">
+        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-x-8 gap-y-3 px-4 py-7 text-xs text-fg-muted">
+          <span className="flex items-center gap-2">
+            <BrandMark size="sm" className="size-5" />
+            {brandCopyright(undefined, locale)}
           </span>
-          <span className="flex items-center gap-4">
-            <a href="#/legal/terms" className="hover:text-fg transition-colors">{tr('用户协议', 'Terms')}</a>
-            <a href="#/legal/privacy" className="hover:text-fg transition-colors">{tr('隐私政策', 'Privacy')}</a>
-            <a href="#/legal/copyright" className="hover:text-fg transition-colors">{tr('版权与免责声明', 'Copyright & Disclaimer')}</a>
+          <span className="flex flex-wrap items-center gap-x-5 gap-y-2">
+            <a href="#features" className="transition-colors hover:text-fg">{tr('功能', 'Features')}</a>
+            <a href="#scenes" className="transition-colors hover:text-fg">{tr('场景', 'Workflows')}</a>
+            <a href="#faq" className="transition-colors hover:text-fg">{tr('常见问题', 'FAQ')}</a>
+            <a href="#/manual" className="transition-colors hover:text-fg" data-testid="landing-manual">{tr('使用手册', 'User Manual')}</a>
+            <a href="#/changelog" className="transition-colors hover:text-fg" data-testid="landing-changelog">{tr('更新日志', 'Changelog')}</a>
+            <a href="#/login" className="transition-colors hover:text-fg">{tr('登录', 'Sign In')}</a>
           </span>
-          <span className="flex flex-wrap items-center gap-4">
-            <a href="https://github.com/nghqqa/paper-studio" target="_blank" rel="noreferrer" className="flex items-center gap-1.5 hover:text-fg transition-colors">GitHub</a>
-            <a href="https://github.com/nghqqa/paper-studio/issues" target="_blank" rel="noreferrer" className="flex items-center gap-1.5 hover:text-fg transition-colors">{tr('反馈与讨论', 'Issues & Feedback')}</a>
+          <span className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <a href="#/legal/terms" className="transition-colors hover:text-fg">{tr('用户协议', 'Terms')}</a>
+            <a href="#/legal/privacy" className="transition-colors hover:text-fg">{tr('隐私政策', 'Privacy')}</a>
+            <a href="#/legal/copyright" className="transition-colors hover:text-fg">{tr('版权与免责声明', 'Copyright & Disclaimer')}</a>
+          </span>
+          <span className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <a href="https://github.com/nghqqa/paper-studio" target="_blank" rel="noreferrer" className="flex items-center gap-1.5 transition-colors hover:text-fg">GitHub</a>
+            <a href="https://github.com/nghqqa/paper-studio/issues" target="_blank" rel="noreferrer" className="flex items-center gap-1.5 transition-colors hover:text-fg">{tr('反馈与讨论', 'Issues & Feedback')}</a>
             {contactEmail && (
-              <a href={`mailto:${contactEmail}`} className="flex items-center gap-1.5 hover:text-fg transition-colors"><Mail className="size-3.5" aria-hidden />{contactEmail}</a>
+              <a href={`mailto:${contactEmail}`} className="flex items-center gap-1.5 transition-colors hover:text-fg">
+                <Mail className="size-3.5" aria-hidden />
+                {contactEmail}
+              </a>
             )}
             {contactWechat && (
-              <span className="flex items-center gap-1.5" title={tr('微信号', 'WeChat ID')}><MessageSquare className="size-3.5" aria-hidden />{tr(`微信 ${contactWechat}`, `WeChat ${contactWechat}`)}</span>
+              <span className="flex items-center gap-1.5" title={tr('微信号', 'WeChat ID')}>
+                <MessageSquare className="size-3.5" aria-hidden />
+                {tr(`微信 ${contactWechat}`, `WeChat ${contactWechat}`)}
+              </span>
             )}
-            <span className="flex items-center gap-1.5"><Landmark className="size-3.5" aria-hidden />{contactNote || tr('Apache-2.0 开源可自托管', 'Apache-2.0 Open Source · Self-Hosted')}</span>
+            <span className="flex items-center gap-1.5">
+              <Landmark className="size-3.5" aria-hidden />
+              {contactNote || tr('Apache-2.0 开源可自托管', 'Apache-2.0 Open Source · Self-Hosted')}
+            </span>
           </span>
         </div>
       </footer>

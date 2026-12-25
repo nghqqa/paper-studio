@@ -20,8 +20,8 @@ import zipfile
 from pathlib import Path
 
 from app import atomic, config
-from app.domain.latex_import import _candidate_sort_key
-from app.domain.projects import ProjectError
+from app.domain.latex_import import _candidate_sort_key, read_zip_member_bounded
+from app.domain.projects import ProjectError, has_unsafe_path_chars
 
 _FIELDS = ("id", "format", "name", "desc", "language", "kind", "venue", "year", "mode",
            "source", "verify", "main", "engine", "origin", "enabled", "created_at",
@@ -409,6 +409,11 @@ def verify_compile(fmt: str, tid: str) -> dict:
                 raise ProjectError("模板资产缺失，请重新上传该模板", 422)
             main = row.get("main") or "main.tex"
             engine = row["engine"] if row.get("engine") in config.LATEX_ENGINES else "pdflatex"
+            latex_build.check_engine_allowed(engine)
+            try:
+                main = latex_build._safe_rel(main)
+            except ProjectError as e:
+                raise ProjectError(str(e), 422) from e
             for name in os.listdir(seed):
                 src = os.path.join(seed, name)
                 dst = os.path.join(build_dir, name)
@@ -418,9 +423,11 @@ def verify_compile(fmt: str, tid: str) -> dict:
                     shutil.copy2(src, dst)
         if not os.path.isfile(os.path.join(build_dir, main)):
             raise ProjectError(f"模板主文件缺失：{main}", 422)
+        latex_build.scan_tex_unsafe_includes(build_dir)
+        main_arg = f"./{main}"
         cmd = [config.LATEX_LATEXMK, f"-{engine}", "-norc", "-synctex=1",
                "-interaction=nonstopmode", "-halt-on-error", "-file-line-error",
-               "-no-shell-escape", main]
+               "-no-shell-escape", main_arg]
         log_path = os.path.join(build_dir, "verify-build.log")
         t0 = time.perf_counter()
         try:
@@ -586,8 +593,8 @@ def thumbnail_png(fmt: str, tid: str) -> tuple[bytes, str]:
 
 def _safe_path(name: str) -> str:
     parts = name.split("/")
-    if not name or "\\" in name or any(
-        not p or p in (".", "..") or p.startswith(".") or p[-1:] in (".", " ")
+    if not name or "\\" in name or has_unsafe_path_chars(name) or any(
+        not p or p in (".", "..") or p.startswith(".") or p.startswith("-") or p[-1:] in (".", " ")
         or any(c in p for c in ':<>"|?*') or any(ord(c) < 32 for c in p)
         or re.fullmatch(r"(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?", p, re.I)
         for p in parts
@@ -638,12 +645,15 @@ def _latex_files(payload: bytes, main: str) -> tuple[dict[str, bytes], str]:
                 suffix = Path(name).suffix.lower()
                 if suffix not in _EXTENSIONS and not (suffix == "" and Path(name).name.casefold() in _EXTENSIONLESS):
                     raise ProjectError(f"模板中包含不支持的文件：{name}；请仅保留排版源文件和图片", 422)
-                total += info.file_size
                 limit_file = config.IMPORT_MAX_FILE_MB * 1024 * 1024
                 limit_total = config.IMPORT_MAX_TOTAL_MB * 1024 * 1024
-                if info.file_size > limit_file or total > limit_total:
+                if info.file_size > limit_file or total + info.file_size > limit_total:
                     raise ProjectError("模板解压大小超过上限", 413)
-                files[name] = z.read(info)
+                content = read_zip_member_bounded(
+                    z, info, min(limit_file, limit_total - total), label=name
+                )
+                total += len(content)
+                files[name] = content
             if not main:
                 candidates = _latex_main_candidates(files)
                 if not candidates:

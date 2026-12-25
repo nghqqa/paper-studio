@@ -200,15 +200,13 @@ async def run_doctor() -> dict[str, Any]:
                 "hint": "若仅需 LaTeX 模式可忽略或设 PAPER_STUDIO_WORD_EDITOR=off；如需 Word 模式请运行 `docker compose --profile word up -d`。",
             })
 
-    # 7. AI Gateway Configuration
+    # 7. AI Gateway Configuration（与 user_ai.resolve_provider 同一口径）
+    from app.domain import user_ai
+
     org_cfg = load_org()
     ai_on = bool(getattr(org_cfg, "ai_enabled", True))
-    ai_prov = getattr(org_cfg, "ai_provider", None)
-    prov_key = (
-        (ai_prov.get("api_key") if isinstance(ai_prov, dict) else getattr(ai_prov, "api_key", ""))
-        or ""
-    ).strip()
-    has_org_key = bool(prov_key or config.AI_KEY)
+    org_prov, org_source = user_ai.resolve_provider(None)
+    has_org_key = bool(org_prov is not None and org_prov.api_key)
     if not ai_on:
         checks.append({
             "id": "ai",
@@ -218,11 +216,12 @@ async def run_doctor() -> dict[str, Any]:
             "hint": "如需启用论文助手与提案润色，请在「AI 接入」页开启并配置 OpenAI 兼容网关。",
         })
     elif has_org_key:
+        src_hint = "环境变量 PAPER_STUDIO_AI_KEY" if org_source == "org" and not (getattr(org_cfg, "ai_provider", None) and getattr(org_cfg.ai_provider, "api_key", "")) else "机构配置网关"
         checks.append({
             "id": "ai",
             "name": "机构 AI 服务接入",
             "status": "ok",
-            "summary": "机构 AI 已启用并已配置模型凭据（成员也可在个人账户配置 BYOK）",
+            "summary": f"机构 AI 已启用并已配置模型凭据（来源：{src_hint}；成员也可在个人账户配置 BYOK）",
             "hint": "",
         })
     else:

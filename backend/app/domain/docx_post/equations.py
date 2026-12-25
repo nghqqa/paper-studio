@@ -9,7 +9,7 @@ import re
 import shutil
 import zipfile
 
-from .ooxml import M, W, _text_width_twips
+from .ooxml import M, W, _safe_xml_parser, _text_width_twips
 
 _EQ_NUM_RE = re.compile(r"\(\d{1,3}(?:[.\-]\d{1,3})?\)")
 
@@ -50,7 +50,7 @@ def apply_eq_layout(docx_path: str, mode: str = "tab", col_w: int | None = None)
     shutil.copyfile(docx_path, tmp)
     with zipfile.ZipFile(tmp) as zin:
         items = {i.filename: zin.read(i.filename) for i in zin.infolist()}
-    root = ET.fromstring(items["word/document.xml"])
+    root = ET.fromstring(items["word/document.xml"], parser=_safe_xml_parser())
     body = root.find(W + "body")
     text_w = col_w if col_w is not None else _text_width_twips(body)
 

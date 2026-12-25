@@ -2,6 +2,7 @@ import { tr } from '@/lib/i18n'
 import { ApiError, api } from '@/lib/api'
 import { accountApi } from '@/lib/api/account'
 import { queryClient } from '@/lib/query'
+import { parseHash, stashReturnHash } from '@/lib/hash'
 import type { Member, Role, ShareLink, User } from '@/lib/types'
 import type { Slice } from './types'
 
@@ -168,11 +169,17 @@ export const authSlice: Slice<AuthSlice> = (set, get) => ({
   },
   /* 不动 workspace 内容：pid 留在 hash，重新登录后 enterWorkspace(returnPid) 回到原案；但案卷列表/标签等账号面数据照样清（⌘K/登录页不得露上一账号） */
   expireSession: () => {
-    if (get().authStatus !== 'authed') return
+    const prev = get().authStatus
+    if (prev !== 'authed' && prev !== 'unknown') return
+    if (typeof window !== 'undefined' && parseHash(window.location.hash).kind === 'project') {
+      stashReturnHash(window.location.hash)
+    }
     writeAnonHint(true)
     get().clearSession()
     set({ authStatus: 'anon', user: null, authError: null, members: [], membersLoading: false, membersError: null, shareLinks: [], shareLinksLoading: false, shareLinksError: null, projects: [] })
-    get().toast(tr('登录已过期，请重新登录', 'Session expired, please sign in again'), 'error')
+    if (prev === 'authed') {
+      get().toast(tr('登录已过期，请重新登录', 'Session expired, please sign in again'), 'error')
+    }
   },
   clearAuthError: () => set({ authError: null }),
   clearAnonHint: () => {

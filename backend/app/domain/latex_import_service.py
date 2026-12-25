@@ -11,12 +11,17 @@ import shutil
 
 from fastapi import HTTPException, Request
 
-from app import atomic
+from app import atomic, config
 from app.domain import latex_import
 
 
-async def read_multipart_upload(request: Request, *, label: str) -> tuple[str, bytes]:
-    """校验 multipart/form-data 请求头并读取 `file` 字段的 `(filename, bytes)`."""
+async def read_multipart_upload(
+    request: Request,
+    *,
+    label: str,
+    max_bytes: int | None = None,
+) -> tuple[str, bytes]:
+    """校验 multipart/form-data 请求头并流式限流读取 `file` 字段的 `(filename, bytes)`."""
     ctype = request.headers.get("Content-Type", "")
     if "multipart/form-data" not in ctype:
         raise HTTPException(415, {"kind": "content", "message": f"请使用 multipart/form-data 上传 {label} 文件"})
@@ -24,8 +29,20 @@ async def read_multipart_upload(request: Request, *, label: str) -> tuple[str, b
     up = form.get("file")
     if up is None or not hasattr(up, "filename") or not hasattr(up, "read"):
         raise HTTPException(422, {"kind": "content", "message": f"缺少 file 字段（{label}）"})
-    payload = await up.read()
-    return str(up.filename), payload
+    limit = max_bytes if max_bytes is not None else config.IMPORT_MAX_UPLOAD_MB * 1024 * 1024
+    buf = bytearray()
+    chunk_size = 1024 * 1024
+    while True:
+        chunk = await up.read(min(chunk_size, limit + 1 - len(buf)))
+        if not chunk:
+            break
+        buf.extend(chunk)
+        if len(buf) > limit:
+            raise HTTPException(
+                413,
+                {"kind": "content", "message": f"上传文件过大（上限 {limit // 1048576 or 1} MB）"},
+            )
+    return str(up.filename), bytes(buf)
 
 
 async def materialize_staged_project(

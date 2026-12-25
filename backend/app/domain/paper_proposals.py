@@ -361,6 +361,215 @@ def _iso_date(ts: float) -> str:
     return datetime.fromtimestamp(ts, tz=UTC).strftime("%Y-%m-%d")
 
 
+DISCLOSURE_TEMPLATES = (
+    "generic",
+    "ieee",
+    "acm",
+    "elsevier",
+    "springer",
+    "neurips",
+    "cn_thesis",
+)
+_LIGHT_EDIT_ACTIONS = frozenset({"polish", "academic", "condense", "deai", "translate_en", "translate_zh"})
+_SUBSTANTIVE_ACTIONS = frozenset({"writing", "expand", "custom"})
+
+
+def _categorize_actions(by_action: dict[str, int]) -> tuple[list[str], list[str]]:
+    light = [a for a in by_action if a in _LIGHT_EDIT_ACTIONS and by_action[a] > 0]
+    subst = [a for a in by_action if a in _SUBSTANTIVE_ACTIONS and by_action[a] > 0]
+    return light, subst
+
+
+def _render_publisher_template(
+    *,
+    template: str,
+    lang: str,
+    fmt: str,
+    title: str,
+    venue: str,
+    applied: list[Proposal],
+    props: list[Proposal],
+    summary: dict,
+    by_action: dict[str, int],
+    models_seen: list[str],
+    protected_applied_count: int,
+    protected_by_flag: dict[str, int],
+    human_edited_count: int,
+    generated_at: str,
+) -> tuple[str, str]:
+    """根据出版商模板渲染声明正文与标题；绝不编造未采纳的模型或用途。"""
+    light_keys, subst_keys = _categorize_actions(by_action)
+    light_zh = "、".join(f"{ACTION_LABELS[a]}（{by_action[a]} 条）" for a in light_keys) or "无"
+    subst_zh = "、".join(f"{ACTION_LABELS[a]}（{by_action[a]} 条）" for a in subst_keys) or "无"
+    light_en = ", ".join(f"{ACTION_LABELS_EN[a]} ({by_action[a]})" for a in light_keys) or "none"
+    subst_en = ", ".join(f"{ACTION_LABELS_EN[a]} ({by_action[a]})" for a in subst_keys) or "none"
+    model_str_zh = "、".join(models_seen) if models_seen else "无（未采纳 AI 提案）"
+    model_str_en = ", ".join(models_seen) if models_seen else "none (no AI proposals accepted)"
+    used = bool(applied)
+
+    placement_map = {
+        "ieee": ("建议落位：Acknowledgments（语言润色与编辑）及 Methodology（如含内容/图表生成）", "Placement: Acknowledgments (language editing) and Methodology (if substantive generation occurred)."),
+        "acm": ("建议落位：Acknowledgments / 独立 AI Usage Disclosure 小节（遵循 ACM Policy on Authorship）", "Placement: Acknowledgments or a dedicated AI Usage Disclosure section (ACM Policy on Authorship)."),
+        "elsevier": ("建议落位：References 之前的独立小节「Declaration of Generative AI and AI-assisted technologies in the writing process」", "Placement: Dedicated section immediately before References."),
+        "springer": ("建议落位：Methods 或 Acknowledgments（遵循 Springer Nature AI 政策）", "Placement: Methods or Acknowledgments (Springer Nature policy)."),
+        "neurips": ("建议落位：NeurIPS Paper Checklist（LLM Disclosure 条目）", "Placement: NeurIPS Paper Checklist (LLM disclosure question)."),
+        "cn_thesis": ("建议落位：学位论文致谢后或独创性声明附页《人工智能辅助说明》", "Placement: Appendix / after Acknowledgments as AI Assistance Statement for thesis."),
+    }
+    place_zh, place_en = placement_map[template]
+
+    if template == "ieee":
+        heading = "IEEE 人工智能使用披露声明（Acknowledgments / Methodology）" if lang == "zh" else "IEEE Disclosure on the Use of AI-Generated Content"
+        if not used:
+            body = (
+                "经 Paper Studio 提案台账核验，本稿件未采纳任何 AI 生成的文本润色、写作或图表内容。"
+                "全部内容均由作者独立撰写并核验。"
+                if lang == "zh"
+                else "Verified against the Paper Studio proposal audit log, no AI-generated text, figures, or language-editing proposals were accepted in this manuscript. All content was written and verified independently by the authors."
+            )
+        else:
+            body = (
+                f"依据 IEEE 出版规范，作者披露本稿件在 Paper Studio 审阅流程中使用了 AI 工具（实际采纳模型：{model_str_zh}）。"
+                f"按用途区分：① 语言润色与轻量编辑：{light_zh}（建议置于 Acknowledgments）；"
+                f"② 文本/内容生成与扩展：{subst_zh}（建议置于 Methodology 并在对应段落明确标注）。"
+                f"累计生成 {len(props)} 条提案，经作者逐条审阅后采纳 {len(applied)} 条（其中二次人工改写 {human_edited_count} 条，"
+                f"受保护要素复核 {protected_applied_count} 条）。作者对全部学术内容承担完全责任。"
+                if lang == "zh"
+                else f"In accordance with IEEE policy, the authors disclose the use of AI tools ({model_str_en}) via Paper Studio's human-in-the-loop proposal workflow. "
+                f"Usage breakdown: (1) Language polishing / lightweight editing: {light_en} (disclose in Acknowledgments); "
+                f"(2) Text/content drafting or expansion: {subst_en} (disclose in Methodology with section-level attribution). "
+                f"Out of {len(props)} logged proposals, {len(applied)} were accepted after human review ({human_edited_count} human-edited prior to acceptance; "
+                f"{protected_applied_count} protected-element reviews completed). The authors assume full responsibility for the final content."
+            )
+    elif template == "acm":
+        heading = "ACM 作者署名与 AI 使用披露声明" if lang == "zh" else "ACM Policy on Authorship — AI Usage Disclosure"
+        if not used:
+            body = (
+                "遵循 ACM Policy on Authorship，经 Paper Studio 台账核验，本稿件未采纳任何 AI 生成的轻量编辑或实质性内容。"
+                "AI 工具未列为作者，全部学术责任由署名作者承担。"
+                if lang == "zh"
+                else "Per the ACM Policy on Authorship, the Paper Studio audit log confirms that no AI-generated lightweight edits or substantive content were accepted into this work. No AI tool is listed as an author, and the human authors take full responsibility for all content."
+            )
+        else:
+            body = (
+                f"遵循 ACM Policy on Authorship，AI 工具不具备作者署名资格，仅作为作者监管下的辅助工具（实际采纳模型：{model_str_zh}）。"
+                f"轻量语言编辑：{light_zh}；实质性内容生成/扩写：{subst_zh}。"
+                f"全部 {len(applied)} 条已采纳提案（共 {len(props)} 条，人工二次编辑 {human_edited_count} 条）均经作者逐条审阅并显式确认；"
+                "署名作者对稿件的准确性、原创性与学术诚信承担全部责任。"
+                if lang == "zh"
+                else f"Per the ACM Policy on Authorship, AI systems do not meet authorship criteria. During preparation, the authors used AI assistance ({model_str_en}) under human oversight via Paper Studio: "
+                f"lightweight editing ({light_en}); substantive drafting/expansion ({subst_en}). "
+                f"All {len(applied)} accepted proposals (out of {len(props)}; {human_edited_count} human-edited) were explicitly reviewed and approved by the authors, who retain full responsibility for accuracy, originality, and integrity."
+            )
+    elif template == "elsevier":
+        heading = "Declaration of Generative AI and AI-assisted technologies in the writing process"
+        if not used:
+            body = (
+                "在撰写本稿件期间，作者未采纳任何生成式 AI 或 AI 辅助工具生成的修改提案（经 Paper Studio 提案审计台账核验：已采纳 0 条）。作者对本出版物内容承担全部责任。"
+                if lang == "zh"
+                else "During the preparation of this work the author(s) did not accept any output from generative AI or AI-assisted technologies into the manuscript (verified against the Paper Studio proposal audit log: 0 accepted proposals). The author(s) take(s) full responsibility for the content of the publication."
+            )
+        else:
+            purpose_en = "; ".join(p for p in (f"language editing: {light_en}" if light_keys else "", f"drafting/expansion: {subst_en}" if subst_keys else "") if p)
+            purpose_zh = "；".join(p for p in (f"语言编辑：{light_zh}" if light_keys else "", f"撰写/扩写：{subst_zh}" if subst_keys else "") if p)
+            body = (
+                f"在撰写本稿件期间，作者使用了 {model_str_zh}（通过 Paper Studio 提案审阅流程）以辅助{purpose_zh}。"
+                f"在使用上述工具后（累计生成 {len(props)} 条提案，有效采纳 {len(applied)} 条，人工二次编辑 {human_edited_count} 条），"
+                "作者已根据需要对内容进行了完整审阅与修改，并对本出版物内容承担全部责任。"
+                if lang == "zh"
+                else f"During the preparation of this work the author(s) used {model_str_en} via Paper Studio in order to assist with {purpose_en}. "
+                f"After using this tool/service ({len(applied)} accepted out of {len(props)} proposals; {human_edited_count} further edited by humans), "
+                "the author(s) reviewed and edited the content as needed and take(s) full responsibility for the content of the publication."
+            )
+    elif template == "springer":
+        heading = "Springer Nature 人工智能使用披露（Methods / Acknowledgments）" if lang == "zh" else "Springer Nature AI Usage Disclosure"
+        if not used:
+            body = (
+                "依据 Springer Nature 编辑政策，AI 工具不符合署名作者标准。经 Paper Studio 台账核验，本稿件未采纳任何 AI 辅助修改提案，全部内容由作者独立完成并负责。"
+                if lang == "zh"
+                else "In line with Springer Nature editorial policy, AI tools do not meet authorship criteria. Verified via the Paper Studio proposal log, no AI-generated proposals were accepted in this manuscript."
+            )
+        else:
+            body = (
+                f"依据 Springer Nature 政策，大型语言模型/AI 工具不满足作者署名条件。作者仅在稿件制备阶段将 AI 工具（{model_str_zh}）用于受控辅助："
+                f"语言编辑类 {light_zh}，内容生成类 {subst_zh}。台账共记录 {len(props)} 条提案，作者审阅采纳 {len(applied)} 条"
+                f"（人工改写 {human_edited_count} 条，受保护项复核 {protected_applied_count} 条）。作者已完整核验全部文本、数据与引用并承担最终责任。"
+                if lang == "zh"
+                else f"In accordance with Springer Nature policy, AI tools do not satisfy authorship criteria. The authors used {model_str_en} solely as controlled assistance via Paper Studio: "
+                f"copyediting/polishing ({light_en}); drafting/expansion ({subst_en}). "
+                f"Of {len(props)} proposals logged, {len(applied)} were accepted after human verification ({human_edited_count} edited by authors; {protected_applied_count} protected-element warnings explicitly reviewed). "
+                "The authors take full accountability for the manuscript."
+            )
+    elif template == "neurips":
+        heading = "NeurIPS Paper Checklist — LLM Disclosure"
+        if not used:
+            body = (
+                "1. 本研究/写作是否采纳了 LLM 输出？[No]\n"
+                f"2. 台账核验摘要：Paper Studio 记录提案 {len(props)} 条，已采纳 0 条，使用模型：无。\n"
+                "3. 核验与责任：全部论证、实验与表述均由作者独立完成并承担完全责任。"
+                if lang == "zh"
+                else "1. Were any LLMs used and accepted into this manuscript? [No]\n"
+                f"2. Audit log summary: Paper Studio logged {len(props)} proposals (0 accepted; models used: none).\n"
+                "3. Verification & responsibility: All claims, experiments, and text were authored and verified independently by the authors."
+            )
+        else:
+            body = (
+                "1. 本研究/写作是否采纳了 LLM 输出？[Yes]\n"
+                f"2. 涉及模型与用途范围：模型={model_str_zh}；语言编辑={light_zh}；撰写/扩写={subst_zh}。\n"
+                f"3. 人工审核与责任：共 {len(props)} 条提案，人工审阅采纳 {len(applied)} 条（二次人工改写 {human_edited_count} 条，"
+                f"受保护要素复核 {protected_applied_count} 条）；作者对全部最终内容负责。"
+                if lang == "zh"
+                else "1. Were any LLMs used and accepted into this manuscript? [Yes]\n"
+                f"2. Models & scope: models={model_str_en}; editing={light_en}; drafting/expansion={subst_en}.\n"
+                f"3. Human review & responsibility: {len(applied)} / {len(props)} proposals accepted after human review "
+                f"({human_edited_count} human-edited; {protected_applied_count} protected-element checks confirmed). "
+                "The authors remain fully responsible for the final content."
+            )
+    else:  # cn_thesis
+        heading = "学位论文《人工智能辅助说明》" if lang == "zh" else "Thesis AI Assistance Statement"
+        if not used:
+            body = (
+                "本人郑重声明：经 Paper Studio 论文写作审计台账核验，本学位论文在撰写与修改过程中未采纳任何人工智能生成的文本或修改提案"
+                f"（台账累计记录 {len(props)} 条，有效采纳 0 条）。论文全部研究内容、实验数据、分析结论及文字表述均由本人独立完成，严格遵守学术规范与科研诚信要求。"
+                if lang == "zh"
+                else "Verified against the Paper Studio proposal audit log, no AI-generated text or revision proposals were accepted into this thesis (0 accepted proposals). All research, data, analysis, and text were completed independently by the author."
+            )
+        else:
+            body = (
+                f"本学位论文在撰写与修订过程中，在导师指导与作者人工全程审阅下，通过 Paper Studio 使用了以下人工智能辅助工具（实际采纳模型：{model_str_zh}）。"
+                f"一、辅助范围：语言润色与规范表达（{light_zh}）；内容扩写/撰写辅助（{subst_zh}）。"
+                f"二、人工核验统计：台账累计生成提案 {len(props)} 条，经本人逐条审核后有效采纳 {len(applied)} 条"
+                f"（二次人工修改 {human_edited_count} 条，受保护要素复核 {protected_applied_count} 条，拒绝 {summary['rejected_count']} 条，撤销 {summary['undone_count']} 条）。"
+                "三、学术诚信承诺：AI 从未自动覆盖正文，所有核心观点、研究设计、实验结果及引用文献均由本人核验确认并承担全部学术责任。"
+                if lang == "zh"
+                else f"During preparation of this thesis, under human oversight via Paper Studio, the author used AI tools ({model_str_en}) strictly for: "
+                f"language refinement ({light_en}) and drafting/expansion assistance ({subst_en}). "
+                f"Audit statistics: {len(applied)} accepted out of {len(props)} proposals ({human_edited_count} human-edited; "
+                f"{protected_applied_count} protected-element reviews; {summary['rejected_count']} rejected; {summary['undone_count']} undone). "
+                "The author verified all arguments, data, and citations and bears full academic integrity responsibility."
+            )
+
+    place = place_zh if lang == "zh" else place_en
+    if fmt == "markdown":
+        lines = [f"## {heading}", ""]
+        if title:
+            lines.append(f"- **{'稿件题目' if lang == 'zh' else 'Manuscript'}**：{title}" if lang == "zh" else f"- **Manuscript**: {title}")
+        if venue:
+            lines.append(f"- **{'目标期刊/会议' if lang == 'zh' else 'Target Venue'}**：{venue}" if lang == "zh" else f"- **Target Venue**: {venue}")
+        lines.append(f"- **{'核验时间（UTC）' if lang == 'zh' else 'Audit Timestamp (UTC)'}**：{generated_at}" if lang == "zh" else f"- **Audit Timestamp (UTC)**: {generated_at}")
+        lines.append(f"- **{'有效采纳 AI 提案' if lang == 'zh' else 'Accepted AI Proposals'}**：{len(applied)} / {len(props)}" if lang == "zh" else f"- **Accepted AI Proposals**: {len(applied)} / {len(props)}")
+        if models_seen:
+            lines.append(f"- **{'实际使用模型' if lang == 'zh' else 'Models Recorded'}**：{model_str_zh}" if lang == "zh" else f"- **Models Recorded**: {model_str_en}")
+        lines.append(f"- **{place}**")
+        lines.extend(["", body, ""])
+        return "\n".join(lines), heading
+    meta_note = (
+        f"% Generated by Paper Studio (template={template}) on {generated_at} "
+        f"(applied={len(applied)}, total={len(props)})\n"
+        f"% {_escape_latex(place)}\n"
+    )
+    return meta_note + f"\\section*{{{_escape_latex(heading)}}}\n" + _escape_latex(body) + "\n", heading
+
+
 def build_disclosure(
     project_dir: str,
     pid: str,
@@ -369,20 +578,29 @@ def build_disclosure(
     venue: str = "",
     lang: str = "zh",
     fmt: str = "markdown",
+    template: str = "generic",
 ) -> dict:
-    """基于 `.studio/paper-proposals/<pid>.jsonl` 生成确定性 AI 使用披露声明。
+    """基于 `.studio/paper-proposals/<pid>.jsonl` 生成确定性 AI 使用披露声明或 AI Usage Card JSON。
 
     红线：只读、零模型调用、零虚构、不输出个人邮箱等 PII；仅依据真实落盘台账汇总。
     """
     if lang not in ("zh", "en"):
         raise kind_error("validation", f"不支持的语言：{lang}（仅支持 zh / en）", detail=lang)
-    if fmt not in ("markdown", "latex"):
-        raise kind_error("validation", f"不支持的格式：{fmt}（仅支持 markdown / latex）", detail=fmt)
+    if fmt not in ("markdown", "latex", "ai_card_json"):
+        raise kind_error("validation", f"不支持的格式：{fmt}（仅支持 markdown / latex / ai_card_json）", detail=fmt)
+    if template not in DISCLOSURE_TEMPLATES:
+        raise kind_error(
+            "validation",
+            f"不支持的披露模板：{template}（支持：{' / '.join(DISCLOSURE_TEMPLATES)}）",
+            detail=template,
+        )
 
     props = load(project_dir, pid)
     by_status: dict[str, int] = {}
+    total_by_action: dict[str, int] = {}
     for p in props:
         by_status[p.status] = by_status.get(p.status, 0) + 1
+        total_by_action[p.action] = total_by_action.get(p.action, 0) + 1
 
     applied = [p for p in props if p.status == "applied"]
     by_action: dict[str, int] = {}
@@ -392,6 +610,7 @@ def build_disclosure(
     models_seen: list[str] = []
     files_seen: list[str] = []
     timestamps: list[float] = []
+    reviewer_tokens: list[str] = []
 
     for p in applied:
         by_action[p.action] = by_action.get(p.action, 0) + 1
@@ -407,6 +626,9 @@ def build_disclosure(
         fn = (p.anchor.file or "").strip()
         if fn and fn not in files_seen:
             files_seen.append(fn)
+        who = (p.applied_by or p.created_by or "").strip()
+        if who and who not in reviewer_tokens:
+            reviewer_tokens.append(who)
         ts = p.applied_at or p.updated_at or p.created_at
         if ts:
             timestamps.append(float(ts))
@@ -432,6 +654,86 @@ def build_disclosure(
         "time_range": time_range,
         "generated_at": generated_at,
     }
+
+    if fmt == "ai_card_json":
+        actions_breakdown = {
+            act: {"accepted": by_action.get(act, 0), "total": total_by_action.get(act, 0)}
+            for act in sorted(set(total_by_action) | set(by_action))
+        }
+        card = {
+            "schema": "paper-studio/ai-usage-card@1",
+            "standard_reference": "https://ai-cards.org",
+            "template": template,
+            "lang": lang,
+            "generated_at": generated_at,
+            "paper": {
+                "project_id": pid,
+                "title": title,
+                "venue": venue,
+            },
+            "used_ai": len(applied) > 0,
+            "models": models_seen,
+            "files_touched": files_seen,
+            "time_range": time_range,
+            "proposals": {
+                "total": len(props),
+                "accepted": len(applied),
+                "human_edited": human_edited_count,
+                "rejected": by_status.get("rejected", 0),
+                "undone": by_status.get("undone", 0),
+                "pending": by_status.get("pending", 0),
+                "stale": by_status.get("stale", 0),
+                "failed": by_status.get("failed", 0),
+            },
+            "actions": actions_breakdown,
+            "protection_audit": {
+                "protected_accepted_count": protected_applied_count,
+                "by_flag": protected_by_flag,
+                "zero_silent_overwrite": True,
+            },
+            "review_attribution": {
+                "human_reviewed": len(applied) > 0,
+                "reviewer_count": len(reviewer_tokens),
+                "reviewers": [f"reviewer-{i + 1}" for i in range(len(reviewer_tokens))],
+            },
+        }
+        content = json.dumps(card, ensure_ascii=False, indent=2) + "\n"
+        return {
+            "lang": lang,
+            "format": fmt,
+            "template": template,
+            "filename": f"ai-usage-card-{template}.json",
+            "summary": summary,
+            "card": card,
+            "content": content,
+        }
+
+    if template != "generic":
+        content, _heading = _render_publisher_template(
+            template=template,
+            lang=lang,
+            fmt=fmt,
+            title=title,
+            venue=venue,
+            applied=applied,
+            props=props,
+            summary=summary,
+            by_action=by_action,
+            models_seen=models_seen,
+            protected_applied_count=protected_applied_count,
+            protected_by_flag=protected_by_flag,
+            human_edited_count=human_edited_count,
+            generated_at=generated_at,
+        )
+        ext = "tex" if fmt == "latex" else "md"
+        return {
+            "lang": lang,
+            "format": fmt,
+            "template": template,
+            "filename": f"ai-disclosure-{template}-{lang}.{ext}",
+            "summary": summary,
+            "content": content,
+        }
 
     action_order = (
         "polish",
@@ -557,6 +859,7 @@ def build_disclosure(
     return {
         "lang": lang,
         "format": fmt,
+        "template": template,
         "filename": filename,
         "summary": summary,
         "content": content,

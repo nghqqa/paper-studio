@@ -118,6 +118,7 @@ function ProjectFigures({ pid, project, projects, canEdit, embedded, onPublished
   // 方法图编辑器：undefined=关闭，null=新建，ProjectFigure=编辑既有图。
   const [editorFig, setEditorFig] = useState<ProjectFigure | null | undefined>(undefined)
   const [publishFig, setPublishFig] = useState<ProjectFigure | null>(null)
+  const [publishedMap, setPublishedMap] = useState<Record<string, { path: string; stem: string; snippet: string }>>({})
   const [visionBusy, setVisionBusy] = useState(false)
   const visionInputRef = useRef<HTMLInputElement>(null)
   const alive = useRef(false)
@@ -253,8 +254,30 @@ function ProjectFigures({ pid, project, projects, canEdit, embedded, onPublished
   async function copyLatex(fid: string) {
     const fig = figures.find((x) => x.id === fid)
     if (!fig) return
-    const code = `\\begin{figure}[htbp]\n  \\centering\n  \\includegraphics[width=0.85\\linewidth]{figures/${fid}.png}\n  \\caption{${fig.title || fig.name}}\n  \\label{fig:${fid}}\n\\end{figure}`
     setErr(''); setNotice('')
+    let code: string
+    const cached = publishedMap[fid]
+    if (cached?.snippet) {
+      code = cached.snippet
+    } else if (project?.source_format === 'latex' && canEdit) {
+      try {
+        setBusy(true)
+        const res = await figuresApi.publishLatex(pid, fid, {})
+        if (!alive.current) return
+        setPublishedMap((m) => ({ ...m, [fid]: { path: res.path, stem: res.stem, snippet: res.snippet } }))
+        onPublishedLatex?.(res.path, res.snippet)
+        code = res.snippet
+      } catch {
+        setNotice(tr('该图表尚未发布到 LaTeX figures/ 目录，请先点击「发布到 LaTeX」确认文件名', 'Figure is not published to LaTeX figures/ yet — please click Publish to LaTeX first'))
+        setPublishFig(fig)
+        return
+      } finally {
+        if (alive.current) setBusy(false)
+      }
+    } else {
+      const stem = (fig.name || fid).replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^[-_]+|[-_]+$/g, '') || fid
+      code = `\\begin{figure}[htbp]\n  \\centering\n  \\includegraphics[width=0.85\\linewidth]{figures/${stem}}\n  \\caption{${fig.title || fig.name}}\n  \\label{fig:${stem}}\n\\end{figure}`
+    }
     const ok = await copyText(code)
     if (!alive.current) return
     if (ok) setNotice(tr('已复制 LaTeX 引用', 'Copied LaTeX snippet'))
@@ -478,6 +501,10 @@ function ProjectFigures({ pid, project, projects, canEdit, embedded, onPublished
       {publishFig && (
         <PublishLatexDialog pid={pid} figure={publishFig} onClose={() => setPublishFig(null)}
           onPublished={(path, snippet) => {
+            const stem = path.replace(/^figures\//, '').replace(/\.[^.]+$/, '')
+            if (snippet) {
+              setPublishedMap((m) => ({ ...m, [publishFig.id]: { path, stem, snippet } }))
+            }
             setNotice(tr('已发布到 LaTeX 工程 figures/ 目录', 'Published to LaTeX project figures/ directory'))
             onPublishedLatex?.(path, snippet)
           }} />

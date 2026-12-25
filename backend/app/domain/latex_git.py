@@ -19,15 +19,23 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
+from urllib.parse import urlsplit, urlunsplit
 
 from app import atomic
-from app.domain import latex_history
+from app.domain import latex_history, net_guard
 from app.domain.projects import ProjectError
 
 REMOTE_FILE = os.path.join(".studio", "git-remote.json")
 _TIMEOUT_S = 180
+_GIT_ENV_KEYS = (
+    "PATH", "HOME", "LANG", "LC_ALL",
+    "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY",
+    "https_proxy", "http_proxy", "no_proxy",
+    "SystemRoot", "COMSPEC", "PATHEXT", "TEMP", "TMP",
+)
 
 
 def remote_path(project) -> str:
@@ -36,8 +44,21 @@ def remote_path(project) -> str:
 
 def _origin(url: str) -> str:
     """https://github.com/u/r.git → https://github.com（凭据绑定来源：令牌绝不跨 host 复用）。"""
-    rest = url.split("://", 1)[1] if "://" in url else url
-    return url.split("://", 1)[0] + "://" + rest.split("/", 1)[0]
+    parts = urlsplit(url)
+    host = (parts.hostname or "").lower()
+    if parts.port:
+        host = f"{host}:{parts.port}"
+    return f"{parts.scheme.lower()}://{host}"
+
+
+def _canonical_repo_url(url: str) -> str:
+    """规范化完整仓库 URL（去凭据、查询与尾斜杠），防止同域换仓静默复用旧 PAT。"""
+    parts = urlsplit(url.strip())
+    host = (parts.hostname or "").lower()
+    if parts.port:
+        host = f"{host}:{parts.port}"
+    path = parts.path.rstrip("/")
+    return urlunsplit((parts.scheme.lower(), host, path, "", ""))
 
 
 def load_remote(project) -> dict | None:
@@ -77,24 +98,28 @@ def save_remote(project, url: str, branch: str, token: str = "") -> dict:
         raise ProjectError("仓库地址必须以 https:// 开头（不支持 ssh/file 协议）", 422)
     if any(c.isspace() for c in url) or ".." in url:
         raise ProjectError("仓库地址格式非法", 422)
+    try:
+        net_guard.assert_public_url(url, schemes=("https",))
+    except ValueError as e:
+        raise ProjectError(str(e), 422) from e
     if not re_branch_ok(branch):
         raise ProjectError("分支名非法", 422)
     row = {"url": url, "branch": branch, "token": (token or "").strip()}
     if not row["token"]:
         prev = load_remote(project)
-        if prev and prev["token"] and prev.get("origin") == _origin(url):
-            row["token"] = prev["token"]  # 留空=保留已存 token（仅限同一来源 host；换源必须重新提供）
+        same_origin = bool(prev and prev.get("origin") == _origin(url))
+        same_repo = bool(prev and _canonical_repo_url(prev["url"]) == _canonical_repo_url(url))
+        if prev and prev["token"] and same_origin and same_repo:
+            row["token"] = prev["token"]  # 留空=保留已存 token（仅限同一来源且同一完整仓库 URL）
         elif prev and prev["token"]:
-            row["origin"] = _origin(url)  # 换源且未提供新令牌：旧令牌作废，落库无 token
+            row["origin"] = _origin(url)  # 换源或换仓且未提供新令牌：旧令牌作废
     row["origin"] = row.get("origin") or _origin(url)
     atomic.write_json(remote_path(project), row)
     return row
 
 
 def re_branch_ok(branch: str) -> bool:
-    import re as _re
-
-    return bool(_re.fullmatch(r"[A-Za-z0-9._/\-]{1,120}", branch)) and not branch.startswith(".") and ".." not in branch
+    return bool(re.fullmatch(r"[A-Za-z0-9._/\-]{1,120}", branch)) and not branch.startswith((".", "-")) and ".." not in branch
 
 
 def delete_remote(project) -> bool:
@@ -120,8 +145,8 @@ def _clean(err: str, row: dict) -> str:
 
 
 def _run_git(project_dir: str, *args: str, timeout: int = _TIMEOUT_S) -> subprocess.CompletedProcess:
-    """history._run 的同环境（GIT_DIR/GIT_WORK_TREE/autocrlf=input）+ 防交互；返回原始进程（调用方清洗）。"""
-    env = dict(os.environ)
+    """最小白名单环境 + 防交互 + 禁重定向；返回原始进程（调用方清洗）。"""
+    env = {k: v for k, v in os.environ.items() if k in _GIT_ENV_KEYS}
     env.update({
         "GIT_DIR": latex_history.git_dir(project_dir),
         "GIT_WORK_TREE": project_dir,
@@ -140,6 +165,8 @@ def _run_git(project_dir: str, *args: str, timeout: int = _TIMEOUT_S) -> subproc
             "core.autocrlf=input",
             "-c",
             "core.fsmonitor=false",
+            "-c",
+            "http.followRedirects=false",
             "-c",
             f"core.hooksPath={os.devnull}",
             *args,
@@ -178,6 +205,10 @@ def push(project, force: bool = False) -> dict:
         raise ProjectError("尚未配置远端仓库", 400)
     if not re_branch_ok(row["branch"]):
         raise ProjectError("远端分支名非法", 422)
+    try:
+        net_guard.assert_public_url(row["url"], schemes=("https",))
+    except ValueError as e:
+        raise ProjectError(str(e), 422) from e
     sha = latex_history.commit(project.dir, "sync", force=True)
     head = latex_history.head(project.dir)
     if head is None:
@@ -205,15 +236,14 @@ def push(project, force: bool = False) -> dict:
 _PROTECTED_PATHS = ("studio.json", ".studio/")
 
 
-_PROTECTED_EXACT = {"studio.json", "case.json", ".studio", "reviews"}
-_PROTECTED_PREFIX = (".studio/", "reviews/")
+_PROTECTED_EXACT = {"studio.json", "case.json", "content.md", ".studio", "reviews", "attachments", "figs-src", "docs"}
+_PROTECTED_PREFIX = (".studio/", "reviews/", "attachments/", "figs-src/", "docs/")
+_PROTECTED_BASENAMES = {"studio.json", "case.json", "content.md"}
 
 
 def _audit_remote_tree(project_dir: str, remote_ref: str, row: dict) -> None:
     """拉取改写工作区前审计远端文件树（ff 与 force 都先过这道闸）：
-    - 平台内部文件/目录（studio.json、case.json、.studio、reviews 的根与内容）
-      出现在远端时拒绝——覆盖它们等于改写工程类型与远端配置或丢评论（reviews
-      作为普通文件/gitlink 时不带斜杠，须按精确名拦）；
+    - 平台内部文件/目录（大小写无关）及 `-` 开头路径段出现在远端时拒绝；
     - 符号链接（120000）与子模块（160000）一律拒绝——检出会把平台写入路径
       （.studio/**）引到工程目录之外，等于逃逸出项目沙盒。
     用 -z 原始路径：非 -z 输出会按 core.quotePath 把非 ASCII 转义成带引号的
@@ -227,7 +257,15 @@ def _audit_remote_tree(project_dir: str, remote_ref: str, row: dict) -> None:
             continue
         meta, path = entry.split("\t", 1)
         mode = meta.split()[0]
-        if path in _PROTECTED_EXACT or any(path.startswith(p) for p in _PROTECTED_PREFIX):
+        norm = path.replace("\\", "/")
+        low = norm.lower()
+        parts = norm.split("/")
+        if (
+            low in _PROTECTED_EXACT
+            or any(low.startswith(p) for p in _PROTECTED_PREFIX)
+            or parts[-1].lower() in _PROTECTED_BASENAMES
+            or any(p.startswith("-") for p in parts)
+        ):
             blocked.add(path)
         if mode in ("120000", "160000"):
             unsafe.add(path)
@@ -253,6 +291,10 @@ def pull(project, force: bool = False) -> dict:
         raise ProjectError("尚未配置远端仓库", 400)
     if not re_branch_ok(row["branch"]):
         raise ProjectError("远端分支名非法", 422)
+    try:
+        net_guard.assert_public_url(row["url"], schemes=("https",))
+    except ValueError as e:
+        raise ProjectError(str(e), 422) from e
     if not force:
         latex_history.commit(project.dir, "sync", force=True)
     before = latex_history.head(project.dir)

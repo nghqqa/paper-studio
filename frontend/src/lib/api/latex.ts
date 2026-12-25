@@ -145,6 +145,16 @@ export interface LatexDiffListResponse {
   items: LatexDiffItem[]
 }
 
+export type VisionLatexKind = 'formula' | 'table' | 'auto'
+
+export interface VisionLatexReply {
+  kind: 'formula' | 'table'
+  latex: string
+  packages: string[]
+  notes: string
+  model: string
+}
+
 /** 投稿前检查（只读体检，backend/app/domain/latex_preflight.py）：条目结构与 Word 侧同构 */
 export type LatexPreflightRuleset = 'latex-general' | 'double-blind' | 'submission-readiness'
 
@@ -199,12 +209,20 @@ export interface LatexPreflightLocation {
   label?: string
 }
 
+export interface LatexPreflightFixHint {
+  file: string
+  line: number | null
+  action: string
+  suggested_instruction: string
+}
+
 export interface LatexPreflightItem {
   rule_id: string
   status: 'pass' | 'warn' | 'unknown'
   evidence: string
   source: string
   locations?: LatexPreflightLocation[]
+  fix_hint?: LatexPreflightFixHint
 }
 
 export interface LatexPreflightReport {
@@ -428,6 +446,17 @@ export const latexApi = {
   aiReview: (pid: string, file: string, content: string) =>
     req<{ added: number; issues: LatexIssue[] }>(`/api/projects/${enc(pid)}/latex/ai-review`,
       { method: 'POST', body: JSON.stringify({ file, content }) }),
+  /** 多模态 Vision 截图识别转 LaTeX 公式或 booktabs 三线表（PNG/JPEG/WebP ≤ 10 MB） */
+  visionToLatex: (pid: string, file: File, kind: VisionLatexKind = 'auto', hint = '') => {
+    const body = new FormData()
+    body.append('file', file)
+    body.append('kind', kind)
+    if (hint.trim()) body.append('hint', hint.trim().slice(0, 200))
+    return req<VisionLatexReply>(`/api/projects/${enc(pid)}/latex/vision-to-latex`, {
+      method: 'POST',
+      body,
+    })
+  },
 
   /* ---- 投稿前检查（只读体检；ruleset 缺省 = latex-general） ---- */
   runPreflight: (pid: string, opts?: { ruleset?: LatexPreflightRuleset; blind_terms?: string[] }) =>

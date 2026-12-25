@@ -145,31 +145,38 @@ def run_pandoc_docker(
     *,
     mount_dir: str,
     workdir: str,
-    cmd: str,
+    cmd: str | None = None,
+    args: list[str] | None = None,
     env_vars: dict[str, str] | None = None,
     image: str | None = None,
     timeout_s: int = 120,
     subprocess_run=subprocess.run,
 ) -> tuple[int, str, str]:
-    """在 `docker run --rm` 临时容器中执行 pandoc shell 命令，返回 `(rc, stdout, stderr)`."""
+    """在 `docker run --rm` 临时容器中执行 pandoc。
+
+    优先传 `args`（直接 `--entrypoint pandoc`，绝不经 `sh -c`，彻底杜绝 shell 注入）；
+    仅保留 `cmd` 参数兼容旧调用方（内部走 `--entrypoint sh -c`）。
+    """
+    if args is None and cmd is None:
+        raise ValueError("run_pandoc_docker 需要提供 args 或 cmd")
     env_flags: list[str] = []
     for k, v in (env_vars or {}).items():
         env_flags += ["-e", f"{k}={v}"]
-    docker_cmd = [
+    base_cmd = [
         "docker",
         "run",
         "--rm",
-        "--entrypoint",
-        "sh",
         "-v",
         f"{mount_dir.replace(os.sep, '/')}:/proj",
         "-w",
         workdir,
         *env_flags,
-        image or config.DOCX_EXPORT_IMAGE,
-        "-c",
-        cmd,
     ]
+    img = image or config.DOCX_EXPORT_IMAGE
+    if args is not None:
+        docker_cmd = [*base_cmd[:3], "--entrypoint", "pandoc", *base_cmd[3:], img, *args]
+    else:
+        docker_cmd = [*base_cmd[:3], "--entrypoint", "sh", *base_cmd[3:], img, "-c", cmd or ""]
     try:
         proc = subprocess_run(
             docker_cmd,

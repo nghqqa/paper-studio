@@ -10,12 +10,20 @@ export interface PreflightLocation {
   label?: string
 }
 
+export interface PreflightFixHint {
+  file: string
+  line: number | null
+  action: string
+  suggested_instruction: string
+}
+
 export interface PreflightItemBase {
   rule_id: string
   status: 'pass' | 'warn' | 'unknown'
   evidence: string
   source: string
   locations?: PreflightLocation[]
+  fix_hint?: PreflightFixHint
 }
 
 export interface PreflightReportBase {
@@ -241,8 +249,10 @@ export function PreflightPanel<TRuleset extends string, TReport extends Prefligh
                       type="button"
                       onClick={() => onAskAiFix(item)}
                       className="shrink-0 rounded border border-border px-1.5 py-0.5 text-xs text-fg hover:bg-sunken"
+                      title={item.fix_hint?.suggested_instruction || tr('跳转并生成 AI 修复提案', 'Jump and generate AI fix proposal')}
+                      data-testid={`${testIdPrefix}-ai-fix-${item.rule_id}`}
                     >
-                      {tr('AI 修复建议', 'Ask AI Fix')}
+                      {tr('AI 生成修复提案', 'Generate AI Fix')}
                     </button>
                   )}
                 </div>

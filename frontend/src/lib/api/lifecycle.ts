@@ -9,4 +9,10 @@ export const lifecycleApi = {
   deleteProject: (id: string) => req<void>(P(id), { method: 'DELETE' }),
   /** 退出共享给我的项目（非 owner） */
   leaveProject: (id: string) => req<void>(`${P(id)}/leave`, { method: 'POST' }),
+  /** 批量状态操作（归档 / 回收站 / 恢复），逐案鉴权不整体回滚 */
+  bulk: (body: { pids: string[]; action: 'list_state'; state: ListState }) =>
+    req<{ results: { pid: string; ok: boolean; error?: string }[] }>('/api/projects/bulk', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
 }

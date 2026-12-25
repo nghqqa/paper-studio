@@ -40,12 +40,7 @@ export const AUDIT_KIND_LABEL: Record<OrgAuditKind, string> = {
   'share.confirmed': '客户确认',
   'export.downloaded': '下载产物',
   'ai.sent': 'AI 外发',
-  'deliver.filed': '标记已递交',
-  'oa.round': 'OA 轮次',
-  'deadline.done': '期限完成',
-  'deadline.undone': '撤销期限完成',
-  'deadline.override': '期限改期',
-  'deadline.nudge': '催办期限',
+  'admin.backup_exported': '导出备份',
   'comment.assign': '指派批注',
 }
 const AUDIT_KIND_LABEL_EN: Record<OrgAuditKind, string> = {
@@ -65,12 +60,7 @@ const AUDIT_KIND_LABEL_EN: Record<OrgAuditKind, string> = {
   'share.confirmed': 'Review Approved',
   'export.downloaded': 'Export Downloaded',
   'ai.sent': 'AI Request',
-  'deliver.filed': 'Marked Filed',
-  'oa.round': 'OA Round',
-  'deadline.done': 'Deadline Done',
-  'deadline.undone': 'Deadline Reopened',
-  'deadline.override': 'Deadline Rescheduled',
-  'deadline.nudge': 'Deadline Nudged',
+  'admin.backup_exported': 'Backup Exported',
   'comment.assign': 'Comment Assigned',
 }
 const KINDS = Object.keys(AUDIT_KIND_LABEL) as OrgAuditKind[]
@@ -176,6 +166,10 @@ export function describeAudit(e: OrgAuditEvent, locale: Locale = getLocale()): s
       ]
       return bits.filter(Boolean).join(' · ')
     }
+    case 'admin.backup_exported':
+      return d.include_projects === true
+        ? tr('全量备份（含项目）', 'Full backup (incl. projects)', locale)
+        : tr('核心备份（数据库与配置）', 'Core backup (DB & config)', locale)
     default:
       return ''
   }

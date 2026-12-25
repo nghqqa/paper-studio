@@ -12,16 +12,21 @@ export function WordCommentsPanel({
   canComment = canEdit,
   canResolve = canEdit,
   canPromoteRebuttal = canEdit,
+  highlightCommentId,
+  onHighlightDone,
 }: {
   pid: string
   canEdit: boolean
   canComment?: boolean
   canResolve?: boolean
   canPromoteRebuttal?: boolean
+  highlightCommentId?: string | null
+  onHighlightDone?: () => void
 }) {
   const { tr, locale } = useI18n()
   const [comments, setComments] = useState<Comment[] | null>(null)
   const [status, setStatus] = useState<'open' | 'resolved' | 'all'>('open')
+  const [flashId, setFlashId] = useState<string | null>(null)
   const [error, setError] = useState('')
   const [replyFor, setReplyFor] = useState<string | null>(null)
   const [replyBody, setReplyBody] = useState('')
@@ -40,6 +45,32 @@ export function WordCommentsPanel({
   useEffect(() => {
     void refresh()
   }, [refresh])
+
+  useEffect(() => {
+    if (!highlightCommentId || !comments) return
+    const target = comments.find((c) => c.id === highlightCommentId)
+    if (!target) {
+      onHighlightDone?.()
+      return
+    }
+    if (target.resolved && status === 'open') {
+      setStatus('all')
+      return
+    }
+    setFlashId(highlightCommentId)
+    const scrollTimer = window.setTimeout(() => {
+      const el = document.querySelector<HTMLElement>(`[data-testid="word-comment-${highlightCommentId}"]`)
+      el?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
+    }, 0)
+    const clearTimer = window.setTimeout(() => {
+      setFlashId((cur) => (cur === highlightCommentId ? null : cur))
+    }, 3000)
+    onHighlightDone?.()
+    return () => {
+      window.clearTimeout(scrollTimer)
+      window.clearTimeout(clearTimer)
+    }
+  }, [highlightCommentId, comments, status, onHighlightDone])
 
   const visible = (comments ?? []).filter((c) => {
     if (status === 'open' && c.resolved) return false
@@ -141,7 +172,15 @@ export function WordCommentsPanel({
         ) : (
           <ul className="space-y-2">
             {visible.map((c) => (
-              <li key={c.id} className="rounded border border-border bg-panel p-2 text-xs" data-testid={`word-comment-${c.id}`}>
+              <li
+                key={c.id}
+                className={cn(
+                  'rounded border border-border bg-panel p-2 text-xs transition-colors',
+                  flashId === c.id && 'ring-2 ring-primary bg-primary-soft/40',
+                )}
+                data-highlighted={flashId === c.id ? 'true' : undefined}
+                data-testid={`word-comment-${c.id}`}
+              >
                 <div className="mb-1 flex items-center gap-1 text-fg-muted">
                   {c.resolved ? <CheckCircle2 aria-hidden className="size-3.5 text-ok" /> : <Circle aria-hidden className="size-3.5 text-warning" />}
                   <span className="font-medium text-fg-strong">{c.author.name}</span>

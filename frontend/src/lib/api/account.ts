@@ -71,6 +71,8 @@ export const accountApi = {
     req<OrgSettings>('/api/admin/settings', { method: 'PUT', body: JSON.stringify(patch) }),
   testAiProvider: (body: { base_url: string; api_key: string; model: string }) =>
     req<{ ok: boolean; models?: string[]; error?: string }>('/api/admin/settings/ai-provider/test', { method: 'POST', body: JSON.stringify(body) }),
+  testSmtp: (to = '') =>
+    req<{ ok: boolean; error?: string }>('/api/admin/settings/smtp/test', { method: 'POST', body: JSON.stringify({ to }) }),
   orgAiUsage: (signal?: AbortSignal) => req<AiUsageSummary>('/api/admin/ai-usage', { signal }),
   resetAiUsage: (uid: string) =>
     req<{ ok: true; removed: boolean }>(`/api/admin/ai-usage/${encodeURIComponent(uid)}/reset`, { method: 'POST', body: JSON.stringify({}) }),

@@ -118,14 +118,31 @@ def _deep_merge(base, patch):
     return out
 
 
+_DANGEROUS_PATH_CHARS = frozenset("`$;|&\n\r")
+
+
+def has_unsafe_path_chars(value: str) -> bool:
+    """检查文件名/路径是否含控制字符或 Shell/选项危险字符。"""
+    return any(ord(c) < 32 or c in _DANGEROUS_PATH_CHARS for c in value)
+
+
 def _normalize_latex_cfg(raw):
     if not isinstance(raw, dict):
         raise ValueError("settings.latex 应为对象")
     out = {}
     main = str(raw.get("main") or "").strip()
-    if not main or "\\" in main or main.startswith("/") or ".." in main.split("/"):
-        raise ValueError("settings.latex.main 应为工程内相对路径（不得含 .. 或绝对路径）")
-    out["main"] = main
+    if (
+        not main
+        or "\\" in main
+        or ":" in main
+        or main.startswith("/")
+        or has_unsafe_path_chars(main)
+    ):
+        raise ValueError("settings.latex.main 应为工程内安全相对路径（不得含 ..、绝对路径或危险字符）")
+    parts = main.split("/")
+    if any(p in ("", ".", "..") or p.startswith("-") for p in parts):
+        raise ValueError("settings.latex.main 路径段非法（不得含 ..、空段或以 - 开头）")
+    out["main"] = "/".join(parts)
     engine = str(raw.get("engine") or "pdflatex").strip()
     if engine not in config.LATEX_ENGINES:
         raise ValueError(f"未知 LaTeX 引擎：{engine}（允许：{'、'.join(config.LATEX_ENGINES)}）")

@@ -4,7 +4,7 @@
 import asyncio
 import time
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from app import auth, config
@@ -20,12 +20,14 @@ router = APIRouter(tags=["ai"])
 UNIT = "E1-ai-client"
 
 
-@router.get("/api/ai/status")
+@router.get("/api/ai/status", dependencies=[Depends(auth.require_login)])
 async def ai_status(request: Request, probe: bool = False):
     ai: AiClient = request.app.state.ai
+    _, source = user_ai.resolve_provider(None)
+    effective_key_present = bool(ai.key_present or source != "none")
     out = {
-        "provider": ai.provider.name,
-        "key_present": ai.key_present,
+        "provider": ai.provider.name if ai.key_present else (source if source != "none" else ai.provider.name),
+        "key_present": effective_key_present,
         "models": dict(MODELS),
         "org_ai_enabled": _org_ai_enabled(),
         "reachable": None,
@@ -35,17 +37,20 @@ async def ai_status(request: Request, probe: bool = False):
     if not probe:
         return out
     out["checked_at"] = time.time()
-    if not ai.key_present:
+    if not effective_key_present:
         out.update(reachable=False, error="未配置 AI_KEY")
         return out
+    probe_client = ai if ai.key_present else user_ai.resolve_ai_client(None)[0]
+    probe_models = dict(MODELS) if ai.key_present else dict(probe_client.model_map)
+    out["models"] = probe_models
     try:
-        listed = await asyncio.wait_for(ai.models(), PROBE_TIMEOUT + 1)
+        listed = await asyncio.wait_for(probe_client.models(), PROBE_TIMEOUT + 1)
     except AiError as e:
         out.update(reachable=False, error=str(e))
     except TimeoutError:
         out.update(reachable=False, error=f"探测超时（{PROBE_TIMEOUT:.0f} s）")
     else:
-        missing = [m for m in MODELS.values() if m not in listed]
+        missing = [m for m in probe_models.values() if m not in listed]
         out["reachable"] = not missing
         if missing:
             out["error"] = "中转站模型列表缺少：" + "、".join(missing)
@@ -113,6 +118,7 @@ async def my_provider_get(user: CurrentUser) -> dict:
 async def my_provider_put(body: MyProviderIn, user: CurrentUser) -> dict:
     if config.AUTH_ON and user is None:
         raise auth.login_required()
+    auth.forbid_demo(user, "配置个人 AI 接口")
     provider = user_ai.save_user_provider(_my_uid(user), body)
     return {"ok": True, "provider": provider.masked()}
 
@@ -121,6 +127,7 @@ async def my_provider_put(body: MyProviderIn, user: CurrentUser) -> dict:
 async def my_provider_delete(user: CurrentUser) -> dict:
     if config.AUTH_ON and user is None:
         raise auth.login_required()
+    auth.forbid_demo(user, "配置个人 AI 接口")
     removed = user_ai.clear_user_provider(_my_uid(user))
     return {"ok": True, "removed": removed}
 
@@ -145,5 +152,8 @@ async def polish(body: PolishIn, user: CurrentUser) -> dict:
             messages, "interactive", project_dir=config.PROJECTS_DIR, max_tokens=4096, temperature=0.4, user=who,
         )
     except AiError as e:
-        raise HTTPException(e.status or 502, error_detail("ai", str(e)))
+        safe_msg = str(e) if e.kind in ("no_key", "timeout", "disabled") else "AI 上游服务异常"
+        if e.kind == "upstream" and e.upstream_status:
+            safe_msg = f"AI 中转站返回 {e.upstream_status}：上游服务异常"
+        raise HTTPException(e.status or 502, error_detail("ai", safe_msg))
     return {"text": result.text, "model": result.model}

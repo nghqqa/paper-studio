@@ -132,10 +132,20 @@ async def run_preflight(pid: str, request: Request, body: PreflightIn | None = N
     try:
         if ruleset_id == "double-blind":
             result = await asyncio.to_thread(check_fn, data, tuple(terms))
+        elif ruleset_id == "submission-readiness":
+            result = await asyncio.to_thread(check_fn, data, project_dir=project_dir, settings=project.settings)
         else:
             result = await asyncio.to_thread(check_fn, data)
     except ValueError as e:
         raise HTTPException(422, {"kind": "content", "message": str(e)})
+    if isinstance(result.get("items"), list):
+        from app.domain import latex_preflight as lp
+
+        cfg = project.settings.get("preflight") if isinstance(project.settings.get("preflight"), dict) else {}
+        result["items"] = lp.filter_disabled_items(
+            word_preflight._attach_word_fix_hints(result["items"]),
+            lp._disabled_rules(cfg),
+        )
     report = {
         "schema": "paper-studio/word-preflight@1",
         "project_id": project.id,
@@ -186,7 +196,8 @@ async def get_preflight(pid: str, request: Request, ruleset: str | None = None,
         with open(docx_path, "rb") as f:
             cur_sha = hashlib.sha256(f.read()).hexdigest()
     with atomic.studio_lock(project_dir, "word"):
-        state = json.load(open(word_documents._state_path(project_dir), encoding="utf-8"))
+        with open(word_documents._state_path(project_dir), encoding="utf-8") as f:
+            state = json.load(f)
     current = {"version": state.get("version", 0), "sha256": cur_sha, "saving": bool(state.get("saving"))}
     expired = current["sha256"] != report.get("sha256") or current["version"] != report.get("version")
     return {"report": report, "expired": expired, "current": current}

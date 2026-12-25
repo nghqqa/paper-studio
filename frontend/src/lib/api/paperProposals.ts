@@ -165,11 +165,24 @@ export interface AiDisclosureSummary {
   generated_at: string
 }
 
+export type DisclosureTemplate =
+  | 'generic'
+  | 'ieee'
+  | 'acm'
+  | 'elsevier'
+  | 'springer'
+  | 'neurips'
+  | 'cn_thesis'
+
+export type DisclosureFormat = 'markdown' | 'latex' | 'ai_card_json'
+
 export interface AiDisclosureResponse {
   lang: 'zh' | 'en'
-  format: 'markdown' | 'latex'
+  format: DisclosureFormat
+  template?: DisclosureTemplate
   filename: string
   summary: AiDisclosureSummary
+  card?: Record<string, unknown>
   content: string
 }
 
@@ -228,11 +241,15 @@ export const paperProposalApi = {
       `/api/projects/${encodeURIComponent(pid)}/paper-proposals/${encodeURIComponent(proposalId)}/verify-fix`,
       { method: 'POST', body: JSON.stringify({}) },
     ),
-  /** 只读生成 AI 使用披露声明（基于项目真实提案台账，支持中英 × Markdown/LaTeX）。 */
-  disclosure: (pid: string, params?: { lang?: 'zh' | 'en'; format?: 'markdown' | 'latex' }) => {
+  /** 只读生成 AI 使用披露声明（基于项目真实提案台账，支持 7 种出版商模板 × Markdown/LaTeX/AI Card JSON）。 */
+  disclosure: (
+    pid: string,
+    params?: { lang?: 'zh' | 'en'; format?: DisclosureFormat; template?: DisclosureTemplate },
+  ) => {
     const q = new URLSearchParams()
     if (params?.lang) q.set('lang', params.lang)
     if (params?.format) q.set('format', params.format)
+    if (params?.template) q.set('template', params.template)
     const qs = q.toString()
     return req<AiDisclosureResponse>(
       `/api/projects/${encodeURIComponent(pid)}/paper-proposals/disclosure${qs ? `?${qs}` : ''}`,

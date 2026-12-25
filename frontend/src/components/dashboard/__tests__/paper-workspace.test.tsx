@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '@/lib/api'
 import { latexApi } from '@/lib/api/latex'
+import { lifecycleApi } from '@/lib/api/lifecycle'
 import { wordApi, type WordState } from '@/lib/api/word'
 import * as csvLib from '@/lib/csv'
 import * as downloads from '@/lib/download'
@@ -66,7 +67,10 @@ it('按格式筛选、按投稿目标分组，搜索可定位论文标签', asyn
 })
 
 it('列显隐与紧凑偏好独立保存，选择列表可执行有权限的归档', async () => {
-  vi.spyOn(api, 'setListState').mockResolvedValue({ list_state: 'archived' } as never)
+  vi.spyOn(lifecycleApi, 'bulk').mockResolvedValue({ results: [{ pid: 'word-paper', ok: true }] })
+  vi.mocked(api.projects)
+    .mockResolvedValueOnce(structuredClone(rows))
+    .mockResolvedValueOnce(structuredClone(rows).map((r) => (r.id === 'word-paper' ? { ...r, list_state: 'archived' as const } : r)))
   await mount()
   await clickText('紧凑')
   expect(JSON.parse(localStorage.getItem('paper-project-view-v2')!).compact).toBe(true)
@@ -76,7 +80,7 @@ it('列显隐与紧凑偏好独立保存，选择列表可执行有权限的归�
   expect(host.querySelector('thead [data-column="stage"]')).toBeNull()
   await act(async () => q<HTMLButtonElement>('[aria-label="选择 中文论文示例"]').click())
   await clickText('归档')
-  expect(api.setListState).toHaveBeenCalledWith('word-paper', 'archived')
+  expect(lifecycleApi.bulk).toHaveBeenCalledWith({ pids: ['word-paper'], action: 'list_state', state: 'archived' })
   expect(host.querySelector('[data-testid="paper-project-word-paper"]')).toBeNull()
 })
 

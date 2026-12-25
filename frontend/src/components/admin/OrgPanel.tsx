@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Segmented } from '@/components/ui/segmented'
+import { api } from '@/lib/api'
 import { useI18n } from '@/lib/i18n'
 import { useStudio } from '@/store'
 import type { Org } from '@/types/account'
@@ -44,6 +45,26 @@ export function OrgPanel({ org, orgUnavailable, onSaveName }: OrgPanelProps) {
   const [inviteCode, setInviteCode] = useState('')
   const [clearInviteCode, setClearInviteCode] = useState(false)
   const [domainsText, setDomainsText] = useState((reg?.allowed_domains ?? []).join(', '))
+  const [smtpTo, setSmtpTo] = useState('')
+  const [smtpBusy, setSmtpBusy] = useState(false)
+  const [smtpMsg, setSmtpMsg] = useState<{ text: string; err: boolean } | null>(null)
+
+  const onTestSmtp = async () => {
+    setSmtpBusy(true)
+    setSmtpMsg(null)
+    try {
+      const res = await api.testSmtp(smtpTo.trim())
+      setSmtpMsg(
+        res.ok
+          ? { text: tr('测试邮件已发送，请检查收件箱', 'Test email sent. Check your inbox.'), err: false }
+          : { text: res.error || tr('发送测试邮件失败', 'Failed to send test email'), err: true },
+      )
+    } catch (e) {
+      setSmtpMsg({ text: e instanceof Error ? e.message : String(e), err: true })
+    } finally {
+      setSmtpBusy(false)
+    }
+  }
 
   useEffect(() => {
     if (!reg) return
@@ -161,6 +182,45 @@ export function OrgPanel({ org, orgUnavailable, onSaveName }: OrgPanelProps) {
           </form>
         </section>
       )}
+
+      <section className="grid gap-2 border-t border-border pt-5" data-testid="admin-smtp-section">
+        <h3 className="text-sm font-semibold text-fg-strong">{tr('邮件通知（SMTP）', 'Email Notifications (SMTP)')}</h3>
+        {settings?.smtp?.enabled ? (
+          <div className="grid gap-2 text-xs text-fg">
+            <p className="text-fg-muted">
+              {tr(
+                `已启用：${settings.smtp.host}:${settings.smtp.port}（发件人：${settings.smtp.from || settings.smtp.user || '—'}）`,
+                `Enabled: ${settings.smtp.host}:${settings.smtp.port} (from: ${settings.smtp.from || settings.smtp.user || '—'})`,
+              )}
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <Input
+                type="email"
+                value={smtpTo}
+                onChange={(e) => setSmtpTo(e.target.value)}
+                placeholder={tr('收件邮箱（留空则发给当前管理员）', 'Recipient email (defaults to your account)')}
+                className="min-w-0 flex-1"
+                data-testid="smtp-test-to"
+              />
+              <Button type="button" variant="outline" size="sm" disabled={smtpBusy} onClick={() => void onTestSmtp()} data-testid="smtp-test-btn">
+                {smtpBusy ? tr('发送中…', 'Sending…') : tr('发送测试邮件', 'Send Test Email')}
+              </Button>
+            </div>
+            {smtpMsg && (
+              <p role={smtpMsg.err ? 'alert' : 'status'} className={smtpMsg.err ? 'text-danger' : 'text-ok'} data-testid="smtp-test-msg">
+                {smtpMsg.text}
+              </p>
+            )}
+          </div>
+        ) : (
+          <p className="text-xs text-fg-muted">
+            {tr(
+              '未配置 PAPER_STUDIO_SMTP_URL，仅发送站内通知。在环境变量配置 smtp[s]:// 后即可自动投递邮件提醒。',
+              'PAPER_STUDIO_SMTP_URL is not configured; only in-app notifications are sent.',
+            )}
+          </p>
+        )}
+      </section>
 
       <p className="text-sm leading-6 text-fg-muted">
         {tr('论文项目可分别邀请合作者，并设置编辑、审阅或只读权限。成员的展示头衔不会自动改变项目权限。', 'Each paper manages its own collaborators with editor, reviewer, or viewer roles. Display titles do not alter project permissions.')}

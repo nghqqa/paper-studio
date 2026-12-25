@@ -299,7 +299,7 @@ def test_issue4_url_normalization_variants(raw, expected_base):
     assert "/v1/v1" not in openai_endpoint_url(raw, "models")
 
 
-def test_issue4_real_local_openai_server_with_proxy_prefix_and_streaming(on):
+def test_issue4_real_local_openai_server_with_proxy_prefix_and_streaming(on, monkeypatch):
     seen_paths: list[str] = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -364,7 +364,8 @@ def test_issue4_real_local_openai_server_with_proxy_prefix_and_streaming(on):
             r = su.post("/api/admin/settings/ai-provider/test", json={"base_url": url, "api_key": "sk-local"})
             assert r.status_code == 200 and r.json()["ok"] is True and r.json()["models"] == ["mock-gpt-1"], (url, r.text)
 
-        # 2) 保存个人模型（带反代前缀无 /v1）：落盘规范化为 /proxy/v1
+        # 2) 保存个人模型（带反代前缀无 /v1）：需显式开启内网出站开关，落盘规范化为 /proxy/v1
+        monkeypatch.setenv("PAPER_STUDIO_ALLOW_PRIVATE_EGRESS", "on")
         r_my = su.put(
             "/api/ai/my-provider",
             json={"base_url": f"http://127.0.0.1:{port}/proxy/", "api_key": "sk-local", "model_interactive": "mock-gpt-1"},

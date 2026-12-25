@@ -1,13 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { latexApi, type LatexFileInfo } from '@/lib/api/latex'
 import { tr } from '@/lib/i18n'
+import type { DraftStore } from '../latexDraft'
+import type { SaveBuildController } from '../saveBuild'
 import { errText } from './useLatexSession'
 
 export function useLatexFileOps({
   pid,
   active,
   files,
+  ctrl,
+  draftStore,
+  userScope,
   openFile,
+  clearActive,
   switchFile,
   reloadFiles,
   refreshIndex,
@@ -16,9 +22,13 @@ export function useLatexFileOps({
   pid: string
   active: string | null
   files: LatexFileInfo[]
-  openFile: (rel: string) => Promise<unknown>
+  ctrl?: SaveBuildController
+  draftStore?: DraftStore
+  userScope?: string
+  openFile: (rel: string, opts?: { force?: boolean; discardDraft?: boolean }) => Promise<unknown>
+  clearActive?: () => void
   switchFile: (rel: string) => void
-  reloadFiles: () => Promise<void>
+  reloadFiles: () => Promise<LatexFileInfo[] | null | void>
   refreshIndex: () => void
   onUploadedZip?: () => void
 }) {
@@ -103,7 +113,29 @@ export function useLatexFileOps({
       const newPath = raw.trim().replace(/^\.\//, '').replace(/^\/+/, '')
       if (!newPath) return
       try {
+        if (active === rel && ctrl?.isDirty()) {
+          if (ctrl.snapshot().conflict) {
+            setPanelNote(tr('重命名已取消：当前文件存在冲突，请先解决冲突', 'Rename canceled: resolve conflict first'))
+            return
+          }
+          const saved = await ctrl.saveNow()
+          if (!saved) {
+            setPanelNote(tr('重命名已取消：当前文件保存失败', 'Rename canceled: failed to save current file'))
+            return
+          }
+        }
         const r = await latexApi.renameFile(pid, rel, newPath)
+        if (draftStore && userScope && r.path !== rel) {
+          if (active === rel) {
+            draftStore.removeDraft(userScope, pid, rel)
+          } else {
+            const oldDraft = draftStore.loadDraft(userScope, pid, rel)
+            if (oldDraft) {
+              draftStore.saveDraft(userScope, pid, r.path, oldDraft.content, oldDraft.serverSha)
+              draftStore.removeDraft(userScope, pid, rel)
+            }
+          }
+        }
         await reloadFiles()
         refreshIndex()
         setPanelNote(
@@ -112,12 +144,12 @@ export function useLatexFileOps({
             `Renamed to ${r.path}${r.main_updated ? ' (main file updated)' : ''}`,
           ),
         )
-        if (active === rel) await openFile(r.path)
+        if (active === rel) await openFile(r.path, { force: true, discardDraft: true })
       } catch (e) {
         setPanelNote(tr(`重命名失败：${errText(e)}`, `Rename failed: ${errText(e)}`))
       }
     },
-    [pid, active, reloadFiles, openFile, refreshIndex],
+    [pid, active, ctrl, draftStore, userScope, reloadFiles, openFile, refreshIndex],
   )
 
   const onDeleteFile = useCallback(
@@ -134,18 +166,24 @@ export function useLatexFileOps({
       }
       try {
         await latexApi.deleteFile(pid, rel)
-        await reloadFiles()
+        if (draftStore && userScope) {
+          draftStore.markDiscarded(userScope, pid, rel)
+          draftStore.removeDraft(userScope, pid, rel)
+        }
+        const refreshed = await reloadFiles()
         refreshIndex()
         setPanelNote(tr(`已删除 ${rel}`, `Deleted ${rel}`))
         if (active === rel) {
-          const next = files.find((f) => f.editable && f.path !== rel)
-          if (next) await openFile(next.path)
+          const list = Array.isArray(refreshed) ? refreshed : files
+          const next = list.find((f) => f.editable && f.path !== rel)
+          if (next) await openFile(next.path, { force: true, discardDraft: true })
+          else clearActive?.()
         }
       } catch (e) {
         setPanelNote(tr(`删除失败：${errText(e)}`, `Delete failed: ${errText(e)}`))
       }
     },
-    [pid, active, files, reloadFiles, openFile, refreshIndex],
+    [pid, active, files, draftStore, userScope, reloadFiles, openFile, clearActive, refreshIndex],
   )
 
   return {

@@ -34,22 +34,100 @@ router = APIRouter(tags=["office-refs"])
 MAX_PAYLOAD_BYTES = 64 * 1024
 TASK_TTL_S = 120
 RESULT_TTL_S = 120
+MAX_BUCKETS = 256
+# 30s：浏览器对后台/非激活 iframe 的 timer 节流可到分钟级，窗口太窄会造成就绪状态抖动（IAB 验收实测）
+BRIDGE_ALIVE_WINDOW_S = 30.0
+LAST_SEEN_TTL_S = 300.0
 
 _lock = threading.Lock()
-# doc_key → {"pid": str, "task": {...} | None, "result": {...} | None}
-_inbox: dict[str, dict[str, Any]] = {}
+# doc_key → {"pid": str, "task": {...} | None, "result": {...} | None, "ts": float}
+_inbox: OrderedDict[str, dict[str, Any]] = OrderedDict()
+_last_seen: OrderedDict[str, float] = OrderedDict()
 
 
-def _bucket_locked(doc_key: str, pid: str | None = None) -> dict[str, Any]:
-    """锁内辅助：调用方必须已持有 _lock（非重入锁——自锁即整循环死锁，v0.4 实测）。"""
-    b = _inbox.setdefault(doc_key, {"pid": pid, "task": None, "result": None})
-    # 过期清理：任务/结果超时未取走即作废（插件离线或页面已关）
+def _prune_stale_locked(now: float) -> None:
+    stale_keys = []
+    for k, b in _inbox.items():
+        if b["task"] and now - b["task"]["ts"] > TASK_TTL_S:
+            b["task"] = None
+        if b["result"] and now - b["result"]["ts"] > RESULT_TTL_S:
+            b["result"] = None
+        if b["task"] is None and b["result"] is None and now - b.get("ts", now) > RESULT_TTL_S:
+            stale_keys.append(k)
+    for k in stale_keys:
+        _inbox.pop(k, None)
+    while len(_inbox) > MAX_BUCKETS:
+        _inbox.popitem(last=False)
+    stale_seen = [k for k, ts in _last_seen.items() if now - ts > LAST_SEEN_TTL_S]
+    for k in stale_seen:
+        _last_seen.pop(k, None)
+    while len(_last_seen) > MAX_BUCKETS:
+        _last_seen.popitem(last=False)
+
+
+def _get_existing_bucket_locked(doc_key: str) -> dict[str, Any] | None:
+    """锁内只读查找已有桶并清理过期任务/结果（绝不为未知随机 doc_key 创建新桶）。"""
     now = time.time()
-    if b["task"] and now - b["task"]["ts"] > TASK_TTL_S:
-        b["task"] = None
-    if b["result"] and now - b["result"]["ts"] > RESULT_TTL_S:
-        b["result"] = None
+    _prune_stale_locked(now)
+    b = _inbox.get(doc_key)
+    if b is None:
+        return None
+    _inbox.move_to_end(doc_key)
+    b["ts"] = now
     return b
+
+
+def _create_bucket_locked(doc_key: str, pid: str) -> dict[str, Any]:
+    """锁内为已通过 ACL + 会话校验的 (pid, doc_key) 获取或创建桶，受 MAX_BUCKETS 上限约束。"""
+    now = time.time()
+    _prune_stale_locked(now)
+    b = _inbox.get(doc_key)
+    if b is None:
+        b = {"pid": pid, "task": None, "result": None, "ts": now}
+        _inbox[doc_key] = b
+    else:
+        b["pid"] = pid
+        b["ts"] = now
+        _inbox.move_to_end(doc_key)
+    while len(_inbox) > MAX_BUCKETS:
+        _inbox.popitem(last=False)
+    return b
+
+
+def _touch_last_seen_locked(doc_key: str, now: float | None = None) -> None:
+    ts = time.time() if now is None else now
+    _prune_stale_locked(ts)
+    _last_seen[doc_key] = ts
+    _last_seen.move_to_end(doc_key)
+    while len(_last_seen) > MAX_BUCKETS:
+        _last_seen.popitem(last=False)
+
+
+def _find_pid_by_doc_key(request: Request, doc_key: str, explicit_pid: str | None = None) -> str | None:
+    """反查 doc_key 关联的项目 ID：优先查 _inbox，其次匹配显式 pid 或活动 Word 项目会话键。"""
+    with _lock:
+        b = _inbox.get(doc_key)
+        if b and b.get("pid"):
+            return str(b["pid"])
+    store = request.app.state.store
+    if explicit_pid:
+        try:
+            proj = store.get(explicit_pid)
+        except Exception:  # noqa: BLE001
+            return explicit_pid
+        return proj.id
+    try:
+        pids = store.list_ids()
+    except Exception:  # noqa: BLE001
+        return None
+    for pid in pids:
+        try:
+            proj = store.get(pid)
+        except Exception:  # noqa: BLE001
+            continue
+        if _session_key(proj.dir) == doc_key:
+            return proj.id
+    return None
 
 
 def _session_key(project_dir: str) -> str | None:
@@ -83,7 +161,7 @@ async def post_task(body: TaskIn, request: Request, user: auth.CurrentUser = Non
         raise HTTPException(409, {"kind": "stale", "message": "文档会话已更新（编辑器可能已重开），请刷新页面后重试"})
     request_id = "rp_" + uuid.uuid4().hex[:12]
     with _lock:
-        b = _bucket_locked(body.doc_key, pid=body.pid)
+        b = _create_bucket_locked(body.doc_key, pid=body.pid)
         if b["task"] is not None:
             raise HTTPException(409, {"kind": "job_busy", "message": "上一个插件任务尚未完成，请稍候重试"})
         b["task"] = {"request_id": request_id, "kind": body.kind, "payload": body.payload, "ts": time.time()}
@@ -91,32 +169,40 @@ async def post_task(body: TaskIn, request: Request, user: auth.CurrentUser = Non
     return {"request_id": request_id}
 
 
-_last_seen: dict[str, float] = {}
-# 30s：浏览器对后台/非激活 iframe 的 timer 节流可到分钟级，窗口太窄会造成就绪状态抖动（IAB 验收实测）
-BRIDGE_ALIVE_WINDOW_S = 30.0
-
-
 @router.get("/api/office-plugin-refs/task")
-async def get_task(request: Request, doc_key: str, user: auth.CurrentUser = None):
+async def get_task(request: Request, doc_key: str, pid: str | None = None, user: auth.CurrentUser = None):
     """插件按自身 documentId 轮询（只读观察、可重复；认领发生在 POST result）。
     轮询即心跳：bridge 端点据此报告插件就绪状态（侧栏按钮不伪装可执行）。"""
     if config.AUTH_ON and user is None:
         raise auth.login_required()
+    resolved_pid = _find_pid_by_doc_key(request, doc_key, explicit_pid=pid)
+    if resolved_pid is None:
+        return {"task": None}
+    if config.AUTH_ON:
+        await auth.check_access(request, user, resolved_pid, "editor")
     with _lock:
-        b = _bucket_locked(doc_key)
-        task = b["task"]
+        b = _get_existing_bucket_locked(doc_key)
+        task = b["task"] if b is not None else None
         out = {k: task[k] for k in ("request_id", "kind", "payload")} if task else None
-    _last_seen[doc_key] = time.time()
+        _touch_last_seen_locked(doc_key)
     return {"task": out}
 
 
 @router.get("/api/office-plugin-refs/bridge")
-async def bridge_status(request: Request, doc_key: str, user: auth.CurrentUser = None):
+async def bridge_status(request: Request, doc_key: str, pid: str | None = None, user: auth.CurrentUser = None):
     """插件就绪状态（轮询心跳）；侧栏据此启用/禁用插入与更新入口。"""
     if config.AUTH_ON and user is None:
         raise auth.login_required()
-    seen = _last_seen.get(doc_key)
-    alive = bool(seen and time.time() - seen < BRIDGE_ALIVE_WINDOW_S)
+    resolved_pid = _find_pid_by_doc_key(request, doc_key, explicit_pid=pid)
+    if resolved_pid is None:
+        return {"alive": False}
+    if config.AUTH_ON:
+        await auth.check_access(request, user, resolved_pid, "viewer")
+    with _lock:
+        now = time.time()
+        _prune_stale_locked(now)
+        seen = _last_seen.get(doc_key)
+    alive = bool(seen and now - seen < BRIDGE_ALIVE_WINDOW_S)
     return {"alive": alive}
 
 
@@ -126,6 +212,7 @@ class ResultIn(BaseModel):
     ok: bool
     data: dict[str, Any] | None = None
     error: str | None = None
+    pid: str | None = Field(default=None, max_length=80)
 
 
 @router.post("/api/office-plugin-refs/result")
@@ -133,10 +220,15 @@ async def post_result(body: ResultIn, request: Request, user: auth.CurrentUser =
     """插件认领 + 完成回执：request_id 必须匹配该 doc_key 桶内的在途任务（防伪造/跨会话回执）。"""
     if config.AUTH_ON and user is None:
         raise auth.login_required()
+    resolved_pid = _find_pid_by_doc_key(request, body.doc_key, explicit_pid=body.pid)
+    if resolved_pid is None:
+        raise HTTPException(404, {"kind": "not_found", "message": "任务不存在或已过期（可能已被认领）"})
+    if config.AUTH_ON:
+        await auth.check_access(request, user, resolved_pid, "editor")
     with _lock:
-        b = _bucket_locked(body.doc_key)
-        task = b["task"]
-        if task is None or task["request_id"] != body.request_id:
+        b = _get_existing_bucket_locked(body.doc_key)
+        task = b["task"] if b is not None else None
+        if b is None or task is None or task["request_id"] != body.request_id:
             raise HTTPException(404, {"kind": "not_found", "message": "任务不存在或已过期（可能已被认领）"})
         b["result"] = {
             "request_id": body.request_id, "ok": body.ok,
@@ -147,13 +239,18 @@ async def post_result(body: ResultIn, request: Request, user: auth.CurrentUser =
 
 
 @router.get("/api/office-plugin-refs/result")
-async def get_result(request: Request, request_id: str, doc_key: str, user: auth.CurrentUser = None):
+async def get_result(request: Request, request_id: str, doc_key: str, pid: str | None = None, user: auth.CurrentUser = None):
     """页面按 request_id 取回执（request_id 由下发方持有，天然绑定会话）。"""
     if config.AUTH_ON and user is None:
         raise auth.login_required()
+    resolved_pid = _find_pid_by_doc_key(request, doc_key, explicit_pid=pid)
+    if resolved_pid is None:
+        return {"result": None}
+    if config.AUTH_ON:
+        await auth.check_access(request, user, resolved_pid, "editor")
     with _lock:
-        b = _bucket_locked(doc_key)
-        r = b["result"]
+        b = _get_existing_bucket_locked(doc_key)
+        r = b["result"] if b is not None else None
     if r is None or r["request_id"] != request_id:
         return {"result": None}
     return {"result": {"request_id": r["request_id"], "ok": r["ok"], "data": r["data"], "error": r["error"]}}

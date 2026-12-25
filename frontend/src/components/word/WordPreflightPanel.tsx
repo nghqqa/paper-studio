@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from 'react'
-import { PreflightPanel, type PreflightRulesetOption } from '@/components/paper/PreflightPanel'
+import { PreflightPanel, type PreflightItemBase, type PreflightRulesetOption } from '@/components/paper/PreflightPanel'
 import {
   wordApi,
   type WordPreflightReport,
@@ -37,6 +37,14 @@ const RULESET_DEFS: ReadonlyArray<{
       'Double-blind review: scans body, headers/footers, and document metadata for author/grant terms in blind_terms. Read-only.',
     ],
   },
+  {
+    id: 'submission-readiness',
+    label: ['投稿就绪度体检', 'Submission Readiness'],
+    hint: [
+      '桌面拒稿必查：伦理与合规声明、图表正文呼应、摘要与关键词硬规范（3–8 个且禁裸引用）及文献健康度预警。只读。',
+      'Desk-reject readiness: ethics/compliance statements, figure/table cross-refs, abstract/keyword constraints, and reference health. Read-only.',
+    ],
+  },
 ]
 
 interface Props {
@@ -46,10 +54,11 @@ interface Props {
   /** 工作台轮询到的当前已保存快照 SHA——变化即标记旧报告过期并刷新（本轮审查问题 4）。 */
   stateSha?: string | null
   stateVersion?: number | null
+  onAskAiFix?: (item: PreflightItemBase) => void
 }
 
 /** 投稿前检查（多规则集，只读报告）：不改稿、不自动接受修订、不调外部 AI。 */
-export function WordPreflightPanel({ pid, canEdit, saving, stateSha, stateVersion }: Props) {
+export function WordPreflightPanel({ pid, canEdit, saving, stateSha, stateVersion, onAskAiFix }: Props) {
   const { tr, locale } = useI18n()
   const rulesets = useMemo<PreflightRulesetOption<WordPreflightRuleset>[]>(
     () =>
@@ -113,6 +122,7 @@ export function WordPreflightPanel({ pid, canEdit, saving, stateSha, stateVersio
       )}
       stalenessTrigger={stateSha}
       isReportStale={isReportStale}
+      onAskAiFix={onAskAiFix}
     />
   )
 }

@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { ScanText } from 'lucide-react'
 import { useI18n } from '@/lib/i18n'
 import { SYMBOL_GROUPS, symbolPreviewHtml } from './symbolsCatalog'
 
@@ -7,9 +8,10 @@ import { SYMBOL_GROUPS, symbolPreviewHtml } from './symbolsCatalog'
  * 点击 → onInsert(cmd)（工作台插到光标处）；Esc 关闭（onClose）。
  * 预览 HTML 静态目录的一次性 useMemo——每次打开不重复渲染。
  */
-export function SymbolPanel({ onInsert, onClose }: {
+export function SymbolPanel({ onInsert, onClose, onOpenVisionOcr }: {
   onInsert(cmd: string): void
   onClose?(): void
+  onOpenVisionOcr?(): void
 }) {
   const { tr } = useI18n()
   const [query, setQuery] = useState('')
@@ -56,6 +58,17 @@ export function SymbolPanel({ onInsert, onClose }: {
             return tr(`${count} 个`, `${count} symbols`)
           })()}
         </span>
+        {onOpenVisionOcr && (
+          <button
+            type="button"
+            className="inline-flex shrink-0 items-center gap-1 rounded border border-line bg-app px-1.5 py-0.5 text-2xs text-fg transition-colors hover:border-primary/40 hover:text-primary"
+            onClick={onOpenVisionOcr}
+            data-testid="latex-symbols-vision-btn"
+          >
+            <ScanText aria-hidden className="size-3" />
+            {tr('截图转公式/表格', 'OCR to TeX')}
+          </button>
+        )}
       </div>
       <div className="max-h-64 shrink-0 overflow-auto px-2 py-1.5">
         {groups.length === 0 && (

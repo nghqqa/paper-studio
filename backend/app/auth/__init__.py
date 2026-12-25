@@ -34,11 +34,16 @@ ROUTE_ROLE = {
     "/api/projects/{pid}/word/export-revision-kit": "viewer",
     "/api/projects/{pid}/latex/build": "viewer",  # 编译只写 .studio/latex-builds，不改源码
     "/api/projects/{pid}/latex/builds/cancel": "viewer",  # 允许能发起编译的角色中止当前编译
-    "/api/projects/{pid}/latex/diffs": "viewer",
+    "GET /api/projects/{pid}/latex/diffs": "viewer",
+    "POST /api/projects/{pid}/latex/diffs": "editor",
+    "/api/projects/{pid}/latex/vision-to-latex": "editor",
     "/api/projects/{pid}/latex/diffs/{diff_id}/pdf": "viewer",
     "/api/projects/{pid}/latex/export-docx": "viewer",
     "/api/projects/{pid}/latex/docx-exports": "viewer",
     "/api/projects/{pid}/latex/docx-exports/{eid}/artifacts/{name}": "viewer",
+    "/api/projects/{pid}/latex/export-word": "viewer",
+    "/api/projects/{pid}/latex/word-exports": "viewer",
+    "/api/projects/{pid}/latex/word-exports/{eid}/artifacts/{name}": "viewer",
     "/api/projects/{pid}/latex/export-submission/preview": "viewer",
     "/api/projects/{pid}/latex/export-submission": "viewer",
     "/api/projects/{pid}/latex/export-revision-kit": "viewer",
@@ -54,7 +59,7 @@ ROUTE_ROLE = {
     "/api/projects/{pid}/leave": "viewer",
     "PUT /api/projects/{pid}/case": "agent",
     "/api/projects/{pid}/case/status": "agent",
-    "/api/projects/{pid}/list-state": "agent",
+    "/api/projects/{pid}/list-state": "editor",
     "/api/projects/{pid}/access": "owner",
     "/api/projects/{pid}/invites": "owner",
     "/api/projects/{pid}/invites/{email}": "owner",
@@ -62,25 +67,27 @@ ROUTE_ROLE = {
     "/api/projects/{pid}/public-links": "owner",
     "/api/projects/{pid}/public-links/{token}": "owner",
     # 智能文献管理
-    "/api/projects/{pid}/library/import": "viewer",
+    "/api/projects/{pid}/library/import": "editor",
     "/api/projects/{pid}/library/lookup": "viewer",
-    "/api/projects/{pid}/library/verify": "viewer",
-    "/api/projects/{pid}/library/reindex": "viewer",
+    "GET /api/projects/{pid}/library/verify": "viewer",
+    "POST /api/projects/{pid}/library/verify": "editor",
+    "/api/projects/{pid}/library/reindex": "editor",
     "/api/projects/{pid}/library/citations": "viewer",
     "/api/projects/{pid}/library/export": "viewer",
     "/api/projects/{pid}/library/bibliography": "viewer",
-    "/api/projects/{pid}/library/extract-pdf": "viewer",
+    "/api/projects/{pid}/library/extract-pdf": "editor",
     "/api/projects/{pid}/library/entries/{rid}/ai-suggest": "editor",
     "/api/projects/{pid}/library/entries/{rid}/confirm": "editor",
     # 论文 AI 修改提案
     "/api/projects/{pid}/paper-proposals": "viewer",
-    "/api/projects/{pid}/paper-proposals/generate": "viewer",
-    "/api/projects/{pid}/paper-proposals/generate/stream": "viewer",
+    "/api/projects/{pid}/paper-proposals/generate": "editor",
+    "/api/projects/{pid}/paper-proposals/generate/stream": "editor",
     "/api/projects/{pid}/paper-proposals/disclosure": "viewer",
     "/api/projects/{pid}/paper-proposals/{proposal_id}": "viewer",
-    "/api/projects/{pid}/paper-proposals/{proposal_id}/status": "reviewer",
+    "/api/projects/{pid}/paper-proposals/{proposal_id}/status": "editor",
     "/api/projects/{pid}/paper-assistant/read": "viewer",
     "/api/projects/{pid}/paper-assistant/read/stream": "viewer",
+    "/api/projects/{pid}/rebuttal/simulate-review": "editor",
     "/api/projects/{pid}/presence": "viewer",
     "/api/projects/{pid}/archive/export": "viewer",
 }
@@ -111,6 +118,31 @@ def login_required():
 
 def forbidden(need: str):
     return HTTPException(403, error_detail("forbidden", f"权限不足：需要 {need} 及以上角色", detail=need))
+
+
+def is_demo_user(user) -> bool:
+    return user is not None and getattr(user, "email", None) == config.DEMO_USER_EMAIL
+
+
+def forbid_demo(user, action_msg: str = "此操作") -> None:
+    """统一拦截体验账号执行高危/持久/枚举类操作（403）。"""
+    if is_demo_user(user):
+        raise HTTPException(
+            403,
+            error_detail("forbidden", f"体验账号不支持{action_msg}", detail="demo_restricted"),
+        )
+
+
+async def check_demo_project_quota(user, store) -> None:
+    """限制体验账号名下项目总数（默认 3 个），防止资源滥用。"""
+    if not config.AUTH_ON or not is_demo_user(user):
+        return
+    visible = await visible_pids(user, store.list_ids())
+    if len(visible) >= config.DEMO_MAX_PROJECTS:
+        raise HTTPException(
+            403,
+            error_detail("forbidden", f"体验账号最多可保留 {config.DEMO_MAX_PROJECTS} 个项目", detail="demo_quota"),
+        )
 
 
 _USER_UNSET = object()
@@ -320,3 +352,32 @@ async def require_org_editor(user: CurrentUser) -> None:
 
 def forbidden_superuser():
     return HTTPException(403, error_detail("forbidden", "机构管理仅机构管理员可用", detail="superuser"))
+
+
+async def check_download_allowed(pid: str, user, request: Request | None = None) -> None:
+    """allow_download=False 时拦截非 owner/非超管下载源文件与导出产物；owner/superuser 始终豁免。"""
+    if not config.AUTH_ON:
+        return
+    if user is not None and user.is_superuser:
+        return
+    if user is not None and await my_role(pid, user, request=request) == "owner":
+        return
+    from app.auth import access
+
+    settings = await access.get_settings(pid)
+    if not settings.get("allow_download", True):
+        raise HTTPException(403, error_detail("forbidden", "此文档已关闭下载权限", detail="allow_download"))
+
+
+async def check_comment_allowed(pid: str, user, request: Request | None = None) -> None:
+    """allow_comment=False 时拦截 viewer/reviewer 创建或回复批注；owner/editor/agent/superuser 豁免。"""
+    if not config.AUTH_ON or user is None or user.is_superuser:
+        return
+    role = await my_role(pid, user, request=request)
+    if role_at_least(role, "editor"):
+        return
+    from app.auth import access
+
+    settings = await access.get_settings(pid)
+    if not settings.get("allow_comment", True):
+        raise HTTPException(403, error_detail("forbidden", "当前项目协作设置已关闭批注权限", detail="allow_comment"))

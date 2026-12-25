@@ -302,7 +302,8 @@ def test_build_env_never_carries_app_secrets(tmp_path, monkeypatch):
         assert "SECRET" not in k and "DATABASE" not in k and "TOKEN" not in k
     assert env["HOME"] == str(tmp_path), "HOME 必须指向构建目录（用户级 rc/缓存不外读）"
     assert set(env) <= {"PATH", "SystemRoot", "COMSPEC", "PATHEXT", "TEMP", "TMP", "LANG", "LC_ALL",
-                        "HOME", "USERPROFILE", "TEXMFVAR", "TEXMFHOME", "SOURCE_DATE_EPOCH", "TEXINPUTS"}
+                        "HOME", "USERPROFILE", "TEXMFVAR", "TEXMFHOME", "SOURCE_DATE_EPOCH", "TEXINPUTS",
+                        "openin_any", "openout_any", "shell_escape", "shell_escape_commands"}
 
 
 @pytest.mark.skipif(not HAS_LATEXMK, reason="需要宿主 latexmk")

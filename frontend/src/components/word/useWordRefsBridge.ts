@@ -15,10 +15,13 @@ const MAX_CHARS = 8000
 export function useWordRefsBridge({
   pid,
   docKeyProp,
+  allowedOrigin,
   onRenumberCitations,
 }: {
   pid: string
   docKeyProp: string | null
+  /** 当前部署配置的 ONLYOFFICE origin（如 document_server_url）；仅允许同源或该 origin 的 postMessage */
+  allowedOrigin?: string | null
   onRenumberCitations?: (style?: CitationStyle) => Promise<WordRenumberResult | null>
 }) {
   const [selection, setSelection] = useState('')
@@ -41,7 +44,22 @@ export function useWordRefsBridge({
   }, [docKeyProp])
 
   useEffect(() => {
+    const allowedOrigins = new Set<string>()
+    if (typeof window !== 'undefined' && window.location?.origin) {
+      allowedOrigins.add(window.location.origin)
+    }
+    if (allowedOrigin && typeof window !== 'undefined') {
+      try {
+        const u = new URL(allowedOrigin, window.location.origin)
+        if (u.protocol === 'http:' || u.protocol === 'https:') {
+          allowedOrigins.add(u.origin)
+        }
+      } catch {
+        /* 忽略非法 URL */
+      }
+    }
     const onMessage = (event: MessageEvent) => {
+      if (!event.origin || !allowedOrigins.has(event.origin)) return
       const d = event.data as { source?: string; type?: string; text?: unknown; docKey?: unknown } | null
       if (!d) return
       if (d.source === ASSISTANT_SOURCE && d.type === 'selection' && typeof d.text === 'string') {
@@ -53,7 +71,7 @@ export function useWordRefsBridge({
     }
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
-  }, [docKey])
+  }, [docKey, allowedOrigin])
 
   useEffect(() => {
     if (!docKey) return

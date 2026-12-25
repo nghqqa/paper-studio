@@ -336,6 +336,7 @@ async def _call_tool(request: Request, user, name: str, args: dict[str, Any]) ->
     if name == "paper_add_comment":
         _check_pat_scope(request, "propose")
         await auth.check_access(request, user, pid, "viewer")
+        await auth.check_comment_allowed(pid, user, request=request)
         proj = store.get(pid)
         file_path = str(args.get("file") or "").strip()
         body_text = str(args.get("body") or "").strip()

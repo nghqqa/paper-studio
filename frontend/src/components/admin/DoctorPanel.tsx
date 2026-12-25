@@ -27,21 +27,39 @@ export function DoctorPanel() {
   const [backupBusy, setBackupBusy] = useState(false)
   const [error, setError] = useState('')
 
+  const [doctorNotice, setDoctorNotice] = useState('')
+
   const run = useCallback(async () => {
     setLoading(true)
     setError('')
-    try {
-      const [r, dh] = await Promise.all([
-        accountApi.doctor(),
-        accountApi.dataHealth().catch(() => null),
-      ])
-      setReport(r)
-      setDataHealth(dh)
-    } catch (e) {
-      setError((e as Error).message || staticTr('系统诊断执行失败', 'System diagnostics failed', getLocale()))
-    } finally {
-      setLoading(false)
+    setDoctorNotice('')
+    const [dr, dhr] = await Promise.allSettled([
+      accountApi.doctor(),
+      accountApi.dataHealth(),
+    ])
+    if (dr.status === 'fulfilled') {
+      setReport(dr.value)
+    } else {
+      setReport(null)
+      const err = dr.reason as { status?: number; message?: string }
+      if (err?.status === 501) {
+        setDoctorNotice(
+          staticTr(
+            '当前为单机模式（PAPER_STUDIO_AUTH=off），账号与权限体检未启用；下方仍可查看存储健康度并导出平台备份。',
+            'Single-user mode (PAPER_STUDIO_AUTH=off): account diagnostics are disabled. Storage health and backups remain available below.',
+            getLocale(),
+          ),
+        )
+      } else {
+        setError(err?.message || staticTr('系统诊断执行失败', 'System diagnostics failed', getLocale()))
+      }
     }
+    if (dhr.status === 'fulfilled') {
+      setDataHealth(dhr.value)
+    } else {
+      setDataHealth(null)
+    }
+    setLoading(false)
   }, [])
 
   useEffect(() => {
@@ -85,6 +103,12 @@ export function DoctorPanel() {
           {tr('重新检测', 'Re-run')}
         </Button>
       </div>
+
+      {doctorNotice && (
+        <div role="status" className="rounded-lg border border-border bg-panel px-4 py-3 text-xs text-fg-muted" data-testid="doctor-auth-off-notice">
+          {doctorNotice}
+        </div>
+      )}
 
       {error && (
         <div role="alert" className="rounded-lg border border-danger/40 bg-danger/10 px-4 py-3 text-xs text-danger">

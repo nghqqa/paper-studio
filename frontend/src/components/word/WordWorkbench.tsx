@@ -9,6 +9,7 @@ import { useProjectPresence } from '@/hooks/useProjectPresence'
 import { ApiError, triggerBlobDownload } from '@/lib/api/net'
 import { wordApi, type WordCitationStyle, type WordRenumberResult, type WordState, type WordVersionDiff } from '@/lib/api/word'
 import { downloadFile } from '@/lib/download'
+import { clearProjectQuery, readHashProjectQuery } from '@/lib/hash'
 import { tr as trLive, useI18n, type Locale } from '@/lib/i18n'
 import { selectCanManage, useStudio } from '@/store'
 import { loadOnlyOffice, type OnlyOfficeEditor } from './onlyoffice'
@@ -166,9 +167,24 @@ function WordSession({ pid }: { pid: string }) {
   const [uploading, setUploading] = useState(false)
   const [renumberBusy, setRenumberBusy] = useState(false)
   const [sidePanel, setSidePanel] = useState<'library' | 'glossary' | 'proposals' | 'preflight' | 'rebuttal' | 'comments' | null>(null)
+  const [highlightCommentId, setHighlightCommentId] = useState<string | null>(null)
   const [docKey, setDocKey] = useState<string | null>(null)
+  const [documentServerUrl, setDocumentServerUrl] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
   const [editorMounted, setEditorMounted] = useState(false)
+
+  useEffect(() => {
+    const consumeCommentQuery = () => {
+      const cid = readHashProjectQuery().c
+      if (!cid) return
+      setSidePanel('comments')
+      setHighlightCommentId(cid)
+      clearProjectQuery()
+    }
+    consumeCommentQuery()
+    window.addEventListener('hashchange', consumeCommentQuery)
+    return () => window.removeEventListener('hashchange', consumeCommentQuery)
+  }, [pid])
 
   useEffect(() => {
     let alive = true
@@ -199,6 +215,7 @@ function WordSession({ pid }: { pid: string }) {
       try {
         const [reply, initial] = await Promise.all([wordApi.editorConfig(pid), wordApi.state(pid)])
         setDocKey((reply.config.document as { key?: string } | undefined)?.key ?? null)
+        setDocumentServerUrl(reply.document_server_url ?? null)
         if (!alive) return
         setState(initial)
         const permissions = reply.config.document?.permissions
@@ -275,10 +292,10 @@ function WordSession({ pid }: { pid: string }) {
   }, [pid, phase])
 
   useEffect(() => {
-    const warn = (event: BeforeUnloadEvent) => { if (dirty.current || operation.current) { event.preventDefault(); event.returnValue = '' } }
+    const warn = (event: BeforeUnloadEvent) => { if (dirty.current || operation.current || uploading) { event.preventDefault(); event.returnValue = '' } }
     window.addEventListener('beforeunload', warn)
     return () => window.removeEventListener('beforeunload', warn)
-  }, [])
+  }, [uploading])
 
   const run = useCallback(async (action: 'save' | 'download' | 'pdf') => {
     if (operation.current) return false
@@ -363,9 +380,12 @@ function WordSession({ pid }: { pid: string }) {
       )
       if (!ok) return
     }
+    const controller = new AbortController()
+    operation.current = controller
     setUploading(true); setActionError(''); setNotice('')
     try {
       const result = await wordApi.uploadVersion(pid, file, state?.sha ?? undefined)
+      controller.signal.throwIfAborted()
       dirty.current = false
       editorPending.current = false
       setHasChanges(false)
@@ -379,9 +399,12 @@ function WordSession({ pid }: { pid: string }) {
       // 防止旧页签内容滞留或延迟回调覆写。
       setAttempt((v) => v + 1)
     } catch (e) {
-      setActionError(errorText(e))
-      void wordApi.state(pid).then((next) => setState(next)).catch(() => undefined)
+      if (!controller.signal.aborted) {
+        setActionError(errorText(e))
+        void wordApi.state(pid).then((next) => setState(next)).catch(() => undefined)
+      }
     } finally {
+      if (operation.current === controller) operation.current = null
       setUploading(false)
     }
   }
@@ -444,7 +467,22 @@ function WordSession({ pid }: { pid: string }) {
           event.preventDefault()
           if (operation.current) { setNotice(trLive('正在处理保存或下载，请稍候再返回项目列表。', 'Saving or downloading in progress; please wait before leaving.')); return }
           if (phase === 'ready' && canSave) void run('save').then((saved) => { if (saved) window.location.assign('#/') })
-          else setActionError(trLive('请先恢复编辑器连接并保存当前修改，再返回项目列表。', 'Restore the editor connection and save changes before leaving.'))
+          else {
+            const discard = window.confirm(
+              trLive(
+                '当前编辑器已断开连接，且存在未保存修改。\n确定放弃未保存修改并返回项目列表？',
+                'The editor is disconnected with unsaved changes.\nDiscard unsaved changes and return to all papers?',
+              ),
+            )
+            if (discard) {
+              dirty.current = false
+              editorPending.current = false
+              setHasChanges(false)
+              window.location.assign('#/')
+            } else {
+              setActionError(trLive('请先恢复编辑器连接并保存当前修改，再返回项目列表。', 'Restore the editor connection and save changes before leaving.'))
+            }
+          }
         }}>{tr('所有项目', 'All Papers')}</a>
         <h1 className="min-w-0 flex-1 truncate text-sm font-semibold">{title}</h1>
         <span className="rounded-sm bg-sunken px-2 py-1 text-xs text-fg-muted">Word</span>
@@ -456,9 +494,9 @@ function WordSession({ pid }: { pid: string }) {
         <NotificationBell />
         <Button variant="outline" size="sm" onClick={() => openCollabCenter('members')}><Users aria-hidden /> {canManage ? tr('邀请协作', 'Invite') : tr('协作者', 'Collaborators')}</Button>
         <Button variant="outline" size="sm" onClick={() => setVersionsOpen((v) => !v)} aria-expanded={versionsOpen}><History aria-hidden /> {tr('版本', 'Versions')}</Button>
-        <Button variant="outline" size="sm" disabled={phase !== 'ready' || !canSave || busy} onClick={() => void run('save')} data-testid="word-save"><Save aria-hidden /> {tr('保存', 'Save')}</Button>
-        <Button variant="outline" size="sm" disabled={phase !== 'ready' || !canDownload || busy} onClick={() => void run('pdf')}><FileDown aria-hidden /> PDF</Button>
-        <Button size="sm" disabled={phase !== 'ready' || !canDownload || busy} onClick={() => void run('download')} data-testid="word-download"><FileDown aria-hidden /> {canSave ? tr('保存并下载 Word', 'Save & Download Word') : tr('下载已保存 Word', 'Download Saved Word')}</Button>
+        <Button variant="outline" size="sm" disabled={phase !== 'ready' || !canSave || busy || uploading || renumberBusy} onClick={() => void run('save')} data-testid="word-save"><Save aria-hidden /> {tr('保存', 'Save')}</Button>
+        <Button variant="outline" size="sm" disabled={phase !== 'ready' || !canDownload || busy || uploading || renumberBusy} onClick={() => void run('pdf')}><FileDown aria-hidden /> PDF</Button>
+        <Button size="sm" disabled={phase !== 'ready' || !canDownload || busy || uploading || renumberBusy} onClick={() => void run('download')} data-testid="word-download"><FileDown aria-hidden /> {canSave ? tr('保存并下载 Word', 'Save & Download Word') : tr('下载已保存 Word', 'Download Saved Word')}</Button>
         <Button variant={sidePanel === 'library' ? 'default' : 'outline'} size="sm" onClick={() => setSidePanel((v) => (v === 'library' ? null : 'library'))} aria-expanded={sidePanel === 'library'} data-testid="word-library-toggle"><BookOpen aria-hidden /> {tr('文献', 'References')}</Button>
         <Button variant={sidePanel === 'glossary' ? 'default' : 'outline'} size="sm" onClick={() => setSidePanel((v) => (v === 'glossary' ? null : 'glossary'))} aria-expanded={sidePanel === 'glossary'} data-testid="word-glossary-toggle"><BookA aria-hidden /> {tr('术语', 'Glossary')}</Button>
         <Button variant={sidePanel === 'proposals' ? 'default' : 'outline'} size="sm" onClick={() => setSidePanel((v) => (v === 'proposals' ? null : 'proposals'))} aria-expanded={sidePanel === 'proposals'} data-testid="word-proposals-toggle"><Sparkles aria-hidden /> {tr('论文助手', 'Assistant')}</Button>
@@ -510,6 +548,7 @@ function WordSession({ pid }: { pid: string }) {
           <WordSidePanels
             pid={pid}
             docKey={docKey}
+            allowedOrigin={documentServerUrl}
             canEdit={phase === 'ready' ? canEdit : roleCanEdit}
             canComment={phase === 'ready' ? canComment : true}
             canResolveComments={phase === 'ready' ? canResolveComments : roleCanReview}
@@ -521,6 +560,8 @@ function WordSession({ pid }: { pid: string }) {
             onClose={() => setSidePanel(null)}
             onRenumberCitations={handleRenumberCitations}
             renumberBusy={renumberBusy}
+            highlightCommentId={highlightCommentId}
+            onHighlightDone={() => setHighlightCommentId(null)}
           />
         )}
         {versionsOpen && <aside className="w-80 max-w-[85vw] overflow-auto border-l border-border bg-panel p-3" aria-label={tr('Word 已保存版本', 'Word saved versions')}>

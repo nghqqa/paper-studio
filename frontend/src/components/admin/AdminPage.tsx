@@ -45,7 +45,7 @@ export function AdminPage() {
     { value: 'org', label: tr('团队设置', 'Team Settings'), icon: <Building2 aria-hidden />, href: '#/admin?tab=org', 'data-testid': 'admin-tab-org' },
     { value: 'audit', label: tr('审计', 'Audit Log'), icon: <ScrollText aria-hidden />, href: '#/admin?tab=audit', 'data-testid': 'admin-tab-audit' },
     { value: 'ai', label: 'AI', icon: <Bot aria-hidden />, href: '#/admin?tab=ai', 'data-testid': 'admin-tab-ai' },
-    { value: 'templates', label: tr('论文模板', 'Templates'), icon: <LayoutTemplate aria-hidden />, href: '#/admin?tab=templates', 'data-testid': 'admin-tab-templates' },
+    ...(status === 'off' ? [] : [{ value: 'templates' as const, label: tr('论文模板', 'Templates'), icon: <LayoutTemplate aria-hidden />, href: '#/admin?tab=templates', 'data-testid': 'admin-tab-templates' }]),
     { value: 'doctor', label: tr('系统诊断', 'Diagnostics'), icon: <Stethoscope aria-hidden />, href: '#/admin?tab=doctor', 'data-testid': 'admin-tab-doctor' },
   ]
 
@@ -122,7 +122,17 @@ export function AdminPage() {
             {tab === 'org' && <OrgPanel org={orgShown} orgUnavailable={status === 'authed' && unavailable} onSaveName={saveOrg} />}
             {tab === 'audit' && <AuditPanel />}
             {tab === 'ai' && <AiPanel />}
-            {tab === 'templates' && <PaperTemplatesPanel mobile={!isDesktop} />}
+            {tab === 'templates' && (
+              status === 'off' ? (
+                <Alert variant="info" role="status" data-testid="admin-templates-auth-off">
+                  <AlertDescription>
+                    {tr('单机模式（PAPER_STUDIO_AUTH=off）不支持平台模板库管理。如需上传或维护共享论文模板，请开启账号系统并使用管理员账号登录。', 'Template library management requires authentication (PAPER_STUDIO_AUTH=on) and an administrator account.')}
+                  </AlertDescription>
+                </Alert>
+              ) : (
+                <PaperTemplatesPanel mobile={!isDesktop} />
+              )
+            )}
             {tab === 'doctor' && <DoctorPanel />}
           </div>
         </div>

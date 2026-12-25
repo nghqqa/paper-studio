@@ -23,12 +23,13 @@ from datetime import datetime
 
 import httpx
 from fastapi import APIRouter, HTTPException, Query, Request
-from fastapi.responses import Response
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
+from starlette.background import BackgroundTask
 
 from app import config
 from app.auth import CurrentUser, login_required
-from app.domain import data_health, doctor, events, org, org_audit
+from app.domain import data_health, doctor, events, mail, org, org_audit
 from app.domain.org import ORG_NAME_MAX, load_org, save_org
 from app.errors import error_detail, kind_error, not_implemented
 from app.schemas import AiProviderTestIn, AiUsageSummary, OrgAuditResponse, OrgSettings, OrgSettingsPatch
@@ -272,6 +273,7 @@ async def org_ai_usage(request: Request, user: CurrentUser):
         m["calls"] += 1
     by_project.sort(key=lambda x: -x["today_tokens"])
     return {
+        "today": ai_quota.today(),
         "today_tokens": sum(int(r.get("total_tokens") or 0) for r in rows),
         "budget": org.load_org().ai_daily_tokens,
         "by_project": by_project,
@@ -353,18 +355,46 @@ async def admin_data_health(request: Request, user: CurrentUser):
 
 @router.get("/data/backup")
 async def admin_data_backup(request: Request, user: CurrentUser, include_projects: bool = False):
-    """导出 SQLite 热备 + 平台设置（脱敏 Key）+ 共享资产备份 ZIP。"""
+    """流式导出 SQLite 热备 + 平台设置（脱敏 Key）+ 共享资产备份 ZIP（临时文件防内存 OOM）。"""
+    import os
+
     if config.AUTH_ON:
         _require_superuser(user)
-    payload = await asyncio.to_thread(
-        data_health.build_platform_backup_zip,
+    tmp_path = await asyncio.to_thread(
+        data_health.build_platform_backup_zip_file,
         request.app.state.store,
         include_projects=include_projects,
     )
     events.emit("admin.backup_exported", actor=events.actor_of(user), data={"include_projects": include_projects})
     stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
-    return Response(
-        payload,
+
+    def _cleanup() -> None:
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+
+    return FileResponse(
+        tmp_path,
         media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="paper-studio-backup-{stamp}.zip"'},
+        filename=f"paper-studio-backup-{stamp}.zip",
+        background=BackgroundTask(_cleanup),
     )
+
+
+class SmtpTestIn(BaseModel):
+    to: str = Field(default="", max_length=254)
+
+
+@router.post("/settings/smtp/test")
+async def test_smtp(body: SmtpTestIn, user: CurrentUser) -> dict:
+    """发送一封测试邮件以验证 PAPER_STUDIO_SMTP_URL 配置。"""
+    if config.AUTH_ON:
+        _require_superuser(user)
+    if not mail.configured():
+        return {"ok": False, "error": "尚未配置 PAPER_STUDIO_SMTP_URL"}
+    target = (body.to or getattr(user, "email", "") or "").strip()
+    if not target or "@" not in target:
+        raise kind_error("validation", "请填写有效的收件邮箱")
+    ok = await mail.send(target, "[Paper Studio] SMTP 测试邮件", "这是一封来自研稿 Paper Studio 的测试邮件，说明邮件通知已正常连通。")
+    return {"ok": ok, **({} if ok else {"error": "测试邮件发送失败，请检查服务端日志与 SMTP 配置"})}

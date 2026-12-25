@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Segmented } from '@/components/ui/segmented'
-import { readHashPid } from '@/lib/hash'
+import { normalizeReturnHash, peekReturnHash, readHashPid } from '@/lib/hash'
 import { tr as staticTr, useI18n } from '@/lib/i18n'
 import { cn, touchHit } from '@/lib/utils'
 import { pageTitle } from '@/lib/brand'
@@ -50,6 +50,10 @@ export function LoginPage() {
   const [pwdHint, setPwdHint] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [returnPid] = useState(() => readHashPid())
+  const [returnHash] = useState(() => {
+    const next = new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('next')
+    return normalizeReturnHash(next) ?? peekReturnHash()
+  })
   const [setupToken] = useState(() => new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('setup'))
   const uid = useId()
 
@@ -97,7 +101,7 @@ export function LoginPage() {
         mode === 'login'
           ? await login(trimmed, password)
           : await register(trimmed, password, displayName.trim(), ...(code ? [code] : []))
-      if (ok) await enterWorkspace(returnPid)
+      if (ok) await enterWorkspace(returnPid, returnHash)
     } finally {
       setBusy(false)
     }
@@ -124,7 +128,7 @@ export function LoginPage() {
             </p>
           </div>
           <div className="flex flex-col gap-2">
-            <Button size="xl" className="w-full" onClick={() => void enterWorkspace(returnPid)} data-testid="login-enter">
+            <Button size="xl" className="w-full" onClick={() => void enterWorkspace(returnPid, returnHash)} data-testid="login-enter">
               {tr('进入工作台', 'Open Workspace')}
             </Button>
             <Button variant="secondary" size={isDesktop ? 'lg' : 'md'} className="w-full" onClick={() => void signOut()} data-testid="login-switch">

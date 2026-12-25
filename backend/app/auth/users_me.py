@@ -18,7 +18,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel
 
-from app import config
+from app import auth, config
 from app.auth import CurrentUser, login_required
 from app.errors import error_detail, not_implemented
 
@@ -74,6 +74,7 @@ async def update_me(body: MeIn, user: CurrentUser):
         raise not_implemented(UNIT, _OFF)
     if user is None:
         raise login_required()
+    auth.forbid_demo(user, "修改个人资料或密码")
     updates = profile_updates(body)
     if body.password is not None and len(body.password.new) < PASSWORD_MIN:
         raise _validation(f"新密码至少 {PASSWORD_MIN} 位")

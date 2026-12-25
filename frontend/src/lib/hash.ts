@@ -118,6 +118,45 @@ export function takeShareToken(): string | null {
   }
 }
 
+const RETURN_HASH_KEY = 'paper-studio:return-hash'
+
+/** 仅允许站内工作台深链接（#/p/<pid>...），防开放重定向。 */
+export function normalizeReturnHash(raw: string | null | undefined): string | null {
+  if (!raw) return null
+  const normalized = raw.startsWith('#') ? raw : `#${raw.startsWith('/') ? raw : `/${raw}`}`
+  const parsed = parseHash(normalized)
+  if (parsed.kind !== 'project' || !parsed.pid) return null
+  return `#${projectHash(parsed.pid, parsed.query)}`
+}
+
+export function stashReturnHash(hash: string): void {
+  const safe = normalizeReturnHash(hash)
+  if (!safe) return
+  try {
+    sessionStorage.setItem(RETURN_HASH_KEY, safe)
+  } catch {
+    /* ignore */
+  }
+}
+
+export function peekReturnHash(): string | null {
+  try {
+    return normalizeReturnHash(sessionStorage.getItem(RETURN_HASH_KEY))
+  } catch {
+    return null
+  }
+}
+
+export function takeReturnHash(): string | null {
+  try {
+    const raw = sessionStorage.getItem(RETURN_HASH_KEY)
+    if (raw) sessionStorage.removeItem(RETURN_HASH_KEY)
+    return normalizeReturnHash(raw)
+  } catch {
+    return null
+  }
+}
+
 export function readHashClientToken(): string | null {
   const r = parseHash()
   return r.kind === 'client' ? r.token : null

@@ -178,7 +178,7 @@ describe('Wave 1: Preflight locations & Citation authoritative apply', () => {
     await act(async () => jumpBtn.click())
     expect(onJump).toHaveBeenCalledWith({ file: 'sec/intro.tex', line: 12, label: 'TODO' })
 
-    const aiBtn = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('AI 修复建议'))!
+    const aiBtn = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('AI 生成修复提案'))!
     await act(async () => aiBtn.click())
     expect(onAiFix).toHaveBeenCalledWith(report.items[0])
   })

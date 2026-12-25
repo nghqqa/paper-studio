@@ -2,7 +2,6 @@
 """管理后台数据存储健康检查与 SQLite/平台安全热备份导出。"""
 from __future__ import annotations
 
-import io
 import json
 import os
 import shutil
@@ -149,81 +148,102 @@ def _hot_backup_sqlite(db_path: str) -> bytes | None:
             pass
 
 
-def build_platform_backup_zip(store, *, include_projects: bool = False) -> bytes:
-    """打包平台核心备份（SQLite 一致性热备 + org.json（脱敏 Key）+ 共享资产），绝不含 PAT 明文/哈希。"""
-    buf = io.BytesIO()
+def build_platform_backup_zip_file(store, *, include_projects: bool = False) -> str:
+    """将平台核心备份写入临时 ZIP 文件并返回路径（避免大备份在内存 BytesIO 整包拼接 OOM）；调用方负责清理。"""
+    fd, tmp_zip = tempfile.mkstemp(prefix="ps_platform_backup_", suffix=".zip")
+    os.close(fd)
     included: list[str] = []
-    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        db_bytes = _hot_backup_sqlite(config.DB_PATH)
-        if db_bytes is not None:
-            zf.writestr("studio.db", db_bytes)
-            included.append("studio.db")
+    try:
+        with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            db_bytes = _hot_backup_sqlite(config.DB_PATH)
+            if db_bytes is not None:
+                zf.writestr("studio.db", db_bytes)
+                included.append("studio.db")
 
-        studio_global = os.path.join(store.root, ".studio")
-        org_path = os.path.join(studio_global, "org.json")
-        if os.path.isfile(org_path):
-            try:
-                with open(org_path, encoding="utf-8") as f:
-                    org_data = json.load(f)
-                if isinstance(org_data, dict):
-                    if isinstance(org_data.get("ai_provider"), dict):
-                        org_data["ai_provider"] = {**org_data["ai_provider"], "api_key": ""}
-                    if isinstance(org_data.get("registration"), dict):
-                        org_data["registration"] = {**org_data["registration"], "invite_code": ""}
-                zf.writestr(".studio/org.json", json.dumps(org_data, ensure_ascii=False, indent=2) + "\n")
-                included.append(".studio/org.json")
-            except (OSError, ValueError):
-                pass
-
-        for rel_file in ("tags.json",):
-            p = os.path.join(studio_global, rel_file)
-            if os.path.isfile(p) and not os.path.islink(p):
-                zf.write(p, f".studio/{rel_file}")
-                included.append(f".studio/{rel_file}")
-
-        shared_dir = os.path.join(store.root, shared_assets._DIR)
-        if os.path.isdir(shared_dir) and not os.path.islink(shared_dir):
-            for base, dirs, files in os.walk(shared_dir, followlinks=False):
-                dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(base, d))]
-                for fn in sorted(files):
-                    if fn.endswith(".lock"):
-                        continue
-                    full = os.path.join(base, fn)
-                    if os.path.islink(full) or not os.path.isfile(full):
-                        continue
-                    rel = os.path.relpath(full, store.root).replace(os.sep, "/")
-                    zf.write(full, rel)
-                    included.append(rel)
-
-        skipped: list[dict] = []
-        if include_projects:
-            from app.domain import project_archive
-
-            budget = 200 * 1024 * 1024
-            used = 0
-            for pid in store.list_ids():
+            studio_global = os.path.join(store.root, ".studio")
+            org_path = os.path.join(studio_global, "org.json")
+            if os.path.isfile(org_path):
                 try:
-                    proj = store.get(pid)
-                    arch_bytes, _name = project_archive.export_project_archive(proj)
-                    if used + len(arch_bytes) > budget:
-                        skipped.append({"pid": pid, "reason": "budget_exceeded"})
-                        continue
-                    arc_name = f"projects/{pid}.zip"
-                    zf.writestr(arc_name, arch_bytes)
-                    included.append(arc_name)
-                    used += len(arch_bytes)
-                except Exception as exc:  # noqa: BLE001
-                    skipped.append({"pid": pid, "reason": str(exc)[:120]})
-                    continue
+                    with open(org_path, encoding="utf-8") as f:
+                        org_data = json.load(f)
+                    if isinstance(org_data, dict):
+                        if isinstance(org_data.get("ai_provider"), dict):
+                            org_data["ai_provider"] = {**org_data["ai_provider"], "api_key": ""}
+                        if isinstance(org_data.get("registration"), dict):
+                            org_data["registration"] = {**org_data["registration"], "invite_code": ""}
+                    zf.writestr(".studio/org.json", json.dumps(org_data, ensure_ascii=False, indent=2) + "\n")
+                    included.append(".studio/org.json")
+                except (OSError, ValueError):
+                    pass
 
-        manifest = {
-            "schema": "paper-studio/backup@1",
-            "created_at": int(time.time()),
-            "product": config.PRODUCT,
-            "include_projects": include_projects,
-            "truncated": bool(skipped),
-            "skipped": skipped,
-            "items": included,
-        }
-        zf.writestr("backup-manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
-    return buf.getvalue()
+            for rel_file in ("tags.json",):
+                p = os.path.join(studio_global, rel_file)
+                if os.path.isfile(p) and not os.path.islink(p):
+                    zf.write(p, f".studio/{rel_file}")
+                    included.append(f".studio/{rel_file}")
+
+            shared_dir = os.path.join(store.root, shared_assets._DIR)
+            if os.path.isdir(shared_dir) and not os.path.islink(shared_dir):
+                for base, dirs, files in os.walk(shared_dir, followlinks=False):
+                    dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(base, d))]
+                    for fn in sorted(files):
+                        if fn.endswith(".lock"):
+                            continue
+                        full = os.path.join(base, fn)
+                        if os.path.islink(full) or not os.path.isfile(full):
+                            continue
+                        rel = os.path.relpath(full, store.root).replace(os.sep, "/")
+                        zf.write(full, rel)
+                        included.append(rel)
+
+            skipped: list[dict] = []
+            if include_projects:
+                from app.domain import project_archive
+
+                budget = 200 * 1024 * 1024
+                used = 0
+                for pid in store.list_ids():
+                    try:
+                        proj = store.get(pid)
+                        arch_bytes, _name = project_archive.export_project_archive(proj)
+                        if used + len(arch_bytes) > budget:
+                            skipped.append({"pid": pid, "reason": "budget_exceeded"})
+                            continue
+                        arc_name = f"projects/{pid}.zip"
+                        zf.writestr(arc_name, arch_bytes)
+                        included.append(arc_name)
+                        used += len(arch_bytes)
+                    except Exception as exc:  # noqa: BLE001
+                        skipped.append({"pid": pid, "reason": str(exc)[:120]})
+                        continue
+
+            manifest = {
+                "schema": "paper-studio/backup@1",
+                "created_at": int(time.time()),
+                "product": config.PRODUCT,
+                "include_projects": include_projects,
+                "truncated": bool(skipped),
+                "skipped": skipped,
+                "items": included,
+            }
+            zf.writestr("backup-manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
+        return tmp_zip
+    except Exception:
+        try:
+            os.remove(tmp_zip)
+        except OSError:
+            pass
+        raise
+
+
+def build_platform_backup_zip(store, *, include_projects: bool = False) -> bytes:
+    """兼容旧调用方：打包平台核心备份并返回 bytes（内部复用流式临时文件实现）。"""
+    path = build_platform_backup_zip_file(store, include_projects=include_projects)
+    try:
+        with open(path, "rb") as f:
+            return f.read()
+    finally:
+        try:
+            os.remove(path)
+        except OSError:
+            pass

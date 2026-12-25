@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import '@excalidraw/excalidraw/index.css'
 import { Excalidraw } from '@excalidraw/excalidraw'
-import { Loader2, Wand2 } from 'lucide-react'
+import { Loader2, Download, Wand2 } from 'lucide-react'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { figuresApi, type ProjectFigure } from '@/lib/api/projectFigures'
 import { tr as trLive, useI18n } from '@/lib/i18n'
-import { applyScene, blobToDataUrl, exportPng, mermaidToScene, restoreScene, serializeScene,
+import { applyScene, blobToDataUrl, exportPng, exportSvg, mermaidToScene, restoreScene, serializeScene,
          type DiagramApi, type SceneData } from './diagramBridge'
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error)
@@ -76,6 +76,28 @@ export function DiagramEditor({ pid, figure, onClose, onSaved }: {
     }
   }
 
+  async function downloadSvg() {
+    const api = apiRef.current
+    if (!api || busy) return
+    setBusy(true); setErr('')
+    try {
+      const blob = await exportSvg(api)
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      const base = (name || figure?.name || 'diagram').trim().replace(/[\\/:*?"<>|]+/g, '_')
+      a.download = `${base}.svg`
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      URL.revokeObjectURL(url)
+    } catch (error) {
+      setErr(errorText(error))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function applyMermaid() {
     const api = apiRef.current
     const code = mermaidCode.trim()
@@ -103,6 +125,10 @@ export function DiagramEditor({ pid, figure, onClose, onSaved }: {
             <label htmlFor="diagram-editor-name" className="sr-only">{tr('方法图名称', 'Diagram name')}</label>
             <input id="diagram-editor-name" data-testid="diagram-editor-name" value={name}
               onChange={(e) => setName(e.target.value)} placeholder={tr('例如：模型总体架构', 'e.g. Overall Architecture')} maxLength={120} />
+            <button type="button" className="paper-secondary" data-testid="diagram-editor-export-svg"
+              onClick={() => void downloadSvg()} disabled={busy || loading}>
+              <Download aria-hidden /> {tr('导出 SVG', 'Export SVG')}
+            </button>
             <button type="button" className="paper-secondary" data-testid="diagram-editor-mermaid"
               onClick={() => setMermaidOpen((v) => !v)} disabled={busy}>
               <Wand2 aria-hidden /> {mermaidOpen ? tr('收起 Mermaid', 'Hide Mermaid') : tr('Mermaid 导入', 'Import Mermaid')}
