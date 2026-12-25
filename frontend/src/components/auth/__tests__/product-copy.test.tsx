@@ -122,6 +122,8 @@ describe('产品文案统一（研稿 · Paper Studio）', () => {
     expect(doc.head.querySelector('meta[property="og:image:width"]')?.getAttribute('content')).toBe('1200')
     expect(doc.head.querySelector('meta[property="og:image:height"]')?.getAttribute('content')).toBe('630')
     expect(existsSync(resolve(import.meta.dirname, '../../../../public/og-image.jpg'))).toBe(true)
+    expect(doc.head.querySelector('link[rel="apple-touch-icon"]')?.getAttribute('href')).toBe('/apple-touch-icon.png')
+    expect(existsSync(resolve(import.meta.dirname, '../../../../public/apple-touch-icon.png'))).toBe(true)
 
     const app = ldBlocks().find((b) => b['@type'] === 'SoftwareApplication') as Record<string, string>
     expect(app?.url).toBe('https://paper.nghqqa.cn/')
@@ -129,7 +131,8 @@ describe('产品文案统一（研稿 · Paper Studio）', () => {
     expect(app?.license).toBe('https://opensource.org/licenses/Apache-2.0')
     expect(app?.softwareVersion).toBe('1.6.0')
 
-    // 无 JS 爬虫兜底语义摘要与 llms.txt 完备
+    // 主 DOM 静态 <h1> 与 <noscript> 语义摘要及 llms.txt 完备
+    expect(doc.body.querySelector('#root h1')?.textContent).toContain('研稿 · Paper Studio')
     expect(indexHtml).toContain('<noscript>')
     expect(indexHtml).toContain('https://paper.nghqqa.cn/llms.txt')
     expect(llmsTxt).toContain('# Paper Studio')
@@ -139,10 +142,11 @@ describe('产品文案统一（研稿 · Paper Studio）', () => {
     expect(llmsFullTxt).toContain('ai-usage-card@1')
 
     const locs = [...sitemapXml.matchAll(/<loc>(.*?)<\/loc>/g)].map((m) => m[1].trim())
-    expect(locs.length).toBeGreaterThanOrEqual(3)
+    expect(locs).toEqual(['https://paper.nghqqa.cn/'])
     for (const loc of locs) {
       expect(loc.startsWith('https://paper.nghqqa.cn/')).toBe(true)
       expect(loc).not.toContain('#')
+      expect(loc.endsWith('.txt')).toBe(false)
     }
 
     expect(robotsTxt).toContain('User-agent: *')

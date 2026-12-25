@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/logo-mark.svg" />
-    <link rel="apple-touch-icon" href="/logo-mark.svg" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="alternate" type="text/plain" title="LLMs.txt" href="https://paper.nghqqa.cn/llms.txt" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
@@ -147,9 +147,21 @@
         animation: boot-spin 0.9s linear infinite;
       }
       .boot-splash .brand {
+        margin: 0;
         font-size: 15px;
         font-weight: 600;
         letter-spacing: 0.02em;
+      }
+      .boot-sr-summary {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border: 0;
       }
       @keyframes boot-spin {
         to {
@@ -167,7 +179,22 @@
     <div id="root">
       <div class="boot-splash" role="status" aria-label="加载中">
         <div class="ring" aria-hidden="true"></div>
-        <div class="brand">研稿 · Paper Studio</div>
+        <h1 class="brand">研稿 · Paper Studio</h1>
+        <div class="boot-sr-summary">
+          <p>研稿（Paper Studio，Apache-2.0 开源自托管）将原生 LaTeX 多人实时协同（Yjs CRDT）、人工建议模式（Track Changes）、Word 期刊模板与可编辑数学公式、行内 AI Diff 与 7 出版商 AI Card 披露、截图转公式/三线表、文献核验、科研图表、投稿体检与模拟同行评审、审稿回复信及 MCP 开放接入整合在同一个科研论文写作与审阅工作空间中。</p>
+          <ul>
+            <li>LaTeX 多人实时协同（Yjs CRDT）、多色光标、个人独立撤销栈与受限沙箱编译预览</li>
+            <li>人工建议模式（Track Changes）与行内 AI 审改，受保护要素二次确认，绝不静默改写正文</li>
+            <li>多模态截图转公式/三线表与 Excel/Word/网页表格本地零延迟转 booktabs</li>
+            <li>原生 Word（.docx）期刊模板、OMML 公式插件、GB/T 7714/IEEE/ACM 引文重排与 10 类科研图表</li>
+            <li>7 出版商 AI Card JSON 披露、投稿体检、模拟评审、OIDC 单点登录与原生 MCP Server</li>
+          </ul>
+          <nav aria-label="关键文档链接">
+            <a href="https://github.com/nghqqa/paper-studio">GitHub 开源仓库</a>
+            <a href="https://paper.nghqqa.cn/llms.txt">llms.txt</a>
+            <a href="https://paper.nghqqa.cn/llms-full.txt">llms-full.txt</a>
+          </nav>
+        </div>
       </div>
     </div>
     <noscript>
