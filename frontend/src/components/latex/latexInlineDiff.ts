@@ -40,6 +40,7 @@ export interface LocatedInlineDiff {
   from: number
   to: number
   isInsert: boolean
+  isDelete: boolean
   flags: string[]
 }
 
@@ -102,16 +103,19 @@ export function locateInlineDiffs(
   for (const p of proposals) {
     if (p.status !== 'pending') continue
     if (normPath(p.anchor.file) !== target) continue
-    if (!p.suggested_text) continue
+    if (!p.suggested_text && !p.anchor.original_text) continue
     const anchor = proposalToAnchor(p)
     const loc = locateAnchor(docText, anchor)
     if (!loc.ok) continue
     const flags = effectiveProtectionFlags(p, p.suggested_text)
+    const isInsert = isInsertAnchor(anchor) || (loc.start === loc.end && Boolean(p.suggested_text))
+    const isDelete = !isInsert && p.suggested_text === ''
     candidates.push({
       proposal: p,
       from: loc.start,
       to: loc.end,
-      isInsert: isInsertAnchor(anchor) || loc.start === loc.end,
+      isInsert,
+      isDelete,
       flags,
     })
   }
@@ -225,20 +229,26 @@ class InlineDiffWidget extends WidgetType {
     root.setAttribute('aria-label', tr('AI 修改提案行内对比', 'AI proposal inline diff', loc))
     root.addEventListener('click', () => this.callbacks.onFocus?.(id))
 
-    // 1. 建议新增文本区（浅绿底；复用 computeDiff 对差异片段做细粒度高亮）
+    // 1. 建议新增/删除文本区（浅绿底；纯删除显示柔和语义提示条）
     const insBox = document.createElement('div')
-    insBox.className = 'cm-inline-diff-ins-box'
-    insBox.setAttribute('data-testid', `inline-diff-ins-${id}`)
-    if (this.item.isInsert) {
-      insBox.textContent = p.suggested_text
+    if (this.item.isDelete) {
+      insBox.className = 'cm-inline-diff-del-box'
+      insBox.setAttribute('data-testid', `inline-diff-del-hint-${id}`)
+      insBox.textContent = tr('建议删除选中内容', 'Suggested deletion', loc)
     } else {
-      const parts = computeDiff(p.anchor.original_text, p.suggested_text)
-      for (const part of parts) {
-        if (part.type === 'del') continue
-        const span = document.createElement('span')
-        if (part.type === 'add') span.className = 'cm-inline-diff-ins-tok'
-        span.textContent = part.text
-        insBox.appendChild(span)
+      insBox.className = 'cm-inline-diff-ins-box'
+      insBox.setAttribute('data-testid', `inline-diff-ins-${id}`)
+      if (this.item.isInsert) {
+        insBox.textContent = p.suggested_text
+      } else {
+        const parts = computeDiff(p.anchor.original_text, p.suggested_text)
+        for (const part of parts) {
+          if (part.type === 'del') continue
+          const span = document.createElement('span')
+          if (part.type === 'add') span.className = 'cm-inline-diff-ins-tok'
+          span.textContent = part.text
+          insBox.appendChild(span)
+        }
       }
     }
     root.appendChild(insBox)
@@ -248,9 +258,21 @@ class InlineDiffWidget extends WidgetType {
     bar.className = 'cm-inline-diff-bar'
     bar.setAttribute('data-testid', `inline-diff-bar-${id}`)
 
+    const isHuman = p.origin === 'human'
+    const isMcp = p.origin === 'mcp'
     const tag = document.createElement('span')
-    tag.className = 'cm-inline-diff-tag'
-    tag.textContent = proposalActionLabel(p.action, loc)
+    tag.className = `cm-inline-diff-tag${isHuman ? ' is-human' : ''}`
+    if (isHuman) {
+      tag.textContent = tr(
+        `人工建议${p.created_by ? ` · ${p.created_by}` : ''}`,
+        `Suggested${p.created_by ? ` · ${p.created_by}` : ''}`,
+        loc,
+      )
+    } else if (isMcp) {
+      tag.textContent = `MCP · ${proposalActionLabel(p.action, loc)}`
+    } else {
+      tag.textContent = proposalActionLabel(p.action, loc)
+    }
     bar.appendChild(tag)
 
     if (hasFlags) {

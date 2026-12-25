@@ -311,6 +311,7 @@ async def _call_tool(request: Request, user, name: str, args: dict[str, Any]) ->
         prop = pp.Proposal(
             proposal_id=pp.new_id(),
             mode=mode,  # type: ignore[arg-type]
+            origin="mcp",
             action=action,  # type: ignore[arg-type]
             instruction=instr or None,
             anchor=pp.Anchor(

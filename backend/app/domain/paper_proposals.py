@@ -37,6 +37,7 @@ DIR = os.path.join(".studio", "paper-proposals")
 PID_RE = re.compile(r"^pp_[0-9a-f]{12}$")
 
 ProposalStatus = Literal["generating", "pending", "applied", "rejected", "stale", "failed", "undone", "empty"]
+ProposalOrigin = Literal["ai", "human", "mcp"]
 Action = Literal[
     "polish",
     "academic",
@@ -143,6 +144,7 @@ class Proposal(BaseModel):
     proposal_id: str
     project_id: str | None = None
     mode: Literal["latex", "word"]
+    origin: ProposalOrigin = "ai"
     action: Action
     instruction: str | None = None
     anchor: Anchor
@@ -595,7 +597,8 @@ def build_disclosure(
             detail=template,
         )
 
-    props = load(project_dir, pid)
+    # AI 披露台账严格排除人工协作者建议（origin == 'human'），防止导师/协作者审改被误计为 AI 生成
+    props = [p for p in load(project_dir, pid) if p.origin != "human"]
     by_status: dict[str, int] = {}
     total_by_action: dict[str, int] = {}
     for p in props:

@@ -205,6 +205,26 @@ export class SaveBuildController {
     this.emit()
   }
 
+  /** 协同态落盘/重同步后对齐控制器内存快照（仅同文件生效，不覆盖其他文件状态）。 */
+  syncCleanSnapshot(path: string, content: string, sha: string) {
+    if (this.path !== path) return
+    this.cancelIdle?.()
+    this.cancelIdle = null
+    this.content = content
+    this.savedSha = sha
+    this.dirty = false
+    this.conflict = false
+    this.error = null
+    this.emit()
+  }
+
+  /** 断连降级回 HTTP 保存时仅刷新基准 SHA（保留本地未同步内容为 dirty，防止假 409）。 */
+  syncBaseSha(path: string, sha: string) {
+    if (this.path !== path || !sha) return
+    this.savedSha = sha
+    this.emit()
+  }
+
   /** 编辑器文档变化（每次按键/粘贴）。 */
   edit(content: string) {
     if (!this.path) return

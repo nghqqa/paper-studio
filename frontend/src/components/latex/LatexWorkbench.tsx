@@ -1,15 +1,23 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { SplitPane } from '@/components/shell/SplitPane'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useProjectPresence } from '@/hooks/useProjectPresence'
+import { latexApi } from '@/lib/api/latex'
 import { clearProjectQuery, readHashProjectQuery } from '@/lib/hash'
 import { useI18n } from '@/lib/i18n'
-import type { PaperProposal, ProposalAction } from '@/lib/api/paperProposals'
+import {
+  type CreateHumanProposalInput,
+  paperProposalApi,
+  type PaperProposal,
+  type ProposalAction,
+} from '@/lib/api/paperProposals'
 import { useStudio } from '@/store'
 import { CrossFileSearch } from './CrossFileSearch'
 import { LatexConflictDialog } from './LatexConflictDialog'
 import type { InlineStreamingPreview } from './latexInlineDiff'
 import { LatexQuickOpenDialog } from './LatexQuickOpenDialog'
+import type { SuggestionDraft } from './latexTrackChanges'
+import { useLatexCollab } from './hooks/useLatexCollab'
 import { useLatexEditorState } from './hooks/useLatexEditorState'
 import { useLatexFileOps } from './hooks/useLatexFileOps'
 import { useLatexProposalsSync } from './hooks/useLatexProposalsSync'
@@ -41,7 +49,8 @@ export function LatexWorkbench({ pid }: { pid: string }) {
   const { tr } = useI18n()
   const project = useStudio((s) => s.project)
   const authStatus = useStudio((s) => s.authStatus)
-  const userEmail = useStudio((s) => s.user?.email ?? null)
+  const user = useStudio((s) => s.user)
+  const userEmail = user?.email ?? null
   const openCollabCenter = useStudio((s) => s.openCollabCenter)
   const role = useStudio((s) => s.project?.role) as
     | 'owner'
@@ -52,6 +61,26 @@ export function LatexWorkbench({ pid }: { pid: string }) {
     | null
     | undefined
   const canEdit = role == null || role === 'owner' || role === 'editor' || role === 'agent'
+  const isReviewer = role === 'reviewer'
+  const [suggestMode, setSuggestMode] = useState(false)
+  const trackChanges = isReviewer || (canEdit && suggestMode)
+  const [suggestionDraft, setSuggestionDraft] = useState<SuggestionDraft | null>(null)
+  const [suggestionDraftBusy, setSuggestionDraftBusy] = useState(false)
+  const [collabEnabled, setCollabEnabled] = useState(true)
+  useEffect(() => {
+    let cancelled = false
+    fetch(`/api/projects/${encodeURIComponent(pid)}/latex/collab/status`, { credentials: 'include' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { enabled?: boolean } | null) => {
+        if (!cancelled && d && typeof d.enabled === 'boolean') setCollabEnabled(d.enabled)
+      })
+      .catch(() => {
+        if (!cancelled) setCollabEnabled(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [pid])
   const main = project?.settings?.latex?.main ?? 'main.tex'
   const engine = project?.settings?.latex?.engine ?? 'pdflatex'
   const title = project?.title ?? pid
@@ -102,6 +131,125 @@ export function LatexWorkbench({ pid }: { pid: string }) {
     userScope,
     onFileLoaded: (rel, content) => wordExportRef.current?.(rel, content),
   })
+  const collab = useLatexCollab({
+    pid,
+    active: session.active,
+    enabled: collabEnabled,
+    fileLoading: session.fileLoading,
+    canWrite: canEdit,
+    userName: user?.display_name || userEmail || tr('本机作者', 'Local Author'),
+    userColor: (user as { avatar_color?: string } | null)?.avatar_color ?? null,
+    initialContent: session.ctrl.getContent(),
+    reloadTick: session.reloadTick,
+  })
+  const refreshProposalsRef = useRefPlaceholder<(() => void) | null>(null)
+  const handleHumanSuggestion = useCallback(
+    async (payload: CreateHumanProposalInput): Promise<boolean> => {
+      try {
+        const baseSha = session.snap?.savedSha ?? ''
+        await paperProposalApi.createHuman(pid, { ...payload, base_sha: baseSha })
+        refreshProposalsRef.current?.()
+        useStudio.getState().toast(
+          tr('已生成人工修订建议，可在行内对比中审阅', 'Human suggestion recorded for inline review'),
+          'info',
+        )
+        return true
+      } catch {
+        useStudio.getState().toast(
+          tr('提交人工建议失败，请稍后重试', 'Failed to submit human suggestion'),
+          'error',
+        )
+        return false
+      }
+    },
+    [pid, session.snap?.savedSha, tr],
+  )
+  const prevCollabStatusRef = useRef(collab.status)
+  useEffect(() => {
+    const prev = prevCollabStatusRef.current
+    prevCollabStatusRef.current = collab.status
+    const activeFile = session.active
+    if (!activeFile) return
+    // 断连降级回 HTTP 乐观锁时静默刷新最新 SHA，防止后续编辑触发假 409
+    if (prev === 'connected' && collab.status === 'fallback') {
+      void latexApi
+        .read(pid, activeFile)
+        .then((read) => {
+          if (session.ctrl.getPath() !== activeFile) return
+          const curText = editorViewTextRef.current?.() ?? session.ctrl.getContent()
+          if (curText === read.content) {
+            session.ctrl.syncCleanSnapshot(activeFile, read.content, read.sha)
+          } else {
+            session.ctrl.syncBaseSha(activeFile, read.sha)
+          }
+        })
+        .catch(() => {
+          /* 静默保留本地状态 */
+        })
+    }
+  }, [collab.status, pid, session.active, session.ctrl])
+  const editorViewTextRef = useRefPlaceholder<(() => string | null) | null>(null)
+  const flushCollabNow = useCallback(async (): Promise<boolean> => {
+    const activeFile = session.active
+    if (!collab.isLive || !activeFile) return true
+    try {
+      const res = await latexApi.collabFlush(pid, activeFile)
+      const curText = editorViewTextRef.current?.() ?? collab.session?.ytext.toString() ?? session.ctrl.getContent()
+      if (res.sha) session.ctrl.syncCleanSnapshot(activeFile, curText, res.sha)
+      return true
+    } catch {
+      return false
+    }
+  }, [collab.isLive, collab.session, pid, session.active, session.ctrl])
+  const handleCollabDocAligned = useCallback(
+    (alignedText: string) => {
+      const activeFile = session.active
+      if (!activeFile) return
+      const sha = session.snap?.savedSha ?? ''
+      if (sha) {
+        session.ctrl.syncCleanSnapshot(activeFile, alignedText, sha)
+      }
+      void latexApi
+        .read(pid, activeFile)
+        .then((read) => {
+          if (session.ctrl.getPath() !== activeFile) return
+          const curText = editorViewTextRef.current?.() ?? alignedText
+          if (curText === read.content) {
+            session.ctrl.syncCleanSnapshot(activeFile, read.content, read.sha)
+          } else {
+            session.ctrl.syncBaseSha(activeFile, read.sha)
+          }
+        })
+        .catch(() => {
+          /* ignore */
+        })
+    },
+    [pid, session.active, session.ctrl, session.snap?.savedSha],
+  )
+  const submitSuggestionDraft = useCallback(
+    async (suggestedText: string, rationale: string) => {
+      if (!suggestionDraft) return
+      setSuggestionDraftBusy(true)
+      const ok = await handleHumanSuggestion({
+        mode: 'latex',
+        file: suggestionDraft.file,
+        base_sha: session.snap?.savedSha ?? '',
+        original_text: suggestionDraft.originalText,
+        suggested_text: suggestedText,
+        offset: suggestionDraft.from,
+        context_before: suggestionDraft.contextBefore,
+        context_after: suggestionDraft.contextAfter,
+        insert: suggestionDraft.originalText.length === 0 && suggestedText.length > 0,
+        ...(rationale ? { rationale } : {}),
+      })
+      setSuggestionDraftBusy(false)
+      if (ok) setSuggestionDraft(null)
+    },
+    [handleHumanSuggestion, session.snap?.savedSha, suggestionDraft],
+  )
+  useEffect(() => {
+    setSuggestionDraft(null)
+  }, [session.active, trackChanges])
   const word = useLatexWordExport({ pid, ctrl: session.ctrl })
   wordExportRef.current = word.autoDetectThesis
 
@@ -160,7 +308,27 @@ export function LatexWorkbench({ pid }: { pid: string }) {
     onSlashCite: () => setSideTab('library'),
     onSlashTable: () => setTableOpenSignal((n) => n + 1),
     onSlashFix: () => inlineOpsRef.current?.fixLatest(),
+    collabExtension: collab.extension,
+    collabSession: collab.session,
+    collabLive: collab.isLive,
+    onCollabDocAligned: handleCollabDocAligned,
+    trackChanges,
+    onHumanSuggestion: (payload) => void handleHumanSuggestion(payload),
+    onOpenSuggestionDraft: (draft) => setSuggestionDraft(draft),
   })
+  editorViewTextRef.current = () => editor.viewRef.current?.state.doc.toString() ?? null
+
+  useEffect(() => {
+    const onSaveKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && collab.isLive && session.active && canEdit) {
+        e.preventDefault()
+        e.stopPropagation()
+        void flushCollabNow()
+      }
+    }
+    window.addEventListener('keydown', onSaveKey, true)
+    return () => window.removeEventListener('keydown', onSaveKey, true)
+  }, [canEdit, collab.isLive, flushCollabNow, session.active])
 
   const dirty = session.snap?.dirty ?? false
   const savedSha = session.snap?.savedSha ?? null
@@ -203,6 +371,9 @@ export function LatexWorkbench({ pid }: { pid: string }) {
   })
 
   const handleLeaveDashboard = async () => {
+    if (collab.isLive && canEdit) {
+      await flushCollabNow()
+    }
     if (!session.ctrl.isDirty() || !canEdit) {
       window.location.assign('#/')
       return
@@ -243,6 +414,9 @@ export function LatexWorkbench({ pid }: { pid: string }) {
     verifyFix: canEdit ? review.verifyProposalFix : undefined,
     onOpenFile: session.openFile,
   })
+  refreshProposalsRef.current = () => {
+    void proposalsSync.refreshProposals(true)
+  }
   useEffect(() => {
     setInlineSnapshot({
       proposals: proposalsSync.proposals,
@@ -323,8 +497,14 @@ export function LatexWorkbench({ pid }: { pid: string }) {
         onShare={() => openCollabCenter('members')}
         onToggleSideTab={(tab) => setSideTab((v) => (v === tab ? null : tab))}
         onToggleAutoBuild={session.toggleAutoBuild}
-        onSaveNow={() => session.ctrl.saveNow()}
-        onBuildNow={() => session.ctrl.buildNow()}
+        onSaveNow={() => {
+          if (collab.isLive) void flushCollabNow()
+          else void session.ctrl.saveNow()
+        }}
+        onBuildNow={() => {
+          if (collab.isLive) void flushCollabNow().then(() => session.ctrl.buildNow())
+          else session.ctrl.buildNow()
+        }}
         onCancelBuild={() => session.ctrl.cancelBuild()}
         onToggleSettings={() => session.setSettingsOpen((v) => !v)}
         onApplySettings={session.applyBuildSettings}
@@ -332,6 +512,11 @@ export function LatexWorkbench({ pid }: { pid: string }) {
         onLeaveDashboard={handleLeaveDashboard}
         peers={presence.peers}
         selfClientId={presence.clientId}
+        collabStatus={collab.status}
+        collabPeerCount={collab.peerCount}
+        trackChanges={trackChanges}
+        trackChangesLocked={isReviewer}
+        onToggleTrackChanges={canEdit || isReviewer ? () => setSuggestMode((v) => !v) : undefined}
       />
 
       <LatexStatusBanners
@@ -418,8 +603,18 @@ export function LatexWorkbench({ pid }: { pid: string }) {
                 viewRef={editor.viewRef}
                 mathPreview={editor.mathPreview}
                 tableOpenSignal={tableOpenSignal}
-                onSwitchTab={session.switchFile}
+                onSwitchTab={(rel) => {
+                  if (collab.isLive && canEdit && rel !== session.active) {
+                    void flushCollabNow().then(() => session.switchFile(rel))
+                    return
+                  }
+                  session.switchFile(rel)
+                }}
                 onCloseTab={session.closeTab}
+                suggestionDraft={suggestionDraft}
+                suggestionDraftBusy={suggestionDraftBusy}
+                onSubmitSuggestionDraft={(t, r) => void submitSuggestionDraft(t, r)}
+                onCancelSuggestionDraft={() => setSuggestionDraft(null)}
                 onOpenQuickSwitch={() => setQuickOpen(true)}
                 onOpenCrossFileSearch={() => setSearchSignal((t) => t + 1)}
                 onToggleSymbols={() => setSymbolsOpen((v) => !v)}

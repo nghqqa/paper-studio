@@ -11,10 +11,12 @@ import { type ConvertedTableResult, detectClipboardTable, detectMissingLatexPack
 import { cn } from '@/lib/utils'
 import { useStudio } from '@/store'
 import type { MathPreview } from '../editorEnhancements'
+import type { SuggestionDraft } from '../latexTrackChanges'
 import { PasteImageDialog, type PasteImageMode } from '../PasteImageDialog'
 import { SymbolPanel } from '../SymbolPanel'
 import { TableGeneratorDialog } from '../TableGeneratorDialog'
 import { CodeMirrorHost } from './CodeMirrorHost'
+import { TrackChangesDraftBar } from './TrackChangesDraftBar'
 
 function readSysDark(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
@@ -82,6 +84,10 @@ export function LatexEditorPane({
   onInsertSymbol,
   onUploadedFile,
   onLocateInPdf,
+  suggestionDraft = null,
+  suggestionDraftBusy = false,
+  onSubmitSuggestionDraft,
+  onCancelSuggestionDraft,
 }: {
   pid: string
   active: string | null
@@ -113,6 +119,10 @@ export function LatexEditorPane({
   onInsertSymbol: (text: string) => void
   onUploadedFile: () => void
   onLocateInPdf: () => void
+  suggestionDraft?: SuggestionDraft | null
+  suggestionDraftBusy?: boolean
+  onSubmitSuggestionDraft?: (suggestedText: string, rationale: string) => void
+  onCancelSuggestionDraft?: () => void
 }) {
   const { tr } = useI18n()
   const [tableOpen, setTableOpen] = useState(false)
@@ -519,6 +529,14 @@ export function LatexEditorPane({
             </div>
           )}
         </div>
+      )}
+      {suggestionDraft && onSubmitSuggestionDraft && onCancelSuggestionDraft && (
+        <TrackChangesDraftBar
+          draft={suggestionDraft}
+          busy={suggestionDraftBusy}
+          onSubmit={onSubmitSuggestionDraft}
+          onCancel={onCancelSuggestionDraft}
+        />
       )}
       <div
         className={cn('min-h-0 flex-1', editorDark ? 'latex-editor-dark' : 'latex-editor-light', fileLoading && 'opacity-70')}

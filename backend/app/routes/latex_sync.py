@@ -167,10 +167,15 @@ async def git_pull_route(pid: str, request: Request, body: GitPullIn | None = No
     project = store.get(pid)
     latex_build._require_latex_project(store, pid)
     try:
-        return await asyncio.to_thread(latex_git.pull, project, bool(body.force) if body else False)
+        res = await asyncio.to_thread(latex_git.pull, project, bool(body.force) if body else False)
     except projects_domain.ProjectError as e:
         kind = "conflict" if e.status == 409 else "content"
         raise HTTPException(e.status, {"kind": kind, "message": str(e)})
+    if res.get("changed"):
+        from app.domain import latex_collab
+
+        latex_collab.notify_project_external_write(project)
+    return res
 
 
 @demo_router.post("/api/projects/latex/import-docx/upload")

@@ -277,6 +277,11 @@ def save_source_file_checked(project, rel: str, content: str, base: str | None =
             if base != cur_sha:
                 raise StaleSourceError(cur_sha)
         atomic.write_text(p, content, newline="")
+    pid = getattr(project, "id", None)
+    if pid:
+        from app.domain import latex_collab
+
+        latex_collab.notify_external_write(pid, rel, content)
     return hashlib.sha256(content.encode()).hexdigest()
 
 

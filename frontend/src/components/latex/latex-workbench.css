@@ -210,6 +210,13 @@
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: 12px;
 }
+.latex-workspace .cm-inline-diff-del-box {
+  padding: 5px 10px;
+  background: var(--danger-bg);
+  color: var(--danger-fg);
+  font-size: 12px;
+  font-style: italic;
+}
 .latex-workspace .cm-inline-diff-ins-tok {
   background: color-mix(in oklch, var(--ok-dot) 22%, var(--ok-bg));
   border-radius: 2px;
@@ -426,6 +433,51 @@
 }
 .cm-sel-toolbar-input:focus {
   border-color: var(--primary);
+}
+
+/* Phase 2D: Yjs 多人协同光标与悬浮姓名气泡（y-codemirror.next） */
+.latex-workspace .cm-ySelectionCaret {
+  position: relative;
+  border-left: 2px solid;
+  border-right: none;
+  margin-left: -1px;
+  margin-right: -1px;
+  box-sizing: border-box;
+  display: inline;
+}
+.latex-workspace .cm-ySelectionCaretDot {
+  border-radius: 50%;
+  position: absolute;
+  width: 0.45em;
+  height: 0.45em;
+  top: -0.22em;
+  left: -0.28em;
+  background-color: inherit;
+  transition: opacity 0.25s ease-in-out;
+  box-sizing: border-box;
+}
+.latex-workspace .cm-ySelectionInfo {
+  position: absolute;
+  top: -1.35em;
+  left: -1px;
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 600;
+  line-height: 1.2;
+  font-family: var(--font-sans, inherit);
+  user-select: none;
+  color: #ffffff;
+  padding: 1px 5px;
+  border-radius: 4px 4px 4px 0;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 20;
+  box-shadow: var(--sh-sm);
+}
+.latex-workspace .cm-inline-diff-tag.is-human {
+  background: var(--info-bg);
+  border-color: var(--info-dot, var(--primary));
+  color: var(--info-fg);
 }
 
 @media (max-width: 1200px) {

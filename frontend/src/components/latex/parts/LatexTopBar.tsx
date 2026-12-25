@@ -3,6 +3,8 @@ import {
   BookOpen,
   Eye,
   EyeOff,
+  FilePenLine,
+  Lock,
   MessageSquarePlus,
   Play,
   RefreshCw,
@@ -20,6 +22,7 @@ import { Button } from '@/components/ui/button'
 import type { LatexFileInfo } from '@/lib/api/latex'
 import type { PresencePeer } from '@/lib/api/presence'
 import { brandName, useI18n } from '@/lib/i18n'
+import type { CollabStatus } from '../latexCollabClient'
 
 export type LatexSideTab = 'comments' | 'library' | 'proposals' | 'rebuttal' | null
 
@@ -51,6 +54,11 @@ export function LatexTopBar({
   onLeaveDashboard,
   peers = [],
   selfClientId,
+  collabStatus,
+  collabPeerCount = 1,
+  trackChanges = false,
+  trackChangesLocked = false,
+  onToggleTrackChanges,
 }: {
   title: string
   engine: string
@@ -79,8 +87,27 @@ export function LatexTopBar({
   onLeaveDashboard?: () => void | Promise<void>
   peers?: PresencePeer[]
   selfClientId?: string
+  collabStatus?: CollabStatus
+  collabPeerCount?: number
+  trackChanges?: boolean
+  trackChangesLocked?: boolean
+  onToggleTrackChanges?: () => void
 }) {
   const { tr, locale } = useI18n()
+  const statusDotClass =
+    collabStatus === 'connected'
+      ? 'bg-ok-dot'
+      : collabStatus === 'reconnecting' || collabStatus === 'connecting'
+        ? 'bg-warn-dot'
+        : 'bg-fg-subtle'
+  const statusLabel =
+    collabStatus === 'connected'
+      ? tr(`实时协同中 · ${collabPeerCount} 人`, `Live · ${collabPeerCount}`)
+      : collabStatus === 'reconnecting'
+        ? tr('断线重连中，已暂存本地草稿', 'Reconnecting (draft saved locally)')
+        : collabStatus === 'connecting'
+          ? tr('正在连接协同…', 'Connecting…')
+          : tr('离线降级保存模式', 'Offline fallback save')
   return (
     <header className="flex min-h-14 w-full min-w-0 shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-line px-3 py-2" data-testid="latex-topbar">
       <div className="flex min-w-0 max-w-full flex-1 items-center gap-2 lg:flex-initial">
@@ -115,6 +142,41 @@ export function LatexTopBar({
           className="latex-topbar-secondary flex min-w-0 max-w-full items-center gap-1 overflow-x-auto lg:flex-wrap lg:overflow-visible lg:gap-2"
         >
           <PresenceAvatars peers={peers} selfClientId={selfClientId} />
+          {collabStatus && (
+            <span
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border bg-app px-2 py-0.5 text-2xs font-medium text-fg-muted"
+              data-testid="latex-collab-status"
+              data-status={collabStatus}
+              title={statusLabel}
+            >
+              <span aria-hidden className={`size-1.5 rounded-full ${statusDotClass}`} />
+              <span className="whitespace-nowrap">{statusLabel}</span>
+            </span>
+          )}
+          {onToggleTrackChanges && (
+            <Button
+              variant={trackChanges ? 'secondary' : 'ghost'}
+              size="sm"
+              disabled={trackChangesLocked}
+              onClick={onToggleTrackChanges}
+              aria-pressed={trackChanges}
+              data-testid="latex-track-changes-toggle"
+              title={
+                trackChangesLocked
+                  ? tr('审阅者角色已锁定在建议模式，修改将以人工建议提交审阅', 'Reviewer role is locked to Suggesting mode; edits submit as human suggestions')
+                  : trackChanges
+                    ? tr('建议模式已开启：输入将生成待采纳人工建议（不直接改写正文）', 'Suggesting mode ON: edits become proposals for review')
+                    : tr('编辑模式：点击切换至建议模式（Track Changes）', 'Editing mode: click to switch to Suggesting mode (Track Changes)')
+              }
+            >
+              {trackChangesLocked ? (
+                <Lock aria-hidden className="size-3.5" />
+              ) : (
+                <FilePenLine aria-hidden className="size-3.5" />
+              )}
+              {trackChanges ? tr('建议模式', 'Suggesting') : tr('编辑模式', 'Editing')}
+            </Button>
+          )}
           {onOpenFigures && (
             <Button
               variant="ghost"

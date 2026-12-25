@@ -248,6 +248,9 @@ async def delete_project(request: Request, pid: str, user: auth.CurrentUser):
     title = project.title
     pdir = project.dir
     if project.settings.get("source_format") == "latex":
+        from app.domain import latex_collab
+
+        await latex_collab.evict_project_rooms(pid, reason="project_deleted")
         try:
             await asyncio.to_thread(latex_build.cancel_build, store, pid)
         except (ProjectError, HTTPException):

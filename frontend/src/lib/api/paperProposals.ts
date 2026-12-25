@@ -5,6 +5,7 @@ import { postSse, req, type SseOptions } from './net'
 
 /** empty：模型没给正文但给了说明（如提示补充写作指令）——中性终态，不算失败、不可再流转 */
 export type ProposalStatus = 'generating' | 'pending' | 'applied' | 'rejected' | 'stale' | 'failed' | 'undone' | 'empty'
+export type ProposalOrigin = 'ai' | 'human' | 'mcp'
 export type ProposalAction =
   | 'polish'
   | 'academic'
@@ -53,6 +54,7 @@ export interface PaperProposal {
   proposal_id: string
   project_id?: string | null
   mode: 'latex' | 'word'
+  origin?: ProposalOrigin
   action: ProposalAction
   instruction: string | null
   anchor: ProposalAnchor
@@ -209,7 +211,25 @@ export interface GenerateProposalInput {
   cite_keys?: string[]
 }
 
+export interface CreateHumanProposalInput {
+  mode: 'latex' | 'word'
+  file: string
+  base_sha: string
+  original_text: string
+  suggested_text: string
+  offset?: number
+  context_before?: string
+  context_after?: string
+  rationale?: string
+  insert?: boolean
+}
+
 export const paperProposalApi = {
+  createHuman: (pid: string, body: CreateHumanProposalInput) =>
+    req<{ proposal: PaperProposal }>(`/api/projects/${encodeURIComponent(pid)}/paper-proposals/human`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   generate: (pid: string, body: GenerateProposalInput) =>
     req<{ proposal: PaperProposal }>(`/api/projects/${encodeURIComponent(pid)}/paper-proposals/generate`, {
       method: 'POST',

@@ -113,11 +113,19 @@ export function ProposalCard({
             {headerTitle}
           </span>
           <span className="mt-0.5 flex flex-wrap items-center gap-1 text-2xs text-fg-muted">
-            <span className="rounded bg-sunken px-1 font-medium text-fg">{proposalActionLabel(p.action, locale)}</span>
+            {p.origin === 'human' ? (
+              <span className="rounded bg-info-bg px-1 font-medium text-info-fg" data-testid={`proposal-origin-human-${p.proposal_id}`}>
+                {tr('人工建议', 'Human')}
+              </span>
+            ) : p.origin === 'mcp' ? (
+              <span className="rounded bg-sunken px-1 font-medium text-fg">MCP</span>
+            ) : (
+              <span className="rounded bg-sunken px-1 font-medium text-fg">{proposalActionLabel(p.action, locale)}</span>
+            )}
             {p.parent_proposal_id && (
               <span className="rounded bg-primary-soft px-1 text-primary">{tr('微调迭代', 'Refined')}</span>
             )}
-            <span>· {p.model || '—'}</span>
+            <span>· {p.origin === 'human' ? (p.created_by || tr('协作者', 'Collaborator')) : (p.model || '—')}</span>
             <span className={isOtherFile ? 'rounded bg-warning-soft px-1 text-warning-foreground' : undefined}>
               · {p.anchor.file}
               {isOtherFile ? tr('（非当前文件）', ' (other file)') : ''}

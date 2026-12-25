@@ -117,6 +117,13 @@ async def upload_source_file(
     project = store.get(pid)
     data = await read_bounded(file, "content", latex_files.UPLOAD_MAX_BYTES)
     saved = await asyncio.to_thread(latex_files.upload_file, project, rel, data, overwrite)
+    if overwrite:
+        from app.domain import latex_collab
+
+        ext = os.path.splitext(saved)[1].lower()
+        if ext in latex_build.LATEX_TEXT_EXTS:
+            text = data.decode("utf-8", errors="ignore")
+            await latex_collab.notify_external_write_async(pid, saved, text)
     await asyncio.to_thread(
         latex_history.commit, project.dir, f"upload {saved}", user.email if user is not None else None, True
     )
@@ -135,6 +142,9 @@ async def upload_zip_merge(
     payload = await read_bounded(file, "content", config.IMPORT_MAX_UPLOAD_MB * 1024 * 1024)
     result = await asyncio.to_thread(latex_files.merge_zip, project, payload)
     if result["added"]:
+        from app.domain import latex_collab
+
+        latex_collab.notify_project_external_write(project)
         await asyncio.to_thread(
             latex_history.commit,
             project.dir,
@@ -218,7 +228,11 @@ async def rename_file_route(
 ):
     store = request.app.state.store
     project = store.get(pid)
+    from app.domain import latex_collab
+
+    await latex_collab.evict_room(pid, rel, reason="file_renamed")
     new_rel = await asyncio.to_thread(latex_files.rename_file, project, rel, body.new_path)
+    await latex_collab.evict_room(pid, new_rel, reason="file_renamed")
     cfg = project.settings.get("latex") or {}
     if cfg.get("main") == rel:
         await asyncio.to_thread(store.update_settings, pid, {"latex": {"main": new_rel}})
@@ -243,6 +257,9 @@ async def delete_file_route(pid: str, rel: str, request: Request, user: auth.Cur
             409,
             {"kind": "content", "message": "该文件是编译主文件——请先在「编译设置」中更换主文件，再删除"},
         )
+    from app.domain import latex_collab
+
+    await latex_collab.evict_room(pid, rel, reason="file_deleted")
     await asyncio.to_thread(latex_files.delete_file, project, rel)
     await asyncio.to_thread(
         latex_history.commit, project.dir, f"delete {rel}", user.email if user is not None else None, True
@@ -285,6 +302,9 @@ async def cancel_build(pid: str, request: Request, user: auth.CurrentUser):
 async def build(pid: str, body: BuildIn, request: Request, user: auth.CurrentUser):
     store = request.app.state.store
     store.get(pid)
+    from app.domain import latex_collab
+
+    await latex_collab.flush_project_rooms(pid)
     try:
         return await asyncio.to_thread(latex_build.run_build, store, pid, body.engine)
     except ProjectError as e:

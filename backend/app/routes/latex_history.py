@@ -63,6 +63,9 @@ async def restore_version(pid: str, sha: str, request: Request, user: CurrentUse
         result = await asyncio.to_thread(latex_history.restore, project.dir, sha, email)
     except history.HistoryError as e:
         _raise(e)
+    from app.domain import latex_collab
+
+    latex_collab.notify_project_external_write(project)
     return {"ok": True, **result}
 
 

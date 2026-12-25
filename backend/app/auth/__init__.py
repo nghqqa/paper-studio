@@ -15,6 +15,7 @@ import os
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, Request
+from starlette.requests import HTTPConnection
 
 from app import config
 from app.errors import error_detail
@@ -34,6 +35,8 @@ ROUTE_ROLE = {
     "/api/projects/{pid}/word/export-revision-kit": "viewer",
     "/api/projects/{pid}/latex/build": "viewer",  # 编译只写 .studio/latex-builds，不改源码
     "/api/projects/{pid}/latex/builds/cancel": "viewer",  # 允许能发起编译的角色中止当前编译
+    "/api/projects/{pid}/latex/collab/status": "viewer",
+    "/api/projects/{pid}/latex/collab/flush": "viewer",
     "GET /api/projects/{pid}/latex/diffs": "viewer",
     "POST /api/projects/{pid}/latex/diffs": "editor",
     "/api/projects/{pid}/latex/vision-to-latex": "editor",
@@ -80,6 +83,7 @@ ROUTE_ROLE = {
     "/api/projects/{pid}/library/entries/{rid}/confirm": "editor",
     # 论文 AI 修改提案
     "/api/projects/{pid}/paper-proposals": "viewer",
+    "/api/projects/{pid}/paper-proposals/human": "reviewer",
     "/api/projects/{pid}/paper-proposals/generate": "editor",
     "/api/projects/{pid}/paper-proposals/generate/stream": "editor",
     "/api/projects/{pid}/paper-proposals/disclosure": "viewer",
@@ -268,19 +272,20 @@ async def visible_pids(user, pids: list[str]) -> list[str]:
     return [p for p in pids if p in mine]
 
 
-async def current_user(request: Request):
+async def current_user(request: HTTPConnection):
     """off ⇒ None；on ⇒ User | None。所有需要"谁在操作"的代码只依赖这一处。"""
-    if not config.AUTH_ON:
+    if not config.AUTH_ON or request.scope.get("type") != "http":
         return None
-    return await _resolve_user(request)
+    return await _resolve_user(request)  # type: ignore[arg-type]
 
 
 CurrentUser = Annotated[object | None, Depends(current_user)]
 
 
-async def project_access(request: Request, user: CurrentUser) -> None:
-    """全局依赖（main.py `FastAPI(dependencies=[Depends(project_access)])`）。只在 on 且路径含 pid 时校验。"""
-    if not config.AUTH_ON:
+async def project_access(request: HTTPConnection, user: CurrentUser) -> None:
+    """全局依赖（main.py `FastAPI(dependencies=[Depends(project_access)])`）。只在 on 且 HTTP 路径含 pid 时校验。
+    WebSocket 路由自行调用 `_resolve_user` 与 `check_access` 做握手鉴权。"""
+    if not config.AUTH_ON or request.scope.get("type") != "http":
         return
     # DS 回拉/回调端点（/api/office/*）：purpose-bound cap JWT 自认证（word_editor.py 注释
     # 「these endpoints authenticate DS with purpose-bound capabilities, never cookies」），

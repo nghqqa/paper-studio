@@ -404,6 +404,77 @@ async def generate_stream(pid: str, body: GenerateIn, request: Request, user: au
     )
 
 
+class HumanProposalIn(BaseModel):
+    """人工协作者「建议模式（Track Changes）」提交的结构化修订提案（origin='human'）。"""
+
+    mode: str = Field(default="latex")
+    file: str = Field(min_length=1, max_length=400)
+    base_sha: str = Field(default="", max_length=64)
+    original_text: str = Field(default="", max_length=MAX_ORIGINAL)
+    suggested_text: str = Field(default="", max_length=MAX_ORIGINAL + 2000)
+    offset: int | None = Field(default=None, ge=0)
+    context_before: str = Field(default="", max_length=MAX_CONTEXT)
+    context_after: str = Field(default="", max_length=MAX_CONTEXT)
+    rationale: str = Field(default="", max_length=600)
+    insert: bool = False
+
+
+@router.post("/paper-proposals/human", status_code=201)
+async def create_human_proposal(pid: str, body: HumanProposalIn, request: Request, user: auth.CurrentUser = None):
+    """创建人工协作者修订建议（reviewer / editor / owner 均可提交；AI 披露台账严格排除 origin='human'）。"""
+    if config.AUTH_ON and user is None:
+        raise auth.login_required()
+    if body.mode not in ("latex", "word"):
+        raise kind_error("validation", f"不支持的模式：{body.mode}", detail=body.mode)
+    if not body.original_text and not body.suggested_text:
+        raise kind_error("validation", "建议内容与原文不能同时为空")
+    project = request.app.state.store.get(pid)
+    await auth.check_comment_allowed(pid, user, request=request)
+    canon_file = body.file
+    if body.mode == "latex":
+        from app.domain import latex_collab
+
+        try:
+            canon_file, _abs_path = latex_collab.canonicalize_rel(project, body.file)
+        except ProjectError as exc:
+            raise HTTPException(
+                exc.status, error_detail("validation", str(exc), detail="file")
+            ) from None
+    who = (
+        (getattr(user, "display_name", None) or getattr(user, "email", None))
+        if user is not None
+        else None
+    ) or "协作者"
+    insert_mode = bool(body.insert or (body.original_text == "" and body.suggested_text != ""))
+    flags = pp.analyze_changes(body.original_text, body.suggested_text)
+    prop = pp.Proposal(
+        proposal_id=pp.new_id(),
+        project_id=pid,
+        mode=body.mode,  # type: ignore[arg-type]
+        origin="human",
+        action="custom",
+        instruction="人工建议修订",
+        anchor=pp.Anchor(
+            file=canon_file,
+            base_sha=body.base_sha,
+            offset=body.offset,
+            original_text=body.original_text,
+            context_before=body.context_before,
+            context_after=body.context_after,
+            insert=insert_mode,
+        ),
+        suggested_text=body.suggested_text,
+        rationale=body.rationale.strip() or f"{who} 的修订建议",
+        model="human",
+        created_by=who,
+        status="pending",
+        protection_flags=flags,
+        updated_at=time.time(),
+    )
+    pp.append(project.dir, pid, prop, by=who)
+    return {"proposal": prop.model_dump(mode="json")}
+
+
 @router.get("/paper-proposals")
 async def list_proposals(pid: str, request: Request, status: str | None = None, file: str | None = None):
     project = request.app.state.store.get(pid)

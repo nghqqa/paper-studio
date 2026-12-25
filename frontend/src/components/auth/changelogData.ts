@@ -27,12 +27,40 @@ export const CHANGE_CATEGORY_META: Record<ChangeCategory, { label: string; label
   fix: { label: '问题修复', labelEn: 'Fix', tone: 'ok' },
 }
 
-export const LATEST_RELEASE_VERSION = 'v1.5.0'
+export const LATEST_RELEASE_VERSION = 'v1.6.0'
 
 /**
  * 面向科研用户的版本演进记录（按发布时间倒序）。
  */
 export const CHANGELOG_RELEASES: ReleaseEntry[] = [
+  {
+    id: 'v1.6.0',
+    version: 'v1.6.0',
+    date: '2026-12-25',
+    title: 'LaTeX 多人实时协同编辑（Yjs CRDT）与人工建议模式（Track Changes）',
+    titleEn: 'Real-Time Collaborative LaTeX Editing (Yjs CRDT) & Human Track Changes Mode',
+    summary: '多作者可同时打开同一篇 LaTeX 源码实时同步编辑，支持多色远程光标、独立个人撤销栈与断连自动降级；新增人工「建议模式（Track Changes）」，审阅者与导师可安全提交结构化增删改建议，并在 AI 使用披露台账中与 AI 建议彻底隔离。',
+    summaryEn: 'Coauthors can edit the same LaTeX source file simultaneously with Yjs CRDT synchronization, live colored cursors, per-user undo stacks, and seamless HTTP fallback. A new Track Changes suggesting mode lets advisors and reviewers submit structured human edits that stay strictly excluded from AI usage disclosure ledgers.',
+    badge: '最新',
+    badgeEn: 'Latest',
+    changes: [
+      {
+        category: 'feature',
+        text: 'LaTeX 毫秒级多人实时协同：基于 Yjs / pycrdt 构建文件级 WebSocket 实时协作房间，支持多色协作者姓名光标、个人独立 Ctrl+Z 撤销栈（互不误撤他人修改）、服务端自动防抖落盘与版本历史快照，以及 REST 保存、Git 拉取与历史恢复双向增量同步；网络受限或关闭开关时平滑降级回既有版本校验保存。',
+        textEn: 'Real-time multi-user LaTeX collaboration: file-scoped Yjs / pycrdt WebSocket rooms with live colored collaborator cursors, isolated per-user Ctrl+Z undo stacks, debounced atomic persistence with history snapshots, and bidirectional incremental sync for REST saves, Git pulls, and history restores, with graceful fallback to optimistic-lock HTTP saving.',
+      },
+      {
+        category: 'feature',
+        text: '人工建议模式（Track Changes）：顶栏新增「编辑模式 ⇄ 建议模式」开关（审阅者默认锁定建议模式），粘贴与选区删除直接生成单条结构化修订建议，键盘输入唤起支持完整中文输入法的整句建议草稿条；行内 Inline Diff 支持增、改、纯删三种对比视图与「人工建议」专属标识。',
+        textEn: 'Human Track Changes suggesting mode: toggle between Editing and Suggesting in the LaTeX top bar (locked on for reviewers). Pastes and selection deletions create structured suggestions directly, while typing opens an IME-friendly sentence draft bar. Inline Diff renders insertions, replacements, and pure deletions with a dedicated human-suggestion badge.',
+      },
+      {
+        category: 'improvement',
+        text: '严格安全隔离与 AI 合规边界：WebSocket 握手强制同源校验防跨站劫持，服务端强制拦截只读/审阅角色写帧，文件重命名/删除与项目删除自动驱逐活动房间；人工建议（origin="human"）在所有出版商 AI 使用披露模板与 AI Card JSON 中严格零计入。',
+        textEn: 'Security isolation and AI disclosure separation: WebSocket handshakes enforce same-origin checks against CSWSH, the server drops write frames from viewer/reviewer roles, file rename/delete and project deletion evict active rooms immediately, and human suggestions are strictly excluded from all AI disclosure templates and AI Card JSON exports.',
+      },
+    ],
+  },
   {
     id: 'v1.5.0',
     version: 'v1.5.0',
@@ -41,8 +69,6 @@ export const CHANGELOG_RELEASES: ReleaseEntry[] = [
     titleEn: 'Inline AI Diff & Slash Commands in LaTeX, Vision-to-LaTeX, and Submission Compliance Suite',
     summary: 'AI 修改建议直接以红删绿增的行内对比嵌入 LaTeX 源码，并带来选区悬浮微条与 / 快捷命令；支持公式与三线表截图识别及网页/Excel 表格直粘转换；补齐投稿就绪度体检、7 大出版商 AI 使用披露卡片与模拟同行评审预演。',
     summaryEn: 'Review AI edits inline inside the LaTeX editor with selection toolbars and / slash commands; convert formula or table screenshots and pasted spreadsheets directly into booktabs LaTeX; and run publication-grade preflight checks, 7 publisher AI disclosure cards, and pre-submission peer review simulations.',
-    badge: '最新',
-    badgeEn: 'Latest',
     changes: [
       {
         category: 'feature',

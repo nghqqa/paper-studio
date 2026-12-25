@@ -4,14 +4,17 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirro
 import { bracketMatching, foldGutter, foldKeymap, StreamLanguage, type StreamParser, syntaxHighlighting } from '@codemirror/language'
 import { stexMath } from '@codemirror/legacy-modes/mode/stex'
 import { search, searchKeymap } from '@codemirror/search'
-import { Compartment, EditorState } from '@codemirror/state'
+import { Compartment, EditorState, type Extension } from '@codemirror/state'
 import { drawSelection, EditorView as EV, EditorView, highlightActiveLine, keymap, lineNumbers } from '@codemirror/view'
+import { ySyncAnnotation, type YSyncConfig } from 'y-codemirror.next'
+import type * as Y from 'yjs'
 import { applyToText, applyToView, type AnchorLike, locateAnchor, revertInText, revertInView } from '@/components/paper/proposalApply'
 import type { GlossaryEntry } from '@/lib/api/glossary'
 import { latexApi, type LatexDiagnostic, type LatexFileInfo } from '@/lib/api/latex'
-import type { PaperProposal, ProposalAction } from '@/lib/api/paperProposals'
+import type { CreateHumanProposalInput, PaperProposal, ProposalAction } from '@/lib/api/paperProposals'
 import { tr } from '@/lib/i18n'
 import { type CiteCandidate, makeCiteSource, makeRefSource } from '../citeCompletions'
+import type { LatexCollabSession } from '../latexCollabClient'
 import {
   createInlineDiffExtension,
   focusInlineDiffInView,
@@ -20,6 +23,7 @@ import {
   setInlineStreamingEffect,
 } from '../latexInlineDiff'
 import { createSelectionToolbarExtension, makeSlashCommandSource } from '../latexQuickAssist'
+import { createTrackChangesExtension, type SuggestionDraft } from '../latexTrackChanges'
 import {
   computeWholeDocStats,
   diagnosticsField,
@@ -37,6 +41,39 @@ import {
 } from '../editorEnhancements'
 import type { ProjectContentIndex } from '../editorSearch'
 import type { SaveBuildController } from '../saveBuild'
+
+/**
+ * 挂载 yCollab 前严格对齐 EditorView.state.doc 与 ytext：
+ * - 先卸载旧 collabComp（若已挂载），避免对齐事务经 ySync 反向写回 ytext；
+ * - 若 view 正文与 ytext 不一致，先用带 ySyncAnnotation 标记的事务替换整个文档；
+ * - 再挂载 collabExtension 并移除 CM6 本地 history()（由 Y.UndoManager 接管撤销栈）。
+ */
+export function mountCollabAligned(
+  view: EditorView,
+  ytext: Y.Text,
+  collabComp: Compartment,
+  historyComp: Compartment,
+  collabExtension: Extension,
+): string {
+  view.dispatch({
+    effects: [collabComp.reconfigure([])],
+  })
+  const yTextStr = ytext.toString()
+  const curDoc = view.state.doc.toString()
+  if (curDoc !== yTextStr) {
+    view.dispatch({
+      changes: { from: 0, to: curDoc.length, insert: yTextStr },
+      annotations: [ySyncAnnotation.of(null as unknown as YSyncConfig)],
+    })
+  }
+  view.dispatch({
+    effects: [
+      collabComp.reconfigure([collabExtension]),
+      historyComp.reconfigure([]),
+    ],
+  })
+  return yTextStr
+}
 
 export function useLatexEditorState({
   pid,
@@ -69,6 +106,13 @@ export function useLatexEditorState({
   onSlashCite,
   onSlashTable,
   onSlashFix,
+  collabExtension = null,
+  collabSession = null,
+  collabLive = false,
+  onCollabDocAligned,
+  trackChanges = false,
+  onHumanSuggestion,
+  onOpenSuggestionDraft,
 }: {
   pid: string
   ctrl: SaveBuildController
@@ -106,11 +150,34 @@ export function useLatexEditorState({
   onSlashCite?: () => void
   onSlashTable?: () => void
   onSlashFix?: () => void
+  collabExtension?: Extension | null
+  collabSession?: LatexCollabSession | null
+  collabLive?: boolean
+  onCollabDocAligned?: (text: string) => void
+  trackChanges?: boolean
+  onHumanSuggestion?: (payload: CreateHumanProposalInput) => void
+  onOpenSuggestionDraft?: (draft: SuggestionDraft) => void
 }) {
   const viewRef = useRef<EditorView | null>(null)
   const editableCompRef = useRef<Compartment | null>(null)
   if (!editableCompRef.current) editableCompRef.current = new Compartment()
   const editableComp = editableCompRef.current
+  const historyCompRef = useRef<Compartment | null>(null)
+  if (!historyCompRef.current) historyCompRef.current = new Compartment()
+  const historyComp = historyCompRef.current
+  const collabCompRef = useRef<Compartment | null>(null)
+  if (!collabCompRef.current) collabCompRef.current = new Compartment()
+  const collabComp = collabCompRef.current
+  const onHumanSuggestionRef = useRef(onHumanSuggestion)
+  onHumanSuggestionRef.current = onHumanSuggestion
+  const onOpenSuggestionDraftRef = useRef(onOpenSuggestionDraft)
+  onOpenSuggestionDraftRef.current = onOpenSuggestionDraft
+  const onCollabDocAlignedRef = useRef(onCollabDocAligned)
+  onCollabDocAlignedRef.current = onCollabDocAligned
+  const trackChangesRef = useRef(trackChanges)
+  trackChangesRef.current = trackChanges
+  const collabLiveRef = useRef(collabLive)
+  collabLiveRef.current = collabLive
   const onSearchOpenRef = useRef(onSearchOpen)
   onSearchOpenRef.current = onSearchOpen
   const onLocateFlashRef = useRef(onLocateFlash)
@@ -155,9 +222,13 @@ export function useLatexEditorState({
   )
 
   const isReady = Boolean(active && !fileLoading && ctrl.getPath() === active)
-  const isEditable = Boolean(canEdit && isReady)
-  const isEditableRef = useRef(isEditable)
-  isEditableRef.current = isEditable
+  // 严格权限拆分：canWriteDoc 控制直接写入/采纳/拒绝/微调；isInputEnabled 仅额外放开 reviewer 在建议模式下触发拦截
+  const canWriteDoc = Boolean(canEdit && isReady)
+  const isInputEnabled = Boolean((canEdit || trackChanges) && isReady)
+  const canWriteDocRef = useRef(canWriteDoc)
+  canWriteDocRef.current = canWriteDoc
+  const isInputEnabledRef = useRef(isInputEnabled)
+  isInputEnabledRef.current = isInputEnabled
 
   const [cursorLine, setCursorLine] = useState<number | null>(null)
   const [mathPreview, setMathPreview] = useState<MathPreview | null>(null)
@@ -190,7 +261,14 @@ export function useLatexEditorState({
           lineNumbers(),
           foldGutter(),
           latexFoldService,
-          history(),
+          historyComp.of([history(), keymap.of(historyKeymap)]),
+          collabComp.of([]),
+          createTrackChangesExtension({
+            isActive: () => trackChangesRef.current,
+            getFile: () => activeRef.current,
+            onSuggest: (payload) => onHumanSuggestionRef.current?.(payload),
+            onOpenDraft: (draft) => onOpenSuggestionDraftRef.current?.(draft),
+          }),
           drawSelection(),
           highlightActiveLine(),
           bracketMatching(),
@@ -212,7 +290,6 @@ export function useLatexEditorState({
             ...closeBracketsKeymap,
             ...foldKeymap,
             ...defaultKeymap,
-            ...historyKeymap,
             ...searchKeymap,
             indentWithTab,
           ]),
@@ -224,7 +301,7 @@ export function useLatexEditorState({
           ...(canEdit
             ? [
                 createSelectionToolbarExtension({
-                  getCanEdit: () => isEditableRef.current,
+                  getCanEdit: () => canWriteDocRef.current,
                   isBusy: () => inlineBusyRef.current,
                   onTrigger: (payload) => {
                     const view = viewRef.current
@@ -275,15 +352,17 @@ export function useLatexEditorState({
                 }),
               ]
             : []),
-          editableComp.of(isEditableRef.current ? [] : [EditorState.readOnly.of(true), EV.editable.of(false)]),
+          editableComp.of(isInputEnabledRef.current ? [] : [EditorState.readOnly.of(true), EV.editable.of(false)]),
           EditorView.theme({
             '&': { height: '100%' },
             '.cm-scroller': { overflow: 'auto' },
           }),
           EV.updateListener.of((u) => {
             if (u.docChanged) {
-              if (!isEditableRef.current || !ctrl.getPath()) return
-              ctrl.edit(u.state.doc.toString())
+              const isRemoteYjs = u.transactions.some((t) => t.annotation(ySyncAnnotation) !== undefined)
+              if (ctrl.getPath() && !isRemoteYjs && !collabLiveRef.current && canWriteDocRef.current && !trackChangesRef.current) {
+                ctrl.edit(u.state.doc.toString())
+              }
               if (docRevTimerRef.current != null) window.clearTimeout(docRevTimerRef.current)
               docRevTimerRef.current = window.setTimeout(() => {
                 docRevTimerRef.current = null
@@ -334,9 +413,25 @@ export function useLatexEditorState({
     const view = viewRef.current
     if (!view) return
     view.dispatch({
-      effects: editableComp.reconfigure(isEditable ? [] : [EditorState.readOnly.of(true), EV.editable.of(false)]),
+      effects: editableComp.reconfigure(isInputEnabled ? [] : [EditorState.readOnly.of(true), EV.editable.of(false)]),
     })
-  }, [editableComp, isEditable, st])
+  }, [editableComp, isInputEnabled, st])
+
+  useEffect(() => {
+    const view = viewRef.current
+    if (!view) return
+    if (collabExtension && collabSession) {
+      const alignedText = mountCollabAligned(view, collabSession.ytext, collabComp, historyComp, collabExtension)
+      onCollabDocAlignedRef.current?.(alignedText)
+      return
+    }
+    view.dispatch({
+      effects: [
+        collabComp.reconfigure([]),
+        historyComp.reconfigure([history(), keymap.of(historyKeymap)]),
+      ],
+    })
+  }, [collabComp, historyComp, collabExtension, collabSession, st])
 
   useEffect(() => {
     const view = viewRef.current
@@ -345,12 +440,12 @@ export function useLatexEditorState({
       effects: setInlineDiffEffect.of({
         proposals: inlineProposals,
         activePath: active,
-        canEdit: isEditable,
+        canEdit: canWriteDoc,
         busy: inlineBusy,
         focusedId: inlineFocusedId,
       }),
     })
-  }, [inlineProposals, active, isEditable, inlineBusy, inlineFocusedId, st])
+  }, [inlineProposals, active, canWriteDoc, inlineBusy, inlineFocusedId, st])
 
   useEffect(() => {
     const view = viewRef.current
@@ -391,7 +486,7 @@ export function useLatexEditorState({
   const insertAtCursor = useCallback(
     (text: string) => {
       const view = viewRef.current
-      if (!view || !isEditable) return
+      if (!view || !canWriteDoc) return
       const sel = view.state.selection.main
       view.dispatch({
         changes: { from: sel.from, to: sel.to, insert: text },
@@ -400,14 +495,14 @@ export function useLatexEditorState({
       })
       view.focus()
     },
-    [isEditable],
+    [canWriteDoc],
   )
 
   const insertCitations = useCallback(
     (entries: { citation_key: string }[], command: string) => {
       const keys = entries.map((e) => e.citation_key)
       const view = viewRef.current
-      if (!view || !isEditable) return
+      if (!view || !canWriteDoc) return
       const sel = view.state.selection.main
       const ins = `\\${command}{${keys.join(',')}}`
       view.dispatch({
@@ -418,7 +513,7 @@ export function useLatexEditorState({
       })
       view.focus()
     },
-    [isEditable],
+    [canWriteDoc],
   )
 
   const getSelection = useCallback(() => {

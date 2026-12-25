@@ -34,6 +34,7 @@ from app.routes.comments import router as comments_router
 from app.routes.deadlines import router as deadlines_router
 from app.routes.glossary import router as glossary_router
 from app.routes.latex import router as latex_router
+from app.routes.latex_collab import router as latex_collab_router
 from app.routes.latex_exports import demo_router as latex_exports_demo_router
 from app.routes.latex_exports import router as latex_exports_router
 from app.routes.latex_history import diff_router as latex_diff_router
@@ -68,6 +69,9 @@ config.validate_auth_mode()
 @asynccontextmanager
 async def _lifespan(_: FastAPI):
     yield
+    collab_mod = sys.modules.get("app.domain.latex_collab")
+    if collab_mod is not None:
+        await collab_mod.close_all_rooms()
     await ai_client.close_pooled_clients()
     word_doc_mod = sys.modules.get("app.domain.word_documents")
     if word_doc_mod is not None:
@@ -115,6 +119,7 @@ app.include_router(cases_router)
 app.include_router(public_router)
 # 论文主线（LaTeX / Word / 文献 / 提案 / 审稿回复 / 图表 / 模板）
 app.include_router(latex_router)
+app.include_router(latex_collab_router)
 app.include_router(latex_exports_router)
 app.include_router(latex_sync_router)
 app.include_router(latex_exports_demo_router)
@@ -388,6 +393,7 @@ async def meta():
         "word_editor_ready": word_ready,
         # 诊断字段：探测耗时 / 失败类型 / 缓存状态（不含内部地址与密钥）
         "word_editor_health": word_health,
+        "collab_ws": config.COLLAB_WS_ON,
         "demo_mode": config.DEMO_MODE,
         "oidc": {"enabled": config.OIDC_ENABLED, "label": config.OIDC_LABEL},
         "registration": org.registration_public_info(),

@@ -266,6 +266,12 @@ export const latexApi = {
       method: 'PUT',
       body: JSON.stringify({ content, base }),
     }),
+  /** 协同态显式强制将房间脏改动落盘并返回最新磁盘 SHA（供 Ctrl+S / 切文件 / 降级前调用）。 */
+  collabFlush: (pid: string, rel: string) =>
+    req<{ flushed: boolean; sha: string }>(
+      `/api/projects/${enc(pid)}/latex/collab/flush?path=${encodeURIComponent(rel)}`,
+      { method: 'POST', body: JSON.stringify({}) },
+    ),
   build: (pid: string, engine?: string) =>
     req<LatexBuildOutcome>(`/api/projects/${enc(pid)}/latex/build`, {
       method: 'POST',
