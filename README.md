@@ -7,6 +7,7 @@
     <a href="https://paper.nghqqa.cn"><strong>Website</strong></a> ·
     <a href="docs/user-manual.md"><strong>User Manual</strong></a> ·
     <a href="https://paper.nghqqa.cn/#/changelog"><strong>Changelog</strong></a> ·
+    <a href="https://paper.nghqqa.cn/llms.txt"><strong>llms.txt</strong></a> ·
     <a href="#quick-start">Quick Start</a> ·
     <a href="#key-features">Features</a> ·
     <a href="#commercial-support--custom-deployment">Custom Support</a> ·
@@ -23,7 +24,7 @@
 
 ---
 
-**Paper Studio (研稿)** is an open-source, self-hosted paper writing and review platform built for research labs and academic teams. Instead of splitting manuscripts across Overleaf, local Word files, chat threads, and scattered BibTeX libraries, Paper Studio brings **native LaTeX projects**, **native Word (`.docx`) journal templates**, **AI diff proposals**, **reference management**, **scientific figures**, **submission preflight checks**, and **multi-round rebuttal management** into one unified project.
+**Paper Studio (研稿)** is an open-source, self-hosted paper writing and review platform built for research labs and academic teams. Instead of splitting manuscripts across Overleaf, local Word files, chat threads, and scattered BibTeX libraries, Paper Studio brings **real-time collaborative LaTeX (Yjs CRDT + Track Changes)**, **native Word (`.docx`) journal templates**, **inline AI diff proposals & 7-publisher AI Card disclosure**, **screenshot-to-LaTeX**, **reference fact-checking**, **scientific figures**, **publication preflight checks**, and **multi-round rebuttal management** into one unified project.
 
 <p align="center">
   <img src="docs/assets/paper-studio-demo.gif" alt="Paper Studio Workflow Demo: Passwordless Demo → LaTeX & Live PDF → Citation Fact-Check → AI Diff Proposal → Bilingual AI Usage Disclosure" width="96%" />
@@ -45,40 +46,49 @@
 
 ## Key Features
 
-### Dual-Mode Authoring: Native LaTeX + Native Word
-- **Native LaTeX Projects**: Multi-file `.tex`/`.bib`/`.cls`/`.sty` workspace with CodeMirror editor, auto-save & compile (`pdfLaTeX` / `XeLaTeX` / `LuaLaTeX` + `biber`), cancellable builds, real-time PDF preview, KaTeX live math preview, `\cite`/`\ref`/`\includegraphics`/glossary hover previews, inline compile diagnostics & 409 conflict merge dialog, cross-file `\input`/`\include` outline, SyncTeX bidirectional navigation, `\cite`/`\ref` autocomplete, 124-symbol palette, cross-file search (`Ctrl+Shift+F`), per-project Git history & milestones, `latexdiff` highlighted PDF + 3-in-1 revision kit, clean submission source ZIP packager, GitHub/Gitea push-pull sync, and LaTeX-to-Word export (`academic` / `thesis` / `jcip`).
+### Dual-Mode Authoring: Real-Time LaTeX + Native Word
+- **Native LaTeX Projects with Real-Time Yjs Collaboration & Track Changes (v1.6.0)**: Multi-file `.tex`/`.bib`/`.cls`/`.sty` workspace with CodeMirror 6, **Yjs / `pycrdt` CRDT real-time co-editing** (live colored cursors, isolated per-user Ctrl+Z undo stacks, CSWSH Origin protection, and automatic HTTP fallback), **human Track Changes (Suggesting Mode)** with IME-friendly sentence drafting and pure-deletion inline diffs, **screenshot-to-LaTeX** (equations with live KaTeX preview & `booktabs` tables) + zero-latency Excel/Word/HTML table paste, sandboxed `latexmk` (`pdfLaTeX` / `XeLaTeX` / `LuaLaTeX` + `biber`, `openin_any=p`/`openout_any=p`/`shell_escape=f`), cancellable builds, live PDF preview, SyncTeX bidirectional jump, `\cite`/`\ref`/`\includegraphics`/glossary hover previews, inline compile diagnostics, 124-symbol palette, cross-file search (`Ctrl+Shift+F`), per-project Git history & milestones, `latexdiff` highlighted PDF + 3-in-1 revision kit, clean submission ZIP packager, GitHub/Gitea push-pull sync, and LaTeX-to-Word export (`academic` / `thesis` / `jcip`).
 - **Native Word (`.docx`) Projects**: Powered by self-hosted ONLYOFFICE Docs CE (`--profile word`). Keeps native pagination, tables, headers, columns, comments, and tracked changes, with version milestones, paragraph-level diff, non-destructive restore, and revision kit ZIP export. Ships with built-in plugins for:
   - **LaTeX Equation Plugin**: Insert & re-edit native OMML equations from LaTeX, plus `#(n)` centered-equation / right-aligned numbering via tab stops (no layout tables).
   - **Reference & Citation Plugin**: GB/T 7714-2015, IEEE, Springer LNCS, ACM, and Elsevier Vancouver styles; superscript citations and one-click bibliography rebuild / first-appearance renumbering.
   - **Scientific Figure Plugin**: Generate 10 publication chart types (`line`, `bar`, `scatter`, `pie`, `heatmap`, `boxplot`, `radar`, `violin`, `forest`, `grouped_bar`), reconstruct chart JSON from screenshots via **Vision OCR**, or draw method diagrams in **Excalidraw** (`.excalidraw` scene persisted + high-DPI PNG/PDF/SVG export) and insert/update directly in Word or publish into LaTeX `figures/`.
 
-### Academic Workflow & Collaboration
-- **Proposal-Confirmation AI Contract, Streaming & Native MCP Server**: AI never silently overwrites manuscript source. Every reading Q&A, academic translation (`zh↔en`), multi-turn refinement, polishing, rewriting, rebuttal draft, and LaTeX compile-fix suggestion supports SSE streaming and enters an auditable diff proposal queue. Supports **Citation-Aware AI** grounded in project references + PDF excerpts, Personal Access Tokens (PAT) with a native **MCP Server (`POST /api/mcp`)**, organization quotas, BYOK, and **bilingual AI Usage Disclosure** export.
-- **Project Glossary, PDF Split Reader & Citation Fact-Checking**: Enforce terminology & math notation rules across LaTeX/Word (`Glossary & Notation`) with auto-extraction, editor autocomplete/hover definitions, and preflight checks; archive reference PDFs with a side-by-side text reader; reuse references & LaTeX snippets across projects; fact-check citations against Crossref/OpenAlex/arXiv and Zotero v2.
-- **Multi-Round Rebuttal, Review Promotion & Deadline Calendar**: Promote advisor comments into LaTeX Issues or Rebuttal items, inspect sanitized public revision diffs, track submission deadlines on a monthly calendar with RFC 5545 `.ics` export, and see lightweight live collaborator presence avatars.
-- **Submission Preflight Checks**: Read-only rule sets for Chinese journals (`jcip-preflight`, `cn-general`), double-blind anonymization (`double-blind`), terminology consistency, and submission readiness.
-- **Role-Based Access, OIDC SSO & Portable Archives**: Server-enforced `owner / editor / reviewer / viewer` ACLs, optional **OIDC / OAuth 2.0 (PKCE) SSO**, **portable project archive `.zip` export/import**, and scoped token-based guest review links.
-- **Admin Template Library, System Doctor, Hot Backups & Bilingual UI**: Upload and auto-verify templates with thumbnails; monitor storage & SQLite integrity via **Data Health & hot backup ZIP export** inside **System Doctor**; switch seamlessly between Simplified Chinese and English UI.
-- **Instant Onboarding & Demo Mode**: One-click **Showcase Demo Paper** preloaded with LaTeX, real DOI citations, AI proposal audit records, and Rebuttal items; optional `PAPER_STUDIO_DEMO_MODE=on` for passwordless guest sandboxes.
+### Inline AI Collaboration, Compliance & Review Workflow
+- **Inline AI Diff, Floating Toolbar, `/` Slash Commands & Native MCP Server**: AI never silently overwrites manuscript source. Pending edits render directly inside LaTeX as red/green inline diffs (`Tab` / `Alt+Y` accept, `Alt+N` reject, inline refine, mandatory two-step confirmation for protected numbers/equations/citations/labels), paired with a selection floating toolbar, `/` Slash Commands (`/rewrite`, `/write`, `/cite`, `/table`, `/math`, `/fix`), **Citation-Aware AI** grounded in project references + PDF excerpts, Personal Access Tokens (PAT), and a native **MCP Server (`POST /api/mcp`)**.
+- **7-Publisher AI Usage Disclosure & AI Card JSON**: Export auditable AI usage statements tailored for **IEEE, ACM, Elsevier, Springer, NeurIPS, Chinese theses, and generic venues** in Markdown, LaTeX, or `ai-cards.org`-style JSON (`paper-studio/ai-usage-card@1`). Human Track Changes suggestions (`origin="human"`) are strictly excluded from AI ledgers.
+- **Publication-Grade Preflight & Pre-Submission Simulated Peer Review**: Deterministic checks for ethics/COI/funding/data statements, bidirectional figure/table cross-references, abstract/keyword limits, reference health, Chinese journals (`jcip-preflight`, `cn-general`), double-blind anonymization, and glossary consistency — each with inline **Generate AI Fix Proposal** buttons. Run **AI Simulated Peer Review** (`simulated: true`) before submission and promote selected critiques into multi-round Rebuttal items or LaTeX Issues.
+- **Project Glossary, PDF Split Reader & Citation Fact-Checking**: Enforce terminology & math notation rules across LaTeX/Word (`Glossary & Notation`), archive reference PDFs with a side-by-side reader, reuse references & snippets across projects, and fact-check citations against Crossref/OpenAlex/arXiv and Zotero v2.
+- **Role-Based Access, OIDC SSO, Portable Archives & Bilingual UI**: Server-enforced `owner / editor / reviewer / viewer` ACLs, optional **OIDC / OAuth 2.0 (PKCE) SSO**, **portable project archive `.zip` export/import**, scoped guest review links, SMTP email notifications, System Doctor + SQLite hot backups, Simplified Chinese / English UI switching, and one-click **Showcase Demo Paper** (`PAPER_STUDIO_DEMO_MODE=on`).
+
+## How Paper Studio Compares
+
+| Capability | Paper Studio (v1.6.0) | Overleaf (Cloud / CE) | Local Word / WPS + Tools |
+| :--- | :--- | :--- | :--- |
+| **Self-Hosted & License** | Docker Compose (**Apache-2.0**); data stays on your server | SaaS or AGPLv3 Community Edition | Local files synced via chat/email |
+| **Authoring Formats** | **Native LaTeX + Native Word (`.docx`)** in one workspace | LaTeX only | Word only |
+| **Real-Time Co-Editing & Track Changes** | **Built-in Yjs CRDT + free Human Track Changes** (LaTeX) + ONLYOFFICE (Word) | Track Changes is a paid Cloud tier | Requires cloud office accounts |
+| **AI Editing & Publisher Disclosure** | **Inline Proposal-Only Diff** + protected-value checks + **7 publisher AI Cards** | Basic write assist, no AI Card ledger | Unaudited copy-paste from chatbots |
+| **Citations, Figures & Rebuttal** | Fact-check (Crossref/OpenAlex/arXiv), 10 charts + Excalidraw, Preflight, Simulated Review & Rebuttal | Compile & reference sync only | Scattered third-party add-ins |
+| **External Agent Protocol** | Native **MCP Server (`POST /api/mcp`)** with PAT scopes | None | None |
 
 ## Quick Start
 
 ### Run your first LaTeX project
 
-Use Git, Docker and Docker Compose with Linux containers. The v1.4.10 application image is published for `linux/amd64` and has been tested on x86-64 Windows with Docker Desktop. Native ARM images are unavailable for this release. Allow time to download the bundled TeX Live toolchain.
+Use Git, Docker and Docker Compose with Linux containers. The v1.6.0 application image is published for `linux/amd64` and has been tested on x86-64 Windows with Docker Desktop. Native ARM images are unavailable for this release. Allow time to download the bundled TeX Live toolchain.
 
 1. Start in a new directory. Keep the existing `.env` when upgrading an installed instance.
 
    ```sh
-   git clone --branch v1.4.10 --depth 1 https://github.com/nghqqa/paper-studio.git
+   git clone --branch v1.6.0 --depth 1 https://github.com/nghqqa/paper-studio.git
    cd paper-studio
    cp .env.example .env
    ```
 
-2. In `.env`, replace the `PAPER_STUDIO_SECRET` placeholder with a new random secret. Use `openssl rand -hex 32` in Bash or the [PowerShell equivalent](docs/deploy.md#下载指定版本). Accounts are on by default, and the app **refuses to start** with an empty, whitespace-only, under-32-character or placeholder secret, so this step cannot be skipped. *These startup checks take effect in v1.4.10; the v1.4.9 image itself does not validate the secret. The public Compose file in that patch accepts the legacy `PATENT_STUDIO_SECRET` name on its own, and lets `PAPER_STUDIO_AUTH=off` start a single-user instance without any secret (trusted local machines only).* Edit these existing settings to pin the release and keep first-time registration local:
+2. In `.env`, replace the `PAPER_STUDIO_SECRET` placeholder with a new random secret. Use `openssl rand -hex 32` in Bash or the [PowerShell equivalent](docs/deploy.md#下载指定版本). Accounts are on by default, and the app **refuses to start** with an empty, whitespace-only, under-32-character or placeholder secret (enforced since v1.4.10), so this step cannot be skipped. Setting `PAPER_STUDIO_AUTH=off` starts a single-user instance without a secret (trusted local machines only). Edit these existing settings to pin the release and keep first-time registration local:
 
    ```dotenv
-   PAPER_STUDIO_IMAGE=ghcr.io/nghqqa/paper-studio:1.4.10
+   PAPER_STUDIO_IMAGE=ghcr.io/nghqqa/paper-studio:1.6.0
    PAPER_PORT=127.0.0.1:8000
    PAPER_STUDIO_PUBLIC_ORIGIN=http://127.0.0.1:8000
    ```
@@ -102,8 +112,8 @@ Open [your local workspace](http://127.0.0.1:8000) and register the first accoun
 
 ## Architecture
 
-- **Backend**: FastAPI + SQLite (WAL) + `latexmk` (sandboxed with `-norc -no-shell-escape` and POSIX rlimits) + `pandoc` + `poppler-utils` + per-project Git history.
-- **Frontend**: React 19 + Zustand + CodeMirror 6 + `pdf.js` + KaTeX + Excalidraw (lazy-loaded) + ONLYOFFICE Docs JS bridge.
+- **Backend**: FastAPI + `pycrdt` / `pycrdt-websocket` (Yjs CRDT rooms) + SQLite (WAL, `foreign_keys=ON`) + `latexmk` (sandboxed with `openin_any=p`/`openout_any=p`/`shell_escape=f`, `-norc -no-shell-escape`, and POSIX rlimits) + `pandoc` + `poppler-utils` + per-project Git history.
+- **Frontend**: React 19 + Zustand + CodeMirror 6 + `yjs` / `y-codemirror.next` + `pdf.js` + KaTeX + Excalidraw (lazy-loaded) + ONLYOFFICE Docs JS bridge.
 - **Word Engine (Optional)**: Separate `onlyoffice/documentserver:10.0.0` container authenticated with short-lived JWTs.
 - **Persistence**: The `paper-data` volume mounted at `/data` holds projects, templates and SQLite. Store backups separately with the matching `.env` and deployment configuration.
 
@@ -114,7 +124,8 @@ We prefer being transparent about current technical boundaries:
 - **ONLYOFFICE Community Edition**: Runs as an independent container under AGPLv3 and enforces upstream's 20-concurrent-connection limit. For larger institutions, point `PAPER_STUDIO_ONLYOFFICE_URL` to a licensed Document Server.
 - **Word Citations & Equation Numbering**: Because ONLYOFFICE CE does not expose native Word citation/SEQ fields, citations use platform-managed blocks with one-click first-appearance renumbering and integrity verification, while equation numbers use tab-aligned plain text (with next-line wrap and legacy table migration, without automatic renumbering across equations).
 - **Desktop Word / WPS Fidelity**: Paper Studio preserves font names in `.docx` without redistributing commercial fonts. Mount licensed fonts into `./fonts` on the server and verify final pagination in desktop Word/WPS before submission.
-- **LaTeX Concurrency**: LaTeX source editing uses optimistic locking (`base_sha` conflict detection) rather than real-time CRDT co-editing.
+- **LaTeX Real-Time Collaboration Scale**: Real-time Yjs CRDT co-editing (`PAPER_STUDIO_COLLAB_WS=on`, default 20 peers/room) runs in-process with automatic fallback to `base_sha` HTTP optimistic locking when WebSockets are blocked or disabled. For multi-worker horizontal scaling behind a load balancer, pin WebSocket sessions by project/path or disable `PAPER_STUDIO_COLLAB_WS`.
+- **LuaLaTeX in Multi-Tenant Mode**: `lualatex` is disabled by default when `PAPER_STUDIO_AUTH=on` for strict TeX sandbox defense (opt in via `PAPER_STUDIO_ALLOW_LUALATEX=on`).
 - **UI Language**: Lightweight Simplified Chinese / English UI switching is built in (along with bilingual AI Usage Disclosure export), while some detailed tooltips and Chinese journal-specific preflight guidance remain Chinese-first.
 
 ## Commercial Support & Custom Deployment

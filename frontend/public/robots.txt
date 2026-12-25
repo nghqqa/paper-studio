@@ -1,4 +1,25 @@
+# Paper Studio (研稿) — robots.txt
+# LLM-friendly summary: https://paper.nghqqa.cn/llms.txt
+# Full LLM reference: https://paper.nghqqa.cn/llms-full.txt
+
 User-agent: *
 Allow: /
 Disallow: /api/
+
+User-agent: OAI-SearchBot
+Allow: /
+Disallow: /api/
+
+User-agent: GPTBot
+Allow: /
+Disallow: /api/
+
+User-agent: PerplexityBot
+Allow: /
+Disallow: /api/
+
+User-agent: Claude-SearchBot
+Allow: /
+Disallow: /api/
+
 Sitemap: https://paper.nghqqa.cn/sitemap.xml

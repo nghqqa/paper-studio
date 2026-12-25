@@ -3,14 +3,16 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/logo-mark.svg" />
+    <link rel="apple-touch-icon" href="/logo-mark.svg" />
+    <link rel="alternate" type="text/plain" title="LLMs.txt" href="https://paper.nghqqa.cn/llms.txt" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
-    <title>研稿 · Paper Studio — 论文写作与审阅工作空间</title>
+    <title>研稿 · Paper Studio — 开源自托管 LaTeX/Word 论文写作与审阅工作空间</title>
     <!-- SEO -->
-    <meta name="description" content="研稿 · Paper Studio 支持 Word 期刊模板、可编辑数学公式、LaTeX 工程与 PDF 编译预览，集成论文项目与投稿计划、文献核验、科研图表、审稿回复信、AI 流式辅助与 MCP 开放接入，支持私有化部署。" />
-    <meta name="keywords" content="论文写作,LaTeX,论文协作,导师批注,学术写作,PDF预览,自动保存,草稿恢复,科研团队,论文审阅,paper studio,研稿" />
+    <meta name="description" content="研稿 · Paper Studio 是开源自托管科研论文协同写作平台，集原生 LaTeX 多人实时协同（Yjs）、人工建议模式（Track Changes）、Word 期刊模板、行内 AI 审改与 7 出版商 AI Card 披露、截图转公式/三线表、文献核验、科研图表、审稿回复信与 MCP 接入于一体。" />
+    <meta name="keywords" content="论文写作,LaTeX实时协同,Overleaf自托管替代,Word期刊模板,Track Changes,论文协作,导师批注,AI使用披露,截图转LaTeX,学术写作,PDF预览,科研团队,论文审阅,paper studio,研稿" />
     <meta name="author" content="研稿 · Paper Studio" />
-    <meta name="robots" content="index,follow,max-image-preview:large" />
+    <meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1" />
     <meta name="application-name" content="研稿 · Paper Studio" />
     <meta name="theme-color" content="#18875E" />
     <link rel="canonical" href="https://paper.nghqqa.cn/" />
@@ -18,18 +20,19 @@
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="研稿 · Paper Studio" />
     <meta property="og:url" content="https://paper.nghqqa.cn/" />
-    <meta property="og:title" content="研稿 · Paper Studio — 论文写作与审阅工作空间" />
-    <meta property="og:description" content="研稿 · Paper Studio 支持 Word 期刊模板、可编辑数学公式、LaTeX 工程与 PDF 编译预览，集成论文项目与投稿计划、文献核验、科研图表、审稿回复信、AI 流式辅助与 MCP 开放接入，支持私有化部署。" />
+    <meta property="og:title" content="研稿 · Paper Studio — 开源自托管 LaTeX/Word 论文写作与审阅工作空间" />
+    <meta property="og:description" content="开源自托管科研论文协同写作平台：原生 LaTeX 多人实时协同（Yjs）、人工 Track Changes 建议模式、Word 期刊模板、行内 AI Diff 与 AI Card 披露、截图转公式/三线表、文献核验、科研图表与 MCP 开放接入。" />
     <meta property="og:image" content="https://paper.nghqqa.cn/og-image.jpg" />
     <meta property="og:image:type" content="image/jpeg" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta property="og:image:alt" content="研稿 · Paper Studio — Word 期刊模板与 LaTeX 论文协同写作工作空间界面预览" />
     <meta property="og:locale" content="zh_CN" />
+    <meta property="og:locale:alternate" content="en_US" />
     <!-- Twitter Card -->
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="研稿 · Paper Studio — 论文写作与审阅工作空间" />
-    <meta name="twitter:description" content="研稿 · Paper Studio 支持 Word 期刊模板、可编辑数学公式、LaTeX 工程与 PDF 编译预览，集成论文项目与投稿计划、文献核验、科研图表、审稿回复信、AI 流式辅助与 MCP 开放接入，支持私有化部署。" />
+    <meta name="twitter:title" content="研稿 · Paper Studio — 开源自托管 LaTeX/Word 论文写作与审阅工作空间" />
+    <meta name="twitter:description" content="开源自托管科研论文协同写作平台：原生 LaTeX 多人实时协同（Yjs）、人工 Track Changes 建议模式、Word 期刊模板、行内 AI Diff 与 AI Card 披露、截图转公式/三线表、文献核验、科研图表与 MCP 开放接入。" />
     <meta name="twitter:image" content="https://paper.nghqqa.cn/og-image.jpg" />
     <meta name="twitter:image:alt" content="研稿 · Paper Studio — Word 期刊模板与 LaTeX 论文协同写作工作空间界面预览" />
     <!-- GEO：供 AI 引擎/LLM 抓取的语义化产品说明 -->
@@ -38,20 +41,25 @@
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
   "name": "研稿 · Paper Studio",
-  "alternateName": "研稿",
+  "alternateName": ["研稿", "Paper Studio"],
+  "softwareVersion": "1.6.0",
   "url": "https://paper.nghqqa.cn/",
   "codeRepository": "https://github.com/nghqqa/paper-studio",
+  "releaseNotes": "https://github.com/nghqqa/paper-studio/releases/tag/v1.6.0",
   "license": "https://opensource.org/licenses/Apache-2.0",
-  "applicationCategory": "BusinessApplication",
-  "operatingSystem": "Web",
-  "inLanguage": "zh-CN",
-  "description": "研稿 · Paper Studio 支持 Word 期刊模板、可编辑数学公式、LaTeX 工程与 PDF 编译预览，集成论文项目与投稿计划、文献核验、科研图表、审稿回复信、AI 流式辅助与 MCP 开放接入，支持私有化部署。",
+  "applicationCategory": "EducationalApplication",
+  "applicationSubCategory": "Academic Writing & Collaborative LaTeX/Word Typesetting",
+  "operatingSystem": "Web, Linux, Docker",
+  "inLanguage": ["zh-CN", "en"],
+  "isAccessibleForFree": true,
+  "screenshot": "https://paper.nghqqa.cn/og-image.jpg",
+  "description": "研稿 · Paper Studio 是开源自托管科研论文协同写作平台，支持 LaTeX 多人实时协同（Yjs CRDT）、人工建议模式（Track Changes）、Word 期刊模板与可编辑公式、行内 AI Diff 与 7 出版商 AI Card 披露、截图转公式/三线表、文献核验、科研图表、投稿体检与模拟评审、审稿回复信及 MCP 开放接入。",
   "offers": {
     "@type": "Offer",
     "price": "0",
     "priceCurrency": "CNY"
   },
-  "featureList": "Word 期刊模板, 可编辑数学公式, LaTeX 工程与 PDF 预览, 文献核验与 PDF 阅读器, 科研图表与识图还原, 审稿回复信与返修打包, AI 流式辅助与 MCP 接入, OIDC 单点登录, 私有化部署"
+  "featureList": "LaTeX 多人实时协同 (Yjs CRDT), 人工建议模式 (Track Changes), 行内 AI Diff 与 Slash 命令, 截图转公式与 booktabs 三线表, Word 期刊模板与可编辑数学公式, 文献核验与 PDF 分栏阅读器, 10 类科研图表与 Excalidraw 方法图, 投稿体检与 7 出版商 AI Card 披露, 模拟同行评审与多轮回复信, OIDC 单点登录与 MCP 开放接入, Apache-2.0 私有化部署"
 }
     </script>
     <script type="application/ld+json">
@@ -64,7 +72,7 @@
       "name": "研稿是做什么的？",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "研稿面向科研团队，支持 Word 期刊模板、原生数学公式、LaTeX 源码与 PDF 预览，并统一管理论文项目、投稿计划和团队协作。"
+        "text": "研稿面向科研团队，支持 Word 期刊模板、原生数学公式、LaTeX 多人实时协同与 PDF 预览，并统一管理论文项目、投稿计划和团队审阅协作。"
       }
     },
     {
@@ -72,7 +80,15 @@
       "name": "哪些人适合用研稿？",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "研究生、导师、个人作者与科研团队。作者负责写作和修订，合作者可按项目权限编辑、审阅或只读，共同完成投稿前的迭代。"
+        "text": "研究生、导师、个人作者与科研团队。作者负责写作和修订，合作者可按项目权限实时协同编辑、使用建议模式审改或只读批注，共同完成投稿前的迭代。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "支持多人实时协同和导师审改吗？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "支持。LaTeX 工程内置基于 Yjs CRDT 的多人实时协同，支持多色远程光标与个人独立撤销栈，网络受限时自动平滑降级；同时提供人工「建议模式（Track Changes）」，审阅者与导师提交的增删改建议以行内对比呈现，需作者确认才写入正文，且严格排除在 AI 使用披露台账之外。"
       }
     },
     {
@@ -88,7 +104,7 @@
       "name": "我的论文数据安全吗？",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "论文与批注数据存于部署方自有存储，项目按成员角色授权。需要注意：编译在本机或部署方配置的引擎上完成，若启用远端服务，相关材料会发送到对应服务商——通道由部署方决定。"
+        "text": "论文与批注数据存于部署方自有存储，项目按成员角色授权，LaTeX 编译运行在受限沙箱内。若启用远端 AI 服务，仅按部署方或个人配置发送选定内容，AI 绝不静默覆盖正文。"
       }
     },
     {
@@ -96,7 +112,7 @@
       "name": "支持哪些内容？",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "可以导入 DOCX、LaTeX ZIP 工程或便携项目归档，也可以选择内置中文学术 Word 模板、cn_thesis 硕博学位论文模板及 ACL、ICLR、IEEE 等 LaTeX 示例；内置 10 类科研图表与识图还原、方法图绘制、文献 PDF 抽取与真实性核验、Zotero 同步、项目术语表、投稿与返修一键打包、多轮审稿回复、OIDC 单点登录及 MCP 开放接入。管理员可上传和管理团队模板。"
+        "text": "可以导入 DOCX、LaTeX ZIP 工程或便携项目归档，也可以选择内置中文学术 Word 模板、cn_thesis 硕博学位论文模板及 ACL、ICLR、IEEE 等 LaTeX 示例；内置行内 AI 差异对比与快捷命令、截图转公式/三线表与表格直粘、10 类科研图表与方法图、文献 PDF 抽取与真实性核验、Zotero 同步、项目术语表、投稿就绪度体检与 7 套出版商 AI Card 披露导出、模拟同行评审、多轮审稿回复、OIDC 单点登录及 MCP 开放接入。管理员可上传和管理团队模板。"
       }
     }
   ]
@@ -154,6 +170,27 @@
         <div class="brand">研稿 · Paper Studio</div>
       </div>
     </div>
+    <noscript>
+      <main style="max-width:780px;margin:40px auto;padding:0 20px;font-family:system-ui,-apple-system,sans-serif;line-height:1.7;color:#111827">
+        <h1>研稿 · Paper Studio — 开源自托管科研论文写作与审阅工作空间</h1>
+        <p>研稿（Paper Studio，Apache-2.0 开源）将原生 LaTeX 多人实时协同（Yjs CRDT）、人工建议模式（Track Changes）、原生 Word（.docx）期刊模板与可编辑数学公式整合在同一个私有化部署工作空间中，帮助研究生、导师与科研团队高效完成写作、审阅与投稿全流程。</p>
+        <h2>核心能力（v1.6.0）</h2>
+        <ul>
+          <li><strong>LaTeX 多人实时协同与编译预览</strong>：基于 Yjs CRDT 实时同步、多色远程光标与个人独立撤销栈，内置受限沙箱 latexmk 编译、实时 PDF 预览、SyncTeX 双向定位、latexdiff 返修包与 GitHub/Gitea 同步。</li>
+          <li><strong>人工建议模式（Track Changes）与行内 AI 审改</strong>：审阅者与导师可安全提交结构化增删改建议，AI 修改采用行内红删绿增 Diff 与受保护要素二次确认，绝不静默覆盖正文。</li>
+          <li><strong>截图转公式/三线表与富表格直粘</strong>：多模态截图识别公式（实时 KaTeX 预览）与三线表，Excel/Word/网页表格本地零延迟转为 booktabs LaTeX。</li>
+          <li><strong>原生 Word 期刊模板与科研插件</strong>：可选自托管 ONLYOFFICE Docs CE，内置 LaTeX 公式插件、GB/T 7714 / IEEE / ACM / LNCS 引文重排、10 类科研图表与 Excalidraw 方法图。</li>
+          <li><strong>投稿合规、AI 使用披露与开放接入</strong>：投稿就绪度体检、7 套出版商 AI 使用披露模板与 AI Card JSON 导出（人工建议零计入）、投稿前模拟评审、多轮回复信、文献真实性核验、OIDC 单点登录与原生 MCP Server。</li>
+        </ul>
+        <h2>文档与开源仓库</h2>
+        <ul>
+          <li><a href="https://github.com/nghqqa/paper-studio">GitHub 开源仓库（Apache-2.0）</a></li>
+          <li><a href="https://github.com/nghqqa/paper-studio/releases/tag/v1.6.0">v1.6.0 版本发布说明</a></li>
+          <li><a href="https://paper.nghqqa.cn/llms.txt">LLM / AI 引擎摘要（llms.txt）</a> · <a href="https://paper.nghqqa.cn/llms-full.txt">完整技术说明（llms-full.txt）</a></li>
+        </ul>
+        <p>请启用浏览器 JavaScript 以进入交互式工作台或免注册在线体验。</p>
+      </main>
+    </noscript>
     <script>
 window.__errs = [];
 window.addEventListener('error', function (e) { window.__errs.push('err:' + e.message + ' @' + (e.filename || '') + ':' + (e.lineno || 0)) })

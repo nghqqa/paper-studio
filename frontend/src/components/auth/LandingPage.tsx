@@ -51,24 +51,24 @@ const FEATURES: ReadonlyArray<{
   },
   {
     icon: BookOpenCheck,
-    title: 'LaTeX 工程与实时预览',
-    titleEn: 'LaTeX & Live Preview',
-    desc: '自动保存、实时编译 PDF、公式即时预览，遇到报错直接定位到对应源码行，写作少被打断。',
-    descEn: 'Auto-save, live PDF preview, instant math rendering, and inline diagnostics jump right to the source line.',
+    title: 'LaTeX 实时协同与编译预览',
+    titleEn: 'Real-Time LaTeX & Preview',
+    desc: '支持 Yjs 多人实时同编、多色光标与自动保存，内置实时 PDF 预览、行内 AI Diff、截图转公式/三线表与报错直达源码行。',
+    descEn: 'Yjs CRDT real-time LaTeX co-editing with colored cursors, auto-save, live PDF preview, inline AI diffs, screenshot-to-LaTeX, and inline diagnostics.',
   },
   {
     icon: RefreshCw,
-    title: '文献核验与科研图表',
-    titleEn: 'Citations & Figures',
-    desc: '导入 PDF 自动提取题录并核验文献真伪，内置 10 类科研图表绘制与多轮审稿回复信整理。',
-    descEn: 'Extract PDF metadata, verify references against real indexes, plot 10 chart types, and organize rebuttal letters.',
+    title: '文献核验、图表与合规披露',
+    titleEn: 'Citations, Figures & Compliance',
+    desc: '导入 PDF 抽题录并核验真伪，内置 10 类科研图表、投稿就绪度体检、7 套出版商 AI Card 披露与模拟审稿回复信。',
+    descEn: 'Extract and fact-check references, plot 10 chart types, run publication preflight checks, export 7 publisher AI disclosure cards, and manage rebuttals.',
   },
   {
     icon: MessageSquare,
-    title: '批注与协作',
-    titleEn: 'Comments & Collaboration',
-    desc: '按项目权限邀请合作者编辑、按行批注或只读审阅，每一轮修改建议都需作者人工确认。',
-    descEn: 'Collaborate with per-project permissions, line-level comments, and safe review threads confirmed by authors.',
+    title: '批注、建议模式与安全协作',
+    titleEn: 'Track Changes & Collaboration',
+    desc: '按项目权限邀请合作者实时同编、使用人工建议模式（Track Changes）审改或按行批注，所有 AI 与人工建议均须作者确认。',
+    descEn: 'Collaborate with per-project permissions, human Track Changes suggesting mode, and line comments — every AI or human edit requires author confirmation.',
   },
   {
     icon: Users,
@@ -134,15 +134,21 @@ const PERSONAS = [
 const FAQ: ReadonlyArray<[string, string, string, string]> = [
   [
     '研稿是做什么的？',
-    '研稿面向科研团队，支持 Word 期刊模板、原生数学公式、LaTeX 源码与 PDF 预览，并统一管理论文项目、投稿计划和团队协作。',
+    '研稿面向科研团队，支持 Word 期刊模板、原生数学公式、LaTeX 多人实时协同与 PDF 预览，并统一管理论文项目、投稿计划和团队审阅协作。',
     'What is Paper Studio?',
-    'Paper Studio is an academic writing and review workspace for research teams, supporting Word journal templates, editable equations, LaTeX source with PDF preview, submission tracking, and team collaboration.',
+    'Paper Studio is an academic writing and review workspace for research teams, supporting Word journal templates, editable equations, real-time collaborative LaTeX with PDF preview, submission tracking, and team review workflows.',
   ],
   [
     '哪些人适合用研稿？',
-    '研究生、导师、个人作者与科研团队。作者负责写作和修订，合作者可按项目权限编辑、审阅或只读，共同完成投稿前的迭代。',
+    '研究生、导师、个人作者与科研团队。作者负责写作和修订，合作者可按项目权限实时协同编辑、使用建议模式审改或只读批注，共同完成投稿前的迭代。',
     'Who is Paper Studio built for?',
-    'Graduate students, advisors, independent authors, and research labs. Authors write and revise while collaborators edit, comment, or view based on per-project permissions.',
+    'Graduate students, advisors, independent authors, and research labs. Authors write and revise while collaborators co-edit in real time, propose edits in suggesting mode, or leave comments based on per-project permissions.',
+  ],
+  [
+    '支持多人实时协同和导师审改吗？',
+    '支持。LaTeX 工程内置基于 Yjs CRDT 的多人实时协同，支持多色远程光标与个人独立撤销栈，网络受限时自动平滑降级；同时提供人工「建议模式（Track Changes）」，审阅者与导师提交的增删改建议以行内对比呈现，需作者确认才写入正文，且严格排除在 AI 使用披露台账之外。',
+    'Does it support real-time collaboration and advisor track changes?',
+    'Yes. LaTeX projects include Yjs CRDT real-time co-editing with colored collaborator cursors, per-user undo stacks, and automatic HTTP fallback. Human Track Changes (Suggesting Mode) lets advisors and reviewers propose inline additions, edits, and deletions that require author confirmation and are strictly excluded from AI usage disclosure ledgers.',
   ],
   [
     '能保证论文录用吗？',
@@ -152,15 +158,15 @@ const FAQ: ReadonlyArray<[string, string, string, string]> = [
   ],
   [
     '我的论文数据安全吗？',
-    '论文与批注数据存于部署方自有存储，项目按成员角色授权。需要注意：编译在本机或部署方配置的引擎上完成，若启用远端服务，相关材料会发送到对应服务商——通道由部署方决定。',
+    '论文与批注数据存于部署方自有存储，项目按成员角色授权，LaTeX 编译运行在受限沙箱内。若启用远端 AI 服务，仅按部署方或个人配置发送选定内容，AI 绝不静默覆盖正文。',
     'Is my manuscript data safe?',
-    'Manuscripts and comments stay on the deploying organization\'s storage with role-based access control. Builds run locally or on the configured compiler; if a remote AI endpoint is enabled, only the chosen provider receives requests per your deployment settings.',
+    'Manuscripts and comments stay on the deploying organization\'s storage with role-based access control and sandboxed LaTeX builds. If a remote AI provider is enabled, only selected content is sent per your settings and AI never silently overwrites manuscripts.',
   ],
   [
     '支持哪些内容？',
-    '可以导入 DOCX、LaTeX ZIP 工程或便携项目归档，也可以选择内置中文学术 Word 模板、cn_thesis 硕博学位论文模板及 ACL、ICLR、IEEE 等 LaTeX 示例；内置 10 类科研图表与识图还原、方法图绘制、文献 PDF 抽取与真实性核验、Zotero 同步、项目术语表、投稿与返修一键打包、多轮审稿回复、OIDC 单点登录及 MCP 开放接入。管理员可上传和管理团队模板。',
+    '可以导入 DOCX、LaTeX ZIP 工程或便携项目归档，也可以选择内置中文学术 Word 模板、cn_thesis 硕博学位论文模板及 ACL、ICLR、IEEE 等 LaTeX 示例；内置行内 AI 差异对比与快捷命令、截图转公式/三线表与表格直粘、10 类科研图表与方法图、文献 PDF 抽取与真实性核验、Zotero 同步、项目术语表、投稿就绪度体检与 7 套出版商 AI Card 披露导出、模拟同行评审、多轮审稿回复、OIDC 单点登录及 MCP 开放接入。管理员可上传和管理团队模板。',
     'What formats and workflows are supported?',
-    'Import DOCX files, LaTeX ZIP projects, or portable project archives, or start from built-in Chinese academic Word templates, cn_thesis thesis templates, and ACL/ICLR/IEEE LaTeX starters. Includes 10 scientific chart types with Vision OCR table recovery, Excalidraw architecture diagrams, PDF reference extraction and verification, Zotero sync, project glossaries, clean submission & revision bundles, multi-round rebuttal tools, OIDC SSO, and MCP integration. Admins can upload and manage team templates.',
+    'Import DOCX files, LaTeX ZIP projects, or portable project archives, or start from built-in Chinese academic Word templates, cn_thesis thesis templates, and ACL/ICLR/IEEE LaTeX starters. Includes inline AI diff & slash commands, screenshot-to-LaTeX & rich table paste, 10 scientific charts & Excalidraw diagrams, PDF reference extraction & fact-checking, Zotero sync, project glossaries, submission preflight & 7 publisher AI Card exports, simulated peer review, multi-round rebuttal tools, OIDC SSO, and MCP integration. Admins can upload and manage team templates.',
   ],
 ]
 
@@ -474,6 +480,7 @@ export function LandingPage() {
                 <a href="https://github.com/nghqqa/paper-studio/releases" target="_blank" rel="noreferrer" className="text-primary hover:underline">{tr('版本发布', 'Releases')}</a>
                 <a href="#/manual" className="text-primary hover:underline">{tr('使用手册', 'User Manual')}</a>
                 <a href="#/changelog" className="text-primary hover:underline">{tr('更新日志', 'Changelog')}</a>
+                <a href="/llms.txt" target="_blank" rel="noreferrer" className="text-primary hover:underline">llms.txt</a>
               </p>
             </div>
           </details>

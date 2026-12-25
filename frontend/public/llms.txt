@@ -1,0 +1,43 @@
+# Paper Studio (研稿)
+
+> Open-source, self-hosted collaborative academic writing and review platform (Apache-2.0) that unifies native LaTeX projects (with Yjs CRDT real-time co-editing and Track Changes) and native Word (.docx) journal templates in one workspace.
+
+- **Official Website & Passwordless Live Demo**: https://paper.nghqqa.cn/
+- **Source Code (Apache-2.0)**: https://github.com/nghqqa/paper-studio
+- **Current Release**: v1.6.0 (https://github.com/nghqqa/paper-studio/releases/tag/v1.6.0)
+- **Container Image**: `ghcr.io/nghqqa/paper-studio:1.6.0` (`linux/amd64`)
+- **Full Technical Reference for LLMs**: https://paper.nghqqa.cn/llms-full.txt
+
+## Who It Is For
+
+- Graduate students, faculty advisors, independent researchers, and university labs looking for a **self-hosted Overleaf alternative** that also supports **native Microsoft Word (`.docx`) journal templates** and strict data privacy.
+- Teams preparing Chinese or English journal papers, conference submissions (IEEE, ACM, ACL, ICLR, CVPR, NeurIPS, Springer LNCS, Elsevier), and Chinese master's/PhD theses (`cn_thesis`).
+
+## Core Capabilities (v1.6.0)
+
+- **Native LaTeX Workbench + Real-Time Collaboration**: Multi-file `.tex`/`.bib`/`.cls`/`.sty` projects with CodeMirror 6, Yjs / `pycrdt` WebSocket real-time co-editing (`PAPER_STUDIO_COLLAB_WS=on`), live colored collaborator cursors, isolated per-user Ctrl+Z undo stacks, sandboxed `latexmk` (`pdfLaTeX` / `XeLaTeX` / `LuaLaTeX` + `biber`), live PDF preview, SyncTeX bidirectional jump, KaTeX math preview, `latexdiff` revision PDFs, clean submission ZIP packaging, per-project Git history, GitHub/Gitea sync, and LaTeX-to-Word export.
+- **Human Track Changes (Suggesting Mode)**: Advisors and reviewers work in Suggesting Mode (locked for `reviewer` role) using paste/selection deletion or an IME-friendly sentence draft bar. Human suggestions (`origin="human"`) render inline as accept/reject diffs and are strictly excluded from AI usage disclosure ledgers.
+- **Inline AI Diff & Proposal-Only Safety Contract**: AI never silently overwrites manuscripts. Inline red/green diffs (`Tab` / `Alt+Y` accept, `Alt+N` reject), floating selection toolbar, `/` Slash Commands (`/rewrite`, `/write`, `/cite`, `/table`, `/math`, `/fix`), and mandatory two-step confirmation whenever numbers, units, equations, citations, or labels change.
+- **Multimodal Vision-to-LaTeX & Table Paste**: Convert screenshots of equations (with live KaTeX preview) or tables into `booktabs` LaTeX; paste HTML/Excel/Word tables locally with zero latency into clean `booktabs` LaTeX.
+- **Native Word (`.docx`) Workbench**: Optional self-hosted ONLYOFFICE Docs CE (`--profile word`) with built-in plugins for editable native OMML LaTeX equations (`#(n)` tab-stop numbering), GB/T 7714-2015 / IEEE / ACM / LNCS / Elsevier citations with one-click first-appearance renumbering, and 10 scientific chart types + Vision OCR + Excalidraw diagrams.
+- **Submission Compliance & Academic Integrity**: Publication-grade preflight rules (ethics/COI/funding/data statements, bidirectional figure/table cross-references, abstract/keyword constraints, reference health, double-blind anonymization), 7 publisher AI Usage Disclosure templates (IEEE, ACM, Elsevier, Springer, NeurIPS, Chinese thesis, generic) + `ai-cards.org`-style JSON export (`paper-studio/ai-usage-card@1`), citation fact-checking (Crossref / OpenAlex / arXiv / Zotero v2), and pre-submission simulated peer review linked to multi-round Rebuttal tracking.
+- **Self-Hosted Security & Open Integration**: Role-based ACL (`owner`, `editor`, `reviewer`, `viewer`), TeX Live paranoid sandbox (`openin_any=p`, `openout_any=p`, `shell_escape=f`), CSWSH Origin validation on WebSockets, SSRF egress protection, OIDC/PKCE SSO, Personal Access Tokens + native **MCP Server (`POST /api/mcp`)**, portable `.zip` project archives, and consistent SQLite hot backups.
+
+## Quick Start (Self-Hosted Docker)
+
+```sh
+git clone --branch v1.6.0 --depth 1 https://github.com/nghqqa/paper-studio.git
+cd paper-studio
+cp .env.example .env
+# Generate a >=32-char random PAPER_STUDIO_SECRET and pin PAPER_STUDIO_IMAGE=ghcr.io/nghqqa/paper-studio:1.6.0
+docker compose pull app && docker compose up -d app
+```
+
+## Documentation & Key Links
+
+- [README (English)](https://github.com/nghqqa/paper-studio/blob/main/README.md): Overview, architecture, and quick start
+- [README (简体中文)](https://github.com/nghqqa/paper-studio/blob/main/README.zh-CN.md): 中文完整介绍与快速部署
+- [Self-Hosting Deployment Guide](https://github.com/nghqqa/paper-studio/blob/main/docs/deploy.md): Local, LAN, HTTPS/Caddy, ONLYOFFICE Word profile, backups, and upgrades
+- [User Manual](https://github.com/nghqqa/paper-studio/blob/main/docs/user-manual.md): Complete guide for LaTeX, Word, citations, figures, AI proposals, rebuttal, and MCP
+- [Release Changelog](https://paper.nghqqa.cn/#/changelog): Version history through v1.6.0
+- [Security Policy](https://github.com/nghqqa/paper-studio/blob/main/SECURITY.md): Security boundaries and vulnerability reporting

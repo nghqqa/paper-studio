@@ -12,6 +12,8 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import indexHtml from '../../../../index.html?raw'
+import llmsFullTxt from '../../../../public/llms-full.txt?raw'
+import llmsTxt from '../../../../public/llms.txt?raw'
 import robotsTxt from '../../../../public/robots.txt?raw'
 import sitemapXml from '../../../../public/sitemap.xml?raw'
 import { AuthBrand } from '../AuthFrame'
@@ -93,12 +95,12 @@ describe('产品文案统一（研稿 · Paper Studio）', () => {
     expect(pageFaq).toEqual(ldFaq)
     // 落地页文案不得宣传未实现能力
     const allFaqText = pageFaq.map((f) => f.name + f.text).join()
-    for (const banned of ['AI 提案', '实时协同编辑', '模板市场']) {
+    for (const banned of ['模板市场']) {
       expect(allFaqText).not.toContain(banned)
     }
   })
 
-  it('SEO 与社交卡片元数据完备且无重复标签', () => {
+  it('SEO、GEO（llms.txt / JSON-LD / noscript）与社交卡片元数据完备且无重复标签', () => {
     const doc = new DOMParser().parseFromString(indexHtml, 'text/html')
     expect(doc.head.querySelectorAll('title')).toHaveLength(1)
     expect(doc.head.querySelectorAll('meta[name="description"]')).toHaveLength(1)
@@ -125,9 +127,19 @@ describe('产品文案统一（研稿 · Paper Studio）', () => {
     expect(app?.url).toBe('https://paper.nghqqa.cn/')
     expect(app?.codeRepository).toBe('https://github.com/nghqqa/paper-studio')
     expect(app?.license).toBe('https://opensource.org/licenses/Apache-2.0')
+    expect(app?.softwareVersion).toBe('1.6.0')
+
+    // 无 JS 爬虫兜底语义摘要与 llms.txt 完备
+    expect(indexHtml).toContain('<noscript>')
+    expect(indexHtml).toContain('https://paper.nghqqa.cn/llms.txt')
+    expect(llmsTxt).toContain('# Paper Studio')
+    expect(llmsTxt).toContain('v1.6.0')
+    expect(llmsTxt).toContain('Yjs')
+    expect(llmsFullTxt).toContain('Track Changes')
+    expect(llmsFullTxt).toContain('ai-usage-card@1')
 
     const locs = [...sitemapXml.matchAll(/<loc>(.*?)<\/loc>/g)].map((m) => m[1].trim())
-    expect(locs.length).toBeGreaterThanOrEqual(1)
+    expect(locs.length).toBeGreaterThanOrEqual(3)
     for (const loc of locs) {
       expect(loc.startsWith('https://paper.nghqqa.cn/')).toBe(true)
       expect(loc).not.toContain('#')
@@ -174,7 +186,7 @@ describe('产品文案统一（研稿 · Paper Studio）', () => {
     const el = await renderLanding()
     const text = el.textContent ?? ''
     expect(text).toContain('研稿 · Paper Studio')
-    expect(text).toContain('批注与协作')
+    expect(text).toContain('建议模式')
     expect(text).toContain('自动保存')
     for (const s of ['学生 / 研究生', '导师']) expect(text).toContain(s)
     // 旧品牌与未实现能力不得出现
