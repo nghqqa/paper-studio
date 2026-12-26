@@ -27,12 +27,40 @@ export const CHANGE_CATEGORY_META: Record<ChangeCategory, { label: string; label
   fix: { label: '问题修复', labelEn: 'Fix', tone: 'ok' },
 }
 
-export const LATEST_RELEASE_VERSION = 'v1.6.2'
+export const LATEST_RELEASE_VERSION = 'v1.6.3'
 
 /**
  * 面向科研用户的版本演进记录（按发布时间倒序）。
  */
 export const CHANGELOG_RELEASES: ReleaseEntry[] = [
+  {
+    id: 'v1.6.3',
+    version: 'v1.6.3',
+    date: '2026-12-26',
+    title: '课题组私有化独立部署增强、双端字体挂载与完整开源手册升级',
+    titleEn: 'Lab Self-Hosting Hardening, Dual-Engine Custom Fonts & Updated Open-Source Manuals',
+    summary: '完善高校课题组私有部署全链路：Compose 直接透传全部团队治理与集成变量、./fonts 自定义授权字体同时赋能 Word 与 XeLaTeX、新增 Nginx 单域名反代模板，并同步升级部署指南、原生 MCP Server 指南与在线用户手册至 v1.6.3。',
+    summaryEn: 'Streamlined independent lab self-hosting: Docker Compose now passes through all team governance and integration env vars directly, ./fonts licensed fonts are indexed for both Word and XeLaTeX, added a single-origin Nginx reverse-proxy template, and refreshed deployment, MCP Server, and user manuals to v1.6.3.',
+    badge: '最新',
+    badgeEn: 'Latest',
+    changes: [
+      {
+        category: 'feature',
+        text: 'Docker Compose 补全团队级环境变量直通（注册邀请码与校内邮箱域名白名单、LuaLaTeX 与 Yjs 开关、全组 AI 兜底、SMTP 邮件与 OIDC 单点登录，无需手写额外 override 文件），并为 app 容器增加 ./fonts 自定义字体只读挂载与启动自动 fc-cache 索引。',
+        textEn: 'Expanded docker-compose.yml env passthrough for lab registration policies, LuaLaTeX/Yjs toggles, shared AI fallback, SMTP notifications, and direct OIDC SSO, plus read-only ./fonts mounting with automatic fc-cache indexing on app startup for XeLaTeX.',
+      },
+      {
+        category: 'improvement',
+        text: '升级自托管指南（docs/deploy.md）至课题组独立部署标准，补齐硬件/并发调优表、校园网单端口反代、离线机房镜像导入/导出命令，并新增 Nginx 单域名反代示例（含 WebSocket 与 SSE 零缓冲配置）。',
+        textEn: 'Upgraded docs/deploy.md for research lab deployments with hardware/concurrency sizing, single-port LAN proxy setup, air-gapped docker save/load instructions, and a single-origin Nginx proxy example supporting WebSockets and unbuffered SSE.',
+      },
+      {
+        category: 'improvement',
+        text: '重写原生 MCP Server 接入指南（docs/mcp.md）并同步在线用户手册（#/manual）与 docs/user-manual.md 至 v1.6.3 全量能力（Yjs 实时协同、人工建议模式、行内 AI Diff、7 出版商 AI Card 与模拟评审）。',
+        textEn: 'Rewrote the native MCP Server guide (docs/mcp.md) to match POST /api/mcp and ps_pat_ tokens, and synced both #/manual and docs/user-manual.md with v1.6.3 features.',
+      },
+    ],
+  },
   {
     id: 'v1.6.2',
     version: 'v1.6.2',
@@ -41,8 +69,6 @@ export const CHANGELOG_RELEASES: ReleaseEntry[] = [
     titleEn: 'SEO & GEO Metadata Upgrade, llms.txt Support, and iOS Home Screen Icon',
     summary: '全面更新官网与开源文档至最新实时协同与合规披露能力，新增面向 AI 搜索引擎的 llms.txt / llms-full.txt、结构化主 DOM 摘要与 180×180 PNG iOS 主屏图标，并加固前端异步测试稳定性。',
     summaryEn: 'Aligned public metadata and bilingual documentation with real-time LaTeX collaboration and compliance features, added llms.txt / llms-full.txt for AI search engines, improved static DOM semantics and iOS PNG touch icons, and hardened async frontend test stability.',
-    badge: '最新',
-    badgeEn: 'Latest',
     changes: [
       {
         category: 'improvement',

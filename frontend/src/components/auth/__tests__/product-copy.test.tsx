@@ -129,15 +129,15 @@ describe('产品文案统一（研稿 · Paper Studio）', () => {
     expect(app?.url).toBe('https://paper.nghqqa.cn/')
     expect(app?.codeRepository).toBe('https://github.com/nghqqa/paper-studio')
     expect(app?.license).toBe('https://opensource.org/licenses/Apache-2.0')
-    expect(app?.softwareVersion).toBe('1.6.2')
-    expect(app?.releaseNotes).toBe('https://github.com/nghqqa/paper-studio/releases/tag/v1.6.2')
+    expect(app?.softwareVersion).toBe('1.6.3')
+    expect(app?.releaseNotes).toBe('https://github.com/nghqqa/paper-studio/releases/tag/v1.6.3')
 
     // 主 DOM 静态 <h1> 与 <noscript> 语义摘要及 llms.txt 完备
     expect(doc.body.querySelector('#root h1')?.textContent).toContain('研稿 · Paper Studio')
     expect(indexHtml).toContain('<noscript>')
     expect(indexHtml).toContain('https://paper.nghqqa.cn/llms.txt')
     expect(llmsTxt).toContain('# Paper Studio')
-    expect(llmsTxt).toContain('v1.6.2')
+    expect(llmsTxt).toContain('v1.6.3')
     expect(llmsTxt).toContain('Yjs')
     expect(llmsFullTxt).toContain('Track Changes')
     expect(llmsFullTxt).toContain('ai-usage-card@1')
@@ -214,11 +214,14 @@ describe('产品文案统一（研稿 · Paper Studio）', () => {
     expect(host.textContent).not.toMatch(/专利|发明人|代理师|案卷|权利要求|说明书|CNIPA/)
   })
 
-  it('在线手册（#/manual）已同步至 v1.4.2 并保持纯学术语义', async () => {
+  it('在线手册（#/manual）已同步至 v1.6.3 并保持纯学术语义', async () => {
     host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host)
     await act(async () => root!.render(<ManualPage />))
     const text = host.textContent ?? ''
-    expect(text).toContain('v1.4.2')
+    expect(text).toContain('v1.6.3')
+    expect(text).toContain('Yjs')
+    expect(text).toContain('Track Changes')
+    expect(text).toContain('AI Card')
     expect(text).toContain('MCP')
     expect(text).toContain('术语表')
     expect(text).toContain('返修包')

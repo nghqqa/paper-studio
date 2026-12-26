@@ -1,21 +1,23 @@
-# 研稿个人自托管指南
+# 研稿个人与课题组自托管指南
 
-适用于公开版 Paper Studio v1.4.10。先在本机建好管理员账号、编译第一篇论文，再按需要启用 Word、AI 或公网访问。应用容器自带 TeX Live、Pandoc 和 SQLite，账号、论文源码、已保存的 Word 原稿和编译产物都在挂载到 `/data` 的应用数据卷里。
+适用于公开版 Paper Studio **v1.6.3**。支持个人本机单容器快速上手，也支持高校课题组在实验室服务器 / 校园网内网 / 公网 VPS 独立部署。应用容器自带 TeX Live（`pdflatex` / `xelatex` / `lualatex` / `biber`）、Pandoc、Yjs 实时协同服务和 SQLite，账号、论文源码、已保存的 Word 原稿和编译产物全部留存在部署方自有主机的 `/data` 数据卷中，数据不出课题组。
 
 ## 准备
 
-安装 Git 和带 Compose 的 Docker。Windows 使用 Docker Desktop 的 Linux 容器模式。用 `docker version` 确认能看到 Server，再运行 `docker compose version`。v1.4.10 公开应用镜像提供 `linux/amd64`；本指南在 x86-64 的 Windows Docker Desktop 上验证。Apple Silicon 和 ARM 服务器没有该版本的原生预构建镜像，amd64 模拟运行的性能及 Word 兼容性尚待验证。
+安装 Git 和带 Compose 的 Docker。Windows 使用 Docker Desktop 的 Linux 容器模式。用 `docker version` 确认能看到 Server，再运行 `docker compose version`。v1.6.3 公开应用镜像提供 `linux/amd64`；本指南在 x86-64 Linux 与 Windows Docker Desktop 上验证。Apple Silicon（M1–M4 Mac）和 ARM 服务器目前没有该版本的原生预构建镜像，amd64 模拟运行内存开销较高且 Word 兼容性尚待验证。
 
-| 需要的功能 | 容器 | 资源与下载 |
-| --- | --- | --- |
-| 编辑 LaTeX、编译 PDF、管理文献 | `app` | 默认上限 2 GB 内存、2 CPU。首次拉取会下载包含 TeX Live 的应用镜像 |
-| 同时在线编辑 Word | 增加 `onlyoffice` | 文档服务另有默认上限 4 GB 内存、2 CPU；另需下载其镜像并等待字体初始化 |
-| 使用论文助手 | 复用 `app` | 需要可从容器访问的模型服务、API Key 和模型名 |
+| 使用规模 | 推荐配置 | 建议 `.env` 资源参数 | 说明 |
+| --- | --- | --- | --- |
+| 个人本机 / 2–5 人小团队（仅 LaTeX） | 2C / 4 GB 内存 / ≥15 GB 磁盘 | 默认（`BACKEND_CPUS=2`、`BACKEND_MEM=2g`、`PAPER_STUDIO_LATEX_CONCURRENCY=1`） | 单容器 `app`，首次拉取含 TeX Live 镜像约数 GB |
+| 个人本机 / 小团队（LaTeX + Word） | 4C / 8 GB 内存 / ≥25 GB 磁盘 | 同上 + 开启 `--profile word`（`ONLYOFFICE_MEM=4g`、`ONLYOFFICE_CPUS=2`） | 增加 `onlyoffice` 容器，首次启动需等待字体初始化 |
+| 10–25 人高校课题组服务器（双模） | 8C / 16–32 GB 内存 / ≥50 GB 磁盘 | `BACKEND_CPUS=4`、`BACKEND_MEM=6g`、`PAPER_STUDIO_LATEX_CONCURRENCY=3`、`ONLYOFFICE_MEM=6g` | 调高并发编译槽位，避免多人同时按保存时排队等待 |
+
+> **说明**：启用 AI 论文助手复用 `app` 容器，不需要本地 GPU，只需容器可访问的 OpenAI 兼容模型接口（个人 Key、课题组共享 Key 或校内大模型网关）。
 
 ### 下载指定版本
 
 ```sh
-git clone --branch v1.4.10 --depth 1 https://github.com/nghqqa/paper-studio.git
+git clone --branch v1.6.3 --depth 1 https://github.com/nghqqa/paper-studio.git
 cd paper-studio
 ```
 
@@ -39,11 +41,11 @@ $rng.Dispose()
 [BitConverter]::ToString($bytes).Replace('-', '').ToLowerInvariant()
 ```
 
-把输出的 64 个十六进制字符填入 `.env` 的 `PAPER_STUDIO_SECRET`。保留这份密钥供重启、升级和恢复使用；`.env` 仅交给实例管理员。
+把输出的 64 个十六进制字符填入 `.env` 的 `PAPER_STUDIO_SECRET`。保留这份密钥供重启、升级和恢复使用；`.env` 仅交给实例管理员（Linux 建议 `chmod 600 .env`）。
 
 ### 会话密钥启动校验（v1.4.10）
 
-> 本节的全部校验**从 v1.4.10 开始生效**。v1.4.9 及更早版本不做这些校验，带着示例密钥也能启动；升级到含本补丁的版本之前，请先完成本节末尾的自查。
+> 本节的全部校验**从 v1.4.10 开始生效**。v1.4.9 及更早版本不做这些校验，带着示例密钥也能启动；升级到 v1.6.3 之前，请先完成本节末尾的自查。
 
 启用账号时，应用在**开始提供服务之前**校验账号开关和实际生效的密钥。不合格时容器立即退出、端口不可达，并在日志中给出明确报错（`docker compose logs app`）。应用不会替你生成或替换密钥。
 
@@ -51,7 +53,7 @@ $rng.Dispose()
 
 - 公开版 Compose（仓库根目录）默认 `on`，此时必须有合格密钥。
 - `off` 是显式的单人模式：应用不要求登录，也不需要密钥，能访问到该地址的人拥有全部权限（包括管理功能）。只适合绑定在本机回环地址的可信环境。
-- 只接受 `on` / `off`（不区分大小写）。`yes`、`true`、`1` 这类写法，以及带引号的纯空白（`PAPER_STUDIO_AUTH="   "`），以前会被当成关闭，实例会在无人察觉的情况下不要求登录；现在启动直接报错。
+- 只接受 `on` / `off`（不区分大小写）。`yes`、`true`、`1` 这类写法，以及带引号的纯空白（`PAPER_STUDIO_AUTH="   "`），现在启动会直接报错拒绝。
 
 **密钥解析规则**。仓库根目录的 Compose 会将新旧变量都传给应用。沿用旧密钥时，请保留 `PATENT_STUDIO_SECRET` 原值，并清空或删除新示例中的 `PAPER_STUDIO_SECRET` 占位行。
 
@@ -75,9 +77,6 @@ $rng.Dispose()
 **升级前自查**。使用目标版本的 Compose 文件和镜像标签，在当前实例运行期间执行以下命令。校验结果只显示变量名及需要修正的问题。
 
 ```sh
-# 公开版（仓库根目录）。自查命令运行的是 .env 中 PAPER_STUDIO_IMAGE 指向的镜像，
-# 该镜像需要含本补丁才有这些校验（v1.4.9 镜像里没有）。
-# 能打印「账号配置检查通过」即可启动；不合格时会把启动时的同一条报错原样打印出来。
 docker compose pull app
 docker compose run --rm --no-deps --entrypoint python app -c "from app import config; config.validate_auth_mode(); config.validate_auth_secret(); print('账号配置检查通过')"
 ```
@@ -93,7 +92,7 @@ docker compose run --rm --no-deps --entrypoint python app -c "from app import co
 在 `.env` 中**修改已有行**。下面的端口绑定使第一次注册仅对本机开放。这里显式指定浏览器地址，是因为 `PAPER_PORT` 同时含有监听地址和端口。
 
 ```dotenv
-PAPER_STUDIO_IMAGE=ghcr.io/nghqqa/paper-studio:1.4.10
+PAPER_STUDIO_IMAGE=ghcr.io/nghqqa/paper-studio:1.6.3
 PAPER_PORT=127.0.0.1:8000
 PAPER_STUDIO_PUBLIC_ORIGIN=http://127.0.0.1:8000
 ```
@@ -105,11 +104,13 @@ docker compose up -d app
 docker compose ps
 ```
 
-等 `app` 显示 `healthy`。在浏览器打开 [健康检查](http://127.0.0.1:8000/api/health)，应看到 `{"ok":true}`。然后打开 [本机研稿](http://127.0.0.1:8000)，注册自己的邮箱。**首个注册账号自动成为管理员**。仅供自己使用时，在管理后台的「注册策略」选择「关闭自助注册」并保存。
+等 `app` 显示 `healthy`。在浏览器打开 [健康检查](http://127.0.0.1:8000/api/health)，应看到 `{"ok":true}`。然后打开 [本机研稿](http://127.0.0.1:8000)，注册自己的邮箱。**首个注册账号自动成为管理员**。
+
+> **课题组上线必做**：完成首个管理员账号注册后，请立即进入右上角「管理后台 → 注册策略」改为**「仅邀请码注册」**、**「关闭自助注册」**，或配置**「允许注册的邮箱域名白名单」**（如 `tsinghua.edu.cn` / `pku.edu.cn`），避免校园网或公网无关人员注册。也可以在 `.env` 中预设 `PAPER_STUDIO_REGISTRATION_MODE=invite_only` 与 `PAPER_STUDIO_REGISTRATION_ALLOWED_DOMAINS`。
 
 单人自用且不需要登录时，在 `.env` 中显式设置 `PAPER_STUDIO_AUTH=off`：应用不要求登录，也不需要会话密钥，能访问到该地址的人拥有全部权限，因此只适合绑定在本机回环地址的可信环境。规则见[会话密钥启动校验](#会话密钥启动校验v1410)。
 
-第一次验收可以新建 LaTeX 项目，选择 IEEE 模板，编译后下载 PDF。运行 `docker compose restart app`，等服务就绪后重新打开项目，应仍能看到原稿和 PDF。部署在远程服务器时，可先在自己的电脑执行 `ssh -L 18000:127.0.0.1:8000 用户名@服务器`，通过 `http://127.0.0.1:18000` 完成首次注册。
+第一次验收可以新建 LaTeX 项目，选择 IEEE 或 `cn_thesis` 硕博模板，编译后下载 PDF。运行 `docker compose restart app`，等服务就绪后重新打开项目，应仍能看到原稿和 PDF。部署在远程实验室服务器时，可先在自己的电脑执行 `ssh -L 18000:127.0.0.1:8000 用户名@服务器`，通过 `http://127.0.0.1:18000` 完成首次注册。
 
 ## 本机或局域网 Word
 
@@ -130,7 +131,7 @@ docker compose ps -a
 
 `onlyoffice-config-check` 显示 `Exited (0)` 表示密钥检查成功。等 `app` 和 `onlyoffice` 均显示 `healthy`。打开 [Word 服务健康检查](http://127.0.0.1:9980/healthcheck)，应返回 `true`；再查看 [应用就绪状态](http://127.0.0.1:8000/api/meta)，确认 `word_editor_ready` 为 `true`。在研稿中新建 Word 项目，输入一句话，保存，关闭并重新打开，确认正文仍在。
 
-**同一局域网的其他电脑也要访问**时，在已建好管理员账号后，把下例的 `192.168.1.50` 换成部署主机的实际局域网 IP，再运行 `docker compose up -d`。允许可信局域网访问这两个端口，作者用 `http://192.168.1.50:8000` 打开研稿。
+**校园网 / 局域网多台电脑访问（方案 A：直连双端口）**：在已建好管理员账号并收紧注册策略后，把下例的 `192.168.1.50` 换成实验室服务器的实际内网 IP，再运行 `docker compose up -d`。防火墙放行 8000 与 9980 端口，成员用 `http://192.168.1.50:8000` 打开研稿：
 
 ```dotenv
 PAPER_PORT=192.168.1.50:8000
@@ -139,7 +140,23 @@ ONLYOFFICE_BIND=192.168.1.50
 PAPER_STUDIO_ONLYOFFICE_URL=http://192.168.1.50:9980
 ```
 
-浏览器需要访问上面两个外部地址。Compose 网络内，应用通过 `http://onlyoffice` 访问文档服务，文档服务通过 `http://app:8000` 获取和回传文件。期刊用到的授权字体可放到 `./fonts` 后重启 `onlyoffice`。更多编辑与保存操作见 [Word 指南](word-editor.md)。
+**校园网 / 局域网无域名单端口访问（方案 B：推荐，只开一个端口）**：若机房防火墙只允许放行一个端口（例如 `8080`），可复用 `docker-compose.proxy.yml` 内的 Caddy 做单入口反代，消除双端口与跨域烦恼：
+
+```dotenv
+SITE_ADDRESS=:80
+PROXY_HTTP_PORT=8080
+PAPER_PORT=127.0.0.1:8000
+ONLYOFFICE_BIND=127.0.0.1
+PAPER_STUDIO_PUBLIC_ORIGIN=http://192.168.1.50:8080
+PAPER_STUDIO_ONLYOFFICE_URL=http://192.168.1.50:8080/ds
+PAPER_STUDIO_ONLYOFFICE_PUBLIC_URL=http://app:8000
+```
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.proxy.yml --profile word up -d
+```
+
+**自定义期刊 / 硕博学位论文授权字体（同时作用于 Word 与 XeLaTeX）**：将所在单位已获授权的 `.ttf` / `.otf` / `.ttc` 字体文件（如宋体 `simsun.ttc`、黑体 `simhei.ttf`、楷体、Times New Roman）放入仓库根目录的 `./fonts` 目录后重启服务（`docker compose restart app onlyoffice`）。`app` 容器会在启动时自动索引 `/usr/local/share/fonts/custom` 供 `xelatex` 编译使用，`onlyoffice` 也会自动加载这些字体用于 Word 排版。更多编辑与保存操作见 [Word 指南](word-editor.md)。
 
 ### Word 就绪探测与三个地址
 
@@ -222,9 +239,9 @@ docker compose exec -T onlyoffice curl -s -m 5 -o /dev/null -w '%{http_code}\n' 
 
 ## 公网单域名 HTTPS
 
-先按本机步骤注册管理员并设置注册策略。准备自己的域名，将 DNS 指向服务器，保证所配置的 IPv4/IPv6 均可达，并允许 TCP 80、443 入站供 Caddy 申请证书。示例需要服务器的这两个端口可用。已有反代时可参考[反代配置](../deploy/reverse-proxy/)。
+先按本机步骤注册管理员并设置注册策略。准备自己的域名，将 DNS 指向服务器，保证所配置的 IPv4/IPv6 均可达，并允许 TCP 80、443 入站供 Caddy 自动申请证书。已有 Nginx 或其他反代时，可直接使用 [单域名 Nginx 反代示例](../deploy/reverse-proxy/nginx.single-origin.conf.example)（已包含 Yjs WebSocket 转发与 SSE `proxy_buffering off`）或 [双域名 Nginx 示例](../deploy/reverse-proxy/nginx.conf.example)。
 
-在上述 Word 配置基础上修改以下值，把三处 `paper.example.org` 换成自己的域名。基础编排会发布应用和 Word 端口，下面的两个回环绑定让 8000、9980 仅能在服务器本机直连。外部用户统一走 Caddy。
+在上述 Word 配置基础上修改以下值，把三处 `paper.example.org` 换成自己的域名。基础编排会发布应用和 Word 端口，下面的两个回环绑定让 8000、9980 仅能在服务器本机直连，外部用户统一走 Caddy / Nginx：
 
 ```dotenv
 SITE_ADDRESS=paper.example.org
@@ -240,37 +257,53 @@ docker compose -f docker-compose.yml -f docker-compose.proxy.yml --profile word 
 docker compose -f docker-compose.yml -f docker-compose.proxy.yml --profile word ps
 ```
 
-核对端口列表中 8000 和 9980 绑定在 `127.0.0.1`。从外网访问自己的 `https://域名/api/health` 和 `https://域名/ds/healthcheck`，再通过 HTTPS 登录、打开 Word 文档、保存并重开。此模式后续整栈启动、停止及升级都要带上这两个 `-f` 参数。公开发布包已验证本地 HTTP 单入口下的 Word 编辑与保存；公网证书签发取决于实际域名、DNS 和端口连通性。
+核对端口列表中 8000 和 9980 绑定在 `127.0.0.1`。从外网访问自己的 `https://域名/api/health` 和 `https://域名/ds/healthcheck`，再通过 HTTPS 登录、打开 LaTeX 确认实时协同状态绿灯、打开 Word 文档保存并重开。此模式后续整栈启动、停止及升级都要带上这两个 `-f` 参数。
 
 ## 配置个人 AI 和可选登录
 
-登录后打开「账户 → AI 接入」，填写服务商提供的 OpenAI 兼容接口地址、自己的 API Key 和准确的交互模型名，点击保存。地址可以是主机根地址、带 `/v1` 的地址或代理前缀。后端容器须能访问它。在测试稿中选一句非敏感文字，让论文助手润色，查看流式回复和待采纳提案即可验证。调用使用所填账号的模型额度。
+### 1. AI 论文助手（个人接入 vs 课题组共享接入）
 
-如果机构需要 OIDC，v1.4.10 基础 Compose 只向容器传入显式列出的配置。先在 `.env` 填写示例中的 OIDC 参数；在根目录创建 `compose.oidc.yml`，让这些变量进入应用容器：
+- **个人接入（BYOK）**：任何成员登录后打开「账户 → AI 接入」，填写 OpenAI 兼容接口地址、个人 API Key 和模型名即可使用，个人配置优先于站点全局配置。
+- **课题组统一接入（推荐）**：管理员进入「管理后台（`#/admin`）→ AI 接入」，填写课题组共享的 DeepSeek / OpenAI 兼容接口或校内本地大模型网关（如 vLLM / Ollama / One-API），并可设置**全局日预算与每人每日 Token 上限**，无需重启容器即刻生效；也可通过 `.env` 的 `PAPER_STUDIO_AI_BASE_URL` / `PAPER_STUDIO_AI_KEY` 提供环境变量兜底。
+- **验证方法**：在测试稿中选中一句非敏感文字，让论文助手润色，确认流式回复与行内红删绿增 Diff 提案正常出现。所有 AI 建议均不会自动覆写正文。
 
-```yaml
-services:
-  app:
-    environment:
-      PAPER_STUDIO_OIDC_ISSUER: ${PAPER_STUDIO_OIDC_ISSUER:?set issuer}
-      PAPER_STUDIO_OIDC_CLIENT_ID: ${PAPER_STUDIO_OIDC_CLIENT_ID:?set client ID}
-      PAPER_STUDIO_OIDC_CLIENT_SECRET: ${PAPER_STUDIO_OIDC_CLIENT_SECRET:?set client secret}
-      PAPER_STUDIO_OIDC_REDIRECT_URI: ${PAPER_STUDIO_OIDC_REDIRECT_URI:?set callback URL}
-      PAPER_STUDIO_OIDC_LABEL: ${PAPER_STUDIO_OIDC_LABEL:-SSO}
-      PAPER_STUDIO_OIDC_AUTO_PROVISION: ${PAPER_STUDIO_OIDC_AUTO_PROVISION:-on}
+### 2. 课题组注册访问控制与邮箱通知（SMTP）
+
+- **锁死课题组内部访问**：在 `#/admin` →「注册策略」中设置为「仅邀请码注册」或「关闭自助注册」，或限定校内邮箱域名后缀；也可以在 `.env` 预设 `PAPER_STUDIO_REGISTRATION_MODE`、`PAPER_STUDIO_REGISTRATION_INVITE_CODE` 与 `PAPER_STUDIO_REGISTRATION_ALLOWED_DOMAINS`。
+- **可选 SMTP 邮件通知**：在 `.env` 中配置 `PAPER_STUDIO_SMTP_URL` 并重启 `app`（`docker compose up -d app`）：
+
+  ```dotenv
+  # SSL 加密端口（通常 465）
+  PAPER_STUDIO_SMTP_URL=smtps://user:pass@smtp.example.edu.cn:465?from=paper@example.edu.cn
+  # 或 STARTTLS 端口（通常 587）
+  # PAPER_STUDIO_SMTP_URL=smtp://user:pass@smtp.example.edu.cn:587?from=paper@example.edu.cn
+  ```
+
+  重启后进入 `#/admin` 页面点击「发送测试邮件」即可验证连通性（邮件密码仅在容器环境变量内读取，永不落盘也不回传前端）。
+
+### 3. 企业 / 校园网 OIDC 单点登录（SSO）
+
+根目录 `docker-compose.yml` 已直接透传 OIDC 变量（无需额外编写 override 文件）。在 `.env` 中取消注释并填入以下参数，再运行 `docker compose up -d app` 即可启用：
+
+```dotenv
+PAPER_STUDIO_OIDC_ISSUER=https://idp.example.edu/realms/lab
+PAPER_STUDIO_OIDC_CLIENT_ID=paper-studio
+PAPER_STUDIO_OIDC_CLIENT_SECRET=replace-with-oidc-client-secret
+PAPER_STUDIO_OIDC_REDIRECT_URI=https://paper.example.edu/api/auth/oidc/callback
+PAPER_STUDIO_OIDC_LABEL=校园统一身份认证 (SSO)
+PAPER_STUDIO_OIDC_AUTO_PROVISION=on
 ```
 
-使用公网单域名时，应用 OIDC 配置的完整命令为：
+回调地址须与身份提供方登记的 `https://你的域名/api/auth/oidc/callback` 完全一致。重建后打开 `/api/auth/oidc/config` 确认 `enabled` 为 `true`，再用实际机构账号测试登录。
 
-```sh
-docker compose -f docker-compose.yml -f docker-compose.proxy.yml -f compose.oidc.yml --profile word up -d
-```
+### 4. 可选引擎与协同开关
 
-其它部署按实际情况选择编排文件，保留基础编排和 OIDC 覆盖。回调地址须与身份提供方登记的 `https://你的域名/api/auth/oidc/callback` 完全一致。重建后打开 `/api/auth/oidc/config` 查看 `enabled`，再用实际机构账号测试登录。
+- **Yjs 实时协同**：默认开启（`PAPER_STUDIO_COLLAB_WS=on`）。若部署在不支持 WebSocket 的受限网关后，可设为 `off`，前端会自动无缝切回 HTTP 乐观锁保存。
+- **多租户模式启用 LuaLaTeX**：开启账号模式（`PAPER_STUDIO_AUTH=on`）后，出于 TeX 沙箱加固考虑默认禁用 `lualatex`。若课题组确实需要 LuaLaTeX 模板，在 `.env` 设置 `PAPER_STUDIO_ALLOW_LUALATEX=on` 并运行 `docker compose up -d app`。
 
 ## 备份、恢复和升级
 
-**备份整站**。在仓库根目录操作。先让所有作者保存并关闭 Word，等编译和导出完成。选一个全新的私有目录，下面使用相邻的 `../paper-backup-01`。每次备份换一个目录名。示例复制 `.env` 和基础编排。使用代理、OIDC 或自有字体时，一并把对应的编排文件、Caddyfile 和授权字体复制到备份目录。这些文件和备份应另存到其他磁盘或受控存储。Linux 上可先执行 `umask 077`。
+**备份整站**。在仓库根目录操作。先让所有作者保存并关闭 Word，等编译和导出完成。选一个全新的私有目录，下面使用相邻的 `../paper-backup-01`。每次备份换一个目录名。示例复制 `.env` 和基础编排。使用代理或自有字体时，一并把对应的编排文件、Caddyfile / Nginx 配置和 `./fonts` 目录复制到备份目录。这些文件和备份应另存到其他磁盘或受控存储。Linux 上可先执行 `umask 077`。
 
 ```sh
 mkdir ../paper-backup-01
@@ -315,12 +348,39 @@ docker compose -p paper-restore-01 --env-file ../paper-backup-01/restore.env -f 
 | 现象 | 先检查 |
 | --- | --- |
 | 端口已被占用 | 修改 `.env` 中的宿主端口，并同步修改对应的浏览器地址。例如本机 8000 改为 18000 时，`PAPER_PORT=127.0.0.1:18000` 和 `PAPER_STUDIO_PUBLIC_ORIGIN=http://127.0.0.1:18000` 要一起改 |
-| Docker 拉取失败 | 确认 Docker 在运行、网络能访问 GHCR；Word 镜像来自 Docker Hub。若要自行构建，下面有本地镜像用法 |
+| 国内实验室机房拉取 GHCR / Docker Hub 超时 | 方案 1：在有稳定外网的电脑执行离线打包导出再拷贝进机房导入（见下方离线导入命令）；方案 2：配置 `.env` 中的 `APT_MIRROR` / `PYPI_MIRROR` / `NPM_MIRROR` 在本机从源码构建 |
+| 多人同时编译 LaTeX 提示排队超时 | 课题组服务器请调大 `.env` 中的 `BACKEND_CPUS`、`BACKEND_MEM` 和 `PAPER_STUDIO_LATEX_CONCURRENCY`（例如 8C16G 机器设为 `4` / `6g` / `3`），再执行 `docker compose up -d app` |
+| 选择 `lualatex` 提示被禁用 | 多租户（`PAPER_STUDIO_AUTH=on`）默认禁用 LuaLaTeX 以强化沙箱；可信课题组在 `.env` 设置 `PAPER_STUDIO_ALLOW_LUALATEX=on` 并重建 `app` |
+| 放入 `./fonts` 的中文字体未在 XeLaTeX 生效 | 确认字体文件为 `.ttf`/`.otf`/`.ttc` 且已执行 `docker compose restart app`；查看 `docker compose logs app \| grep fonts` 应见 `custom fonts indexed` |
+| 经 Nginx 反代后 AI 回复卡顿或 Yjs 协同断开 | 核对 Nginx 配置是否已加入 `Upgrade` / `Connection` WebSocket 转发头及 `proxy_buffering off;`（详见 [nginx.single-origin.conf.example](../deploy/reverse-proxy/nginx.single-origin.conf.example)） |
 | 能打开研稿，Word 仍灰色 | 查看 `docker compose ps -a` 和 `docker compose logs --tail=50 onlyoffice-config-check onlyoffice`。先看密钥检查退出码，再看文档服务健康检查 |
-| 新建窗口里 Word 显示「暂不可用」或「检查中」 | 打开 `/api/meta` 看 `word_editor_health`：`error=timeout` 多为内部探测地址走了公网、网络太慢，或文档服务已停止（Docker Desktop 上停止的容器表现为超时而不是拒连）；`error=connect` 多为文档服务未启动或地址不可达。Word 已配置但暂时离线时，窗口提示「正在自动重试」并每 3 秒重查，恢复后自动重新启用，无需刷新；期间可先创建 LaTeX 论文。提示「尚未配置」时核对 `ONLYOFFICE_JWT_SECRET` 和服务地址。若提示「未开启」，请设置 `PAPER_STUDIO_WORD_EDITOR=on` 并执行 `docker compose up -d app`。详见 [Word 就绪探测与三个地址](#word-就绪探测与三个地址) |
+| 新建窗口里 Word 显示「暂不可用」或「检查中」 | 打开 `/api/meta` 看 `word_editor_health`：`error=timeout` 多为内部探测地址走了公网、网络太慢，或文档服务已停止；`error=connect` 多为文档服务未启动或地址不可达。详见 [Word 就绪探测与三个地址](#word-就绪探测与三个地址) |
 | 文档服务 `/healthcheck` 是 `true`，研稿却报未就绪 | 探测走的是应用容器配置的内部地址，超时 1.5 秒。按[按应用实际配置的地址排查](#按应用实际配置的地址排查)取出该地址并在应用容器里探测，确认状态码 200 且耗时明显小于 1.5 秒 |
 | 应用启动即退出，日志出现「启动失败」 | 「已启用账号」：会话密钥为空、纯空白、少于 32 个字符或仍是占位值；「账号开关取值无效」：`PAPER_STUDIO_AUTH`（或旧变量名）不是 `on` / `off`。按[会话密钥启动校验](#会话密钥启动校验v1410)修正后，再 `docker compose up -d` |
 | 本机能打开 Word，另一台电脑打不开 | 在作者电脑打开所填 Word 地址的 `/healthcheck`；核对浏览器地址、绑定的网卡、防火墙以及 HTTP/HTTPS 是否一致 |
 | 重启后像新安装 | 核对 Compose 项目名和 `app` 挂载到 `/data` 的卷。保留已有卷，找回原项目名和配置后启动 |
 
-**从源码构建**。先在 `.env` 将 `PAPER_STUDIO_IMAGE` 改为本地名称，如 `paper-studio:local-v1.4.10`，在对应版本的仓库根目录执行 `docker compose build app`，再执行 `docker compose up -d --no-build --pull never app`。构建可用的源参数为 `APT_MIRROR`、`PYPI_MIRROR`、`NPM_MIRROR`，见[环境变量示例](../.env.example)。
+### 离线机房镜像导出与导入（无外网 / 受限校园网）
+
+在一台可访问外网的机器上拉取并打包镜像：
+
+```sh
+docker pull --platform linux/amd64 ghcr.io/nghqqa/paper-studio:1.6.3
+docker save ghcr.io/nghqqa/paper-studio:1.6.3 | gzip > paper-studio-1.6.3.tar.gz
+
+# 如需同时离线部署 Word 编辑器：
+docker pull --platform linux/amd64 onlyoffice/documentserver:10.0.0
+docker save onlyoffice/documentserver:10.0.0 | gzip > onlyoffice-10.0.0.tar.gz
+```
+
+将 `.tar.gz` 文件和本仓库代码拷贝到实验室服务器后导入并启动（跳过联网拉取）：
+
+```sh
+docker load -i paper-studio-1.6.3.tar.gz
+# 如需 Word：docker load -i onlyoffice-10.0.0.tar.gz
+docker compose up -d --pull never app
+```
+
+### 从源码构建
+
+先在 `.env` 将 `PAPER_STUDIO_IMAGE` 改为本地名称（如 `paper-studio:local-v1.6.3`），在对应版本的仓库根目录执行 `docker compose build app`，再执行 `docker compose up -d --no-build --pull never app`。国内网络可取消 `.env` 中 `APT_MIRROR`、`PYPI_MIRROR`、`NPM_MIRROR` 的注释以显著加速构建，见[环境变量示例](../.env.example)。

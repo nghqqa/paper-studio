@@ -6,10 +6,10 @@ import { brandName, useI18n } from '@/lib/i18n'
 
 /**
  * 在线用户手册页（#/manual）：匿名与登录态均可达，落地页与工作空间页脚可直达。
- * 内容与 docs/user-manual.md 保持同步（对应线上 v1.4.2）。
+ * 内容与 docs/user-manual.md 保持同步（对应线上 v1.6.3）。
  */
 
-const DOC_VERSION = 'v1.4.2'
+const DOC_VERSION = 'v1.6.3'
 
 const SECTIONS: { id: string; title: string; titleEn: string; items: string[]; itemsEn: string[] }[] = [
   {
@@ -51,16 +51,16 @@ const SECTIONS: { id: string; title: string; titleEn: string; items: string[]; i
     title: '3. LaTeX 论文工作台',
     titleEn: '3. LaTeX Paper Workbench',
     items: [
-      '导航与效率增强：支持已打开文件 Tab 栏、Ctrl+P 快速切换文件、跨文件大纲（\\input/\\include）、全工程字数统计、Ctrl+/ 行注释切换、环境/章节折叠与剪贴板/拖放上传插图。',
-      '公式、悬停与行内诊断：光标入数学环境自动呈现 KaTeX 实时预览；悬停 \\cite/\\ref/\\includegraphics/术语表即时展示题录、公式或图注上下文与缩略图；编译诊断直接以波浪线标示源码行并可触发 AI 修复，多人保存冲突提供对比合并弹窗。',
-      '搜索、符号与三线表：提供跨文件「搜索」、当前文件「查找替换」（Ctrl+F / Ctrl+H）、124 个 LaTeX 符号面板以及 CSV/TSV 三线表（booktabs）生成器（列极值自动加粗或下划线）。',
-      '编译、返修高亮与投稿打包：支持 pdflatex / xelatex / lualatex（含 biber）与 SyncTeX 双向定位；支持里程碑打标、latexdiff 返修高亮 PDF、返修包三件套（终稿 PDF + Diff PDF + 回复信）以及干净投稿源码 ZIP（去 % 注释保 \\% 与代码环境、附 .bbl、裁剪未引用图片），并支持远端 Git 推拉。',
+      '实时协同与建议模式：内置基于 Yjs CRDT 的多人实时同编（多色远程光标、个人独立 Ctrl+Z 撤销栈，断连自动降级 HTTP 乐观锁），并提供人工「建议模式（Track Changes）」供导师和审阅者提交行内增删改提案（严格不计入 AI 披露台账）。',
+      '导航、截图识别与表格直粘：支持已打开文件 Tab 栏、Ctrl+P 快切、跨文件大纲（\\input/\\include）、全工程字数统计、截图转公式（含 KaTeX 预览）/三线表，以及 Excel/Word/网页表格本地直粘转 booktabs。',
+      '悬停、符号与行内诊断：光标入数学环境自动呈现 KaTeX 实时预览；悬停 \\cite/\\ref/\\includegraphics/术语表即时展示题录、公式上下文与缩略图；编译诊断波浪线直达源码行并支持跨文件搜索与 124 项符号面板。',
+      '编译、返修高亮与投稿打包：支持 pdflatex / xelatex / lualatex（含 biber）与 SyncTeX 双向定位；支持里程碑打标、latexdiff 返修高亮 PDF、返修包三件套（终稿 PDF + Diff PDF + 回复信）以及干净投稿源码 ZIP，并支持远端 Git 推拉。',
     ],
     itemsEn: [
-      'Navigation & Editing: Open file tabs, Ctrl+P quick switcher, cross-file outline (\\input/\\include), project-wide word counts, Ctrl+/ comment toggle, section/environment folding, and clipboard/drag-and-drop figure uploads.',
-      'Math, Hover & Inline Diagnostics: Automatic KaTeX preview inside math blocks; hover previews for \\cite, \\ref, \\includegraphics, and glossary terms; inline compiler squiggles with AI fix proposals and 409 conflict diff merge dialogs.',
-      'Search, Symbols & Booktabs Tables: Cross-file search, Ctrl+F / Ctrl+H find & replace, 124-symbol KaTeX palette, and CSV/TSV booktabs table generator with automatic column min/max bold/underline styling.',
-      'Build, Latexdiff & Submission ZIP: pdflatex / xelatex / lualatex (+ biber) with SyncTeX; named milestones, latexdiff highlight PDFs, 3-piece revision kits (final PDF + diff PDF + rebuttal), clean submission ZIPs (stripping comments safely, bundling .bbl, pruning unused images), and remote Git push/pull.',
+      'Real-Time Co-Editing & Track Changes: Built-in Yjs CRDT co-editing (colored cursors, per-user Ctrl+Z undo stacks, automatic HTTP optimistic-lock fallback) plus Human Track Changes (Suggesting Mode) for advisors and reviewers, strictly excluded from AI disclosure ledgers.',
+      'Navigation, Screenshot OCR & Table Paste: Open file tabs, Ctrl+P quick switcher, cross-file outline (\\input/\\include), project-wide word counts, screenshot-to-LaTeX (equations with KaTeX preview & booktabs tables), and zero-latency Excel/Word/HTML table paste.',
+      'Hover, Symbols & Inline Diagnostics: Automatic KaTeX preview inside math blocks; hover previews for \\cite, \\ref, \\includegraphics, and glossary terms; inline compiler squiggles with cross-file search and a 124-symbol palette.',
+      'Build, Latexdiff & Submission ZIP: pdflatex / xelatex / lualatex (+ biber) with SyncTeX; named milestones, latexdiff highlight PDFs, 3-piece revision kits (final PDF + diff PDF + rebuttal), clean submission ZIPs, and remote Git push/pull.',
     ],
   },
   {
@@ -84,13 +84,13 @@ const SECTIONS: { id: string; title: string; titleEn: string; items: string[]; i
     titleEn: '5. Literature Reader, Glossary & Rebuttal',
     items: [
       '文献抽取、阅读器与核验：支持上传/拖拽论文 PDF 自动抽取 DOI/arXiv/标题并联网补全题录，支持文献全文 PDF 归档与分栏对照阅读；「真实性核验」通过 Crossref / OpenAlex / arXiv 校验标题、作者与撤稿状态，并支持 arXiv 预印本一键「升级正式版」与 Zotero 同步。',
-      '术语表与投稿体检：支持项目术语表与符号规范（从 .tex 自动扫描缩略语与自定义宏、编辑器补全悬停与一致性拦截）；LaTeX 新增 submission-readiness（投稿就绪度体检）及未使用图片/连字符检查。',
-      '审稿回复信（Rebuttal）：支持审稿意见拆条跟踪、外部批注一键转 Issue 或纳入回复信、AI 流式起草建议回复，以及导出 DOCX / TeX / MD 三种格式回复信。',
+      '术语表与出版级投稿体检：支持项目术语表与符号规范（从 .tex 自动扫描缩略语与自定义宏、编辑器补全悬停与一致性拦截）；submission-readiness 规则集确定性核查伦理/基金/数据声明、图表双向呼应与文献健康度，支持内联一键发起 AI 修复提案。',
+      '审稿回复信与模拟同行评审：支持投稿前 AI 模拟审稿预演并勾选转入回复信或待办 Issue；支持审稿意见拆条跟踪、外部批注一键纳入、AI 流式起草建议回复，以及导出 DOCX / TeX / MD 三种格式回复信。',
     ],
     itemsEn: [
       'Extraction, PDF Reader & Verification: Drag-and-drop paper PDFs to extract DOIs/arXiv IDs/titles and enrich metadata; archive PDFs for split-pane reading; verify authenticity and retraction status via Crossref / OpenAlex / arXiv; upgrade arXiv preprints to published venues and sync with Zotero.',
-      'Glossary & Preflight Checks: Maintain project terminology and notation conventions (auto-scanning acronyms/macros from .tex, editor autocomplete/hover, consistency checks) alongside LaTeX submission-readiness audits.',
-      'Rebuttal Letters: Break down reviewer points, promote external comments into Issues or rebuttal items, draft responses with streaming AI, and export DOCX, TeX, or Markdown rebuttal letters.',
+      'Glossary & Publication Preflight: Maintain project terminology and notation conventions (auto-scanning acronyms/macros from .tex, editor autocomplete/hover, consistency checks) alongside deterministic submission-readiness checks for ethics/funding/data statements, figure/table cross-references, and inline AI fix proposals.',
+      'Rebuttal & Simulated Peer Review: Run AI simulated peer reviews before submission and promote selected points into rebuttal items or Issues; break down reviewer points, draft responses with streaming AI, and export DOCX, TeX, or Markdown letters.',
     ],
   },
   {
@@ -98,14 +98,14 @@ const SECTIONS: { id: string; title: string; titleEn: string; items: string[]; i
     title: '6. AI 助手、MCP 接入、科研图表与管理',
     titleEn: '6. AI Assistant, MCP Integration, Charts & Admin',
     items: [
-      'AI 流式助手与 MCP 开放接入：支持 SSE 流式生成、中英学术互译、多轮微调（refine）、文献精读与真实文献卡片引用注入；开放个人访问令牌（PAT）与原生 MCP Server（POST /api/mcp），外部智能体与 AI 修改均严格遵循 Proposal-Only Diff 提案制，并支持一键生成中英双语 AI 使用披露声明。',
+      '行内 AI Diff、7 出版商 AI Card 与 MCP：支持行内红删绿增 Diff（Tab/Alt+Y 采纳、Alt+N 拒绝、敏感数值二次确认）、选区悬浮微条、/ Slash 命令与流式润色/翻译；支持导出 IEEE/ACM/Elsevier/Springer/NeurIPS/中文学位论文/通用 7 套 AI 使用披露与 AI Card JSON；开放 PAT（ps_pat_...）与原生 MCP Server（POST /api/mcp），严格遵循 Proposal-Only 契约。',
       '10 类科研图表与 Vision 识图：支持热力图、箱线图、雷达图、小提琴图、森林图、水平分组柱状图等 10 类图表，支持图片截图识图还原数据表、300/600 DPI PNG 与矢量 PDF/SVG 发布，以及 Excalidraw 方法架构图画布。',
-      '协同与站点管理：支持成员分级权限、编辑器在线协同头像（Presence）、免登录审阅链接（含脱敏修订摘要与下载/复制策略）与站内通知铃铛；在 #/account 管理个人 AI/PAT，管理员在 #/admin 可配置 OIDC 单点登录、注册控制、AI 配额、模板库与数据健康体检/SQLite 热备。',
+      '协同与站点管理：支持成员分级权限、编辑器在线协同头像（Presence）、免登录审阅链接、站内通知铃铛与 SMTP 邮件提醒；在 #/account 管理个人 AI/PAT，管理员在 #/admin 可配置 OIDC 单点登录、注册白名单与邀请码、AI 配额、模板库与数据健康体检/SQLite 热备。',
     ],
     itemsEn: [
-      'Streaming AI & MCP Access: SSE streaming edits, bilingual academic translation, multi-turn refinement, paper Q&A, and citation-aware card injection. Issue PAT tokens for the native MCP Server (POST /api/mcp) under a strict Proposal-Only Diff contract, and generate bilingual AI disclosure statements.',
+      'Inline AI Diff, 7 Publisher AI Cards & MCP: Red/green inline diffs in LaTeX (Tab/Alt+Y accept, Alt+N reject, two-step confirmation for protected values), selection floating toolbar, / slash commands, and streaming edits; export 7 publisher AI disclosure templates & AI Card JSON; issue PAT tokens (ps_pat_...) for the native MCP Server (POST /api/mcp) under a strict Proposal-Only contract.',
       '10 Scientific Chart Types & Vision OCR: Generate heatmaps, boxplots, radar, violin, forest, grouped horizontal bar charts and more; extract data tables from screenshots via Vision OCR; export 300/600 DPI PNG and vector PDF/SVG, or draw method diagrams in Excalidraw.',
-      'Collaboration & Administration: Role-based ACLs, presence avatars, guest review links, and notification bell. Manage personal AI keys and PATs under #/account; site admins configure OIDC SSO, registration policies, AI budgets, templates, and SQLite hot backups under #/admin.',
+      'Collaboration & Administration: Role-based ACLs, presence avatars, guest review links, notification bell, and optional SMTP email alerts. Manage personal AI keys and PATs under #/account; site admins configure OIDC SSO, registration policies, AI budgets, templates, and SQLite hot backups under #/admin.',
     ],
   },
 ]

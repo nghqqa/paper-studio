@@ -1,171 +1,102 @@
-# 知撰（Patent Studio）MCP Server
+# 研稿（Paper Studio）原生 MCP Server 接入指南
 
-让 Codex / Claude Code 等智能体通过 [MCP](https://modelcontextprotocol.io) 进场操作知撰平台中的专利案卷：读三书、拿块 AST、以 **CriticMarkup 建议**方式改块、lint / 体检 / 构建 / 导出 XML。设计定稿：`docs/plan/10-r7-r9-mcp-word-design.md` §3。
+研稿在后端直接内置了符合 [Model Context Protocol (MCP)](https://modelcontextprotocol.io) 的 **Streamable HTTP Server（`POST /api/mcp`）**，支持 Claude Code、Codex、Cursor 及自定义科研 Agent 安全读取论文工程、文献库、术语表、投稿体检报告，并以**严格人工审阅提案（Proposal-Only）**方式提交改写建议与行级批注。
 
-> 状态（2026-09-05，单元 F1）：13 个 v1 工具 + 资源 `patent://{pid}/docs/{book}` 已实现并有测试（`backend/tests/test_mcp.py`，15 例）；两种传输、PAT 生成/撤销、ACL 角色门、审计均落地。实测记录见文末「验证状态」。
+---
 
-## 两种传输
+## 核心安全红线（Proposal-Only Contract）
 
-| 方式 | 用途 | 启动 |
-|------|------|------|
-| stdio | 本机 Codex / Claude Code 直连，无需后端进程 | `cd backend && uv run python -m app.mcp` |
-| Streamable HTTP | 远程 / 多客户端；与 FastAPI 同进程 | `make dev` 后 `http://127.0.0.1:8000/mcp`（精确路径，无 `/mcp/`） |
+1. **绝不静默覆盖稿件**：所有外部 Agent 文本修改均通过 `paper_create_proposal` 写入待审阅队列（`origin="mcp"`, `status="pending"`），作者在工作台行内 Diff 面板显式点击采纳后才会写入 `.tex` 或 `.docx` 正文。
+2. **令牌作用域隔离**：个人访问令牌（PAT，前缀 `ps_pat_`）**仅允许访问 `/api/mcp` 端点**，无法调用站点其他管理、账号或文件直写接口；且后端强制叠加项目级成员角色权限（`viewer` / `editor`）。
+3. **凭据不留明文**：PAT 仅在签发响应中展示一次，服务端仅存储 SHA-256 摘要与脱敏前缀，支持按有效期自动过期或随时一键吊销。
 
-案卷目录同后端：环境变量 `PATENT_PROJECTS_DIR`（默认 `examples/`）。
+---
 
-## 鉴权
+## 协议与鉴权
 
-| `PATENT_STUDIO_AUTH` | stdio | HTTP `/mcp` |
-|---|---|---|
-| `off`（默认） | 身份 `local`，不设限 | 只允许 `127.0.0.1` / `::1` 连接（其他 → 403）；`Host` 只接受 `127.0.0.1` / `localhost` / `[::1]`（SDK DNS 重绑定保护，其他 → 421） |
-| `on` | env `PATENT_STUDIO_PAT=pat_…`；缺失 / 无效 / 已撤销 → stderr 提示并以退出码 2 结束 | `Authorization: Bearer pat_…`；无 / 无效 / 已撤销 → 401 |
+| 项目 | 说明 |
+| --- | --- |
+| 端点地址 | `POST <你的研稿地址>/api/mcp`（例如 `http://127.0.0.1:8000/api/mcp` 或 `https://paper.example.edu/api/mcp`） |
+| 传输协议 | JSON-RPC 2.0 over HTTP（MCP `protocolVersion: "2025-03-26"`） |
+| 鉴权方式 | `Authorization: Bearer ps_pat_<32位十六进制>`（开启账号时未认证返回 `401`；亦兼容浏览器会话 Cookie） |
+| 令牌权限范围 | `read`（只读查询与资源读取）、`propose`（提交修改提案、批注、维护术语表） |
 
-AUTH=on 时 PAT 绑定创建它的用户，工具按案卷 ACL（`projects_acl`）判角色：
+### 签发与管理个人访问令牌（PAT）
 
-| 操作 | 需要 |
-|---|---|
-| `list_projects` | 只列该用户有角色的案卷（superuser 全部） |
-| 读 / lint / preflight / build / export_xml / list_figures / get_history / 资源 | viewer+ |
-| `patch_block` / `insert_block`（默认建议模式）、`add_comment` | viewer+ |
-| `patch_block` / `insert_block` **`direct=true`** | editor+，否则 `forbidden`（也进审计） |
+最简单的方式是登录研稿后进入 **「账户设置（`#/account`）→ 个人访问令牌（PAT）」** 可视化创建与吊销。也支持通过已登录会话调用 REST API：
 
-### PAT 管理路由（AUTH=on；off 时 501）
+| 接口 | 说明 |
+| --- | --- |
+| `POST /api/tokens` | 请求体 `{"name": "claude-code", "expires_days": 90}`（`expires_days` 可选，1–3650 天），返回 `201` 及仅此一次展示的明文 `token.token` |
+| `GET /api/tokens` | 列出当前账号所有 PAT 元数据（不含明文，仅脱敏前缀、创建时间、最近使用时间、过期/吊销状态） |
+| `DELETE /api/tokens/{token_id}` | 立即吊销指定令牌；吊销后该令牌访问 `/api/mcp` 返回 `401` |
 
-| 路由 | 说明 |
-|---|---|
-| `POST /api/pat` `{"name": "codex 本机"}` | 201 → `{id, name, prefix, created_at, last_used_at, token}`；**`token` 只在这一次响应里出现**，库中只存 sha256 |
-| `GET /api/pat` | 当前用户未撤销的令牌（无 token 字段） |
-| `DELETE /api/pat/{id}` | 204 撤销（幂等）；之后 `/mcp` 用它 → 401 |
+> **说明**：免注册体验账号（`PAPER_STUDIO_DEMO_MODE=on`）默认禁止签发或管理 PAT。
 
-令牌格式 `pat_` + 32 位十六进制；`last_used_at` 在每次成功鉴权时更新。
+---
 
-## 工具集 v1（schema：`backend/app/mcp/schemas.py`）
+## 内置工具列表（11 项）
 
-| 工具 | 参数 | 返回 |
-|------|------|------|
-| `list_projects` | — | `[{id, title, mtime}]`（AUTH=on 按 ACL 过滤） |
-| `read_book` | `pid, book, mode=final` | `{pid, book, text}`；`mode`：`final` 接受全部建议后、`original` 拒绝后、`markup` 含标记原文 |
-| `get_ast` | `pid` | 同 `GET /api/projects/{pid}/ast`：块 id（`claims/1`、`abstract/p1`、`description/...`）用于下面三类写操作 |
-| `get_docs` | `pid` | `{pid, title, abstract, claims, description}`（源码原文，含标记） |
-| `patch_block` | `pid, block_id, markdown, direct=false` | `{ok, mode: suggest\|direct, sha, block_id}`。**默认建议模式**：服务端对块做行 diff，同行改动写 `前缀{~~旧~>新~~}后缀`（结构前缀 `1.` / `### ` 保留在标记外），整行增删写 `{++ ++}` / `{-- --}`；`direct=true` 才直改源码 |
-| `insert_block` | `pid, kind, after_block_id=None, book=None, markdown=None, direct=false` | 同上；`kind` ∈ paragraph / claim / section / subsection / equation / table / figure-ref；`markdown` 缺省用该类型模板；默认整块包成 `{++ ++}` |
-| `lint` | `pid` | `{diagnostics, counts}`，含 CriticMarkup 标记 lint（`critic.nested` / `critic.unclosed`） |
-| `preflight` | `pid` | 递交前体检报告（同 `GET /api/projects/{pid}/preflight`） |
-| `build` | `pid, mode=final, pdf=true` | `{status, build_id, pdf_url, docx_url, diagnostics, summary, error}`；URL 相对后端根 |
-| `export_xml` | `pid, mode=final` | CNIPA 五书 XML：各书 `xml_url` / `preview_url` 与 `zip_url` |
-| `list_figures` | `pid` | `{figures: [{name, ext, size, num, width, is_abstract, preview, companions}], settings}` |
-| `add_comment` | `pid, anchor={block_id, line, quote}, body` | 新建批注线程（作者 = PAT 用户或 `本机`） |
-| `get_history` | `pid, limit=20` | `[{sha, at, message, author, added, deleted}]` 新→旧 |
+| 工具名 | 所需 Scope / 角色 | 能力说明 |
+| --- | --- | --- |
+| `paper_list_projects` | `read` / 已登录 | 列出当前账号可见的论文项目（ID、标题、格式） |
+| `paper_list_files` | `read` / `viewer+` | 列出 LaTeX 论文工程源文件目录结构 |
+| `paper_read_file` | `read` / `viewer+` | 读取 LaTeX 文本文件内容及最新 SHA 校验码（只读） |
+| `paper_get_library` | `read` / `viewer+` | 获取项目文献库索引与 `citation_key` 列表（只读） |
+| `paper_get_glossary` | `read` / `viewer+` | 获取项目术语表、数学符号规范与弃用别名表（只读） |
+| `paper_get_rebuttal` | `read` / `viewer+` | 获取审稿意见拆条与回复信当前状态（只读） |
+| `paper_run_preflight` | `read` / `viewer+` | 运行确定性投稿前检查（`latex-general` / `double-blind` / `submission-readiness`） |
+| `paper_list_proposals` | `read` / `viewer+` | 列出论文待审阅或已处理的 AI / Agent 修改提案（只读） |
+| `paper_create_proposal` | `propose` / `editor+` | 向指定文件提交待人工确认的修改提案（支持 `latex` / `word`、多种写作动作与插入模式，含敏感数值/公式/引用保护标记） |
+| `paper_add_comment` | `propose` / `viewer+`（且允许批注） | 向论文指定文件与行号添加审阅批注（标记为 `source="ai"`） |
+| `paper_upsert_glossary` | `propose` / `editor+` | 新增或更新项目术语表 / 符号规范条目 |
 
-资源：`patent://{pid}/docs/{book}` → `text/markdown`，一书源码原文（含标记）。
+### 只读资源（Resources）
 
-所有工具都复用 REST 同一套 app 层函数（`ProjectStore` / `routes_ast._parse` / `lint` / `run_build` / `run_xml_export` / `figures` / `comments` / `history` / `patent_studio.kernel.patch`），写操作走 `save_content`（.bak + 三书镜像 + git commit）。
+- `paper://projects` — 当前账号可访问的论文项目 JSON 清单
+- `paper://project/{pid}/files/{rel}` — 指定项目内 LaTeX 源文件的纯文本内容（UTF-8）
 
-错误：工具返回 `isError=true`，文本为 `Error executing tool <name>: {"kind": "...", "message": "...", "line": null, "detail": null}`，`kind` 与 REST 的 `error_detail` 一致：`not_found`（案子不存在）、`stale`（块 id 不在当前结构里）、`kind` / `content`（补丁不合法）、`forbidden`、`bad_request`、`figures`、`history`。
+---
 
-## 审计
+## 客户端接入示例
 
-每次案卷级工具调用（含业务错误与 `forbidden`）追加一行到案卷 `.studio/audit.jsonl`；`args` 只记标量与文本长度，不记正文：
+### 1. 快速连通性测试（`curl`）
 
-```json
-{"ts":"2026-09-05T02:06:34Z","who":"local","tool":"patch_block","args":{"block_id":"claims/1","direct":false,"markdown_len":120},"result":"ok"}
-```
-
-`result`：`ok` / `error:<kind>`。读取：`GET /api/projects/{pid}/audit?limit=50`（最新在前）；前端「设置 › 集成」页展示。
-
-## 客户端配置
-
-### Codex（`~/.codex/config.toml`）
-
-```toml
-[mcp_servers.patent-studio]
-command = "uv"
-args = ["run", "--project", "/ABS/PATH/patent-studio/backend", "python", "-m", "app.mcp"]
-env = { PATENT_PROJECTS_DIR = "/ABS/PATH/patent-studio/examples" }
-# AUTH=on 时再加：PATENT_STUDIO_AUTH = "on", PATENT_STUDIO_PAT = "pat_…"
-```
-
-### Claude Code
+将 `https://paper.example.edu` 与 `ps_pat_xxx` 替换为你的实例地址和令牌：
 
 ```bash
-# stdio
-claude mcp add patent-studio -e PATENT_PROJECTS_DIR=/ABS/PATH/patent-studio/examples \
-  -- uv run --project /ABS/PATH/patent-studio/backend python -m app.mcp
-# HTTP（需 make dev；AUTH=on 时加 PAT）
-claude mcp add --transport http patent-studio http://127.0.0.1:8000/mcp \
-  --header "Authorization: Bearer pat_…"
+curl -sS -X POST https://paper.example.edu/api/mcp \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer ps_pat_your_token_here" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
 ```
 
-### 官方 Python 客户端（`mcp` 2.x）
+正常返回包含 11 个 `paper_*` 工具定义的 JSON-RPC 响应。
 
-```python
-from mcp.client.client import Client
-from mcp.client.stdio import StdioServerParameters
-from mcp.client.streamable_http import streamable_http_client
-from mcp.shared._httpx_utils import create_mcp_http_client
+### 2. Claude Code / 支持 Streamable HTTP 的 MCP 客户端
 
-# stdio
-async with Client(StdioServerParameters(command="uv", args=["run", "python", "-m", "app.mcp"], cwd="backend")) as c:
-    print([t.name for t in (await c.list_tools()).tools])
+在客户端 MCP 配置中添加远程 HTTP 服务：
 
-# Streamable HTTP（AUTH=on 时 headers={"Authorization": "Bearer pat_…"}）
-hc = create_mcp_http_client(headers=None)
-async with Client(streamable_http_client("http://127.0.0.1:8000/mcp", http_client=hc)) as c:
-    r = await c.call_tool("read_book", {"pid": "method", "book": "claims"})
-    print(r.structured_content["text"][:80])   # HTTP JSON 里字段名是 structuredContent
+```json
+{
+  "mcpServers": {
+    "paper-studio": {
+      "type": "http",
+      "url": "https://paper.example.edu/api/mcp",
+      "headers": {
+        "Authorization": "Bearer ps_pat_your_token_here"
+      }
+    }
+  }
+}
 ```
 
-## 验证状态
+### 3. Codex CLI（`~/.codex/config.toml`）
 
-### verified（2026-09-05，本机实跑）
-
-`uv run pytest tests/test_mcp.py` → 15 passed：官方 `Client` 分别经 stdio 子进程（`python -m app.mcp`）与 uvicorn 真端口 `/mcp` 跑 `list_tools → read_book → patch_block(建议) → lint → build`；13 工具逐个调用 + 资源读取 + 错误形状；AUTH=off 远程 403；AUTH=on 无 PAT 401、PAT 创建/列表/撤销、撤销后 401、viewer `direct=true` → forbidden、owner/superuser 直改成功、stdio 缺 PAT 退出码 2；审计 who/tool/result。
-
-官方客户端脚本（`mcp` 2.1.1，AUTH=off，临时案卷目录）对两种传输各跑一遍，输出：
-
-```
-[stdio] list_tools → ['list_projects', 'read_book', 'get_ast', 'get_docs', 'patch_block', 'insert_block', 'lint', 'preflight', 'build', 'export_xml', 'list_figures', 'add_comment', 'get_history']
-[stdio] read_book → '\n1.一种时间序列预测模型部署期可信自适应控制方法，其特征在于，所述方法包括以下步骤：\n步骤一，冻结基础预测模型：将离线'…
-[stdio] patch_block → {'ok': True, 'mode': 'suggest', 'sha': 'b28b6654e2d698d5eaffec4df8fc66806814bc8c', 'block_id': 'claims/1'}
-[stdio] markup → ['1.一种时间序列预测模型部署期可信自适应控制方法{++及系统++}，其特征在于，所述方法包括以下步骤：']
-[stdio] lint → counts={'error': 0, 'warning': 2, 'info': 0}
-[stdio] build → status=ok docx_url=/api/projects/method/builds/20260905-020632-d10680/out.docx
-[http] list_tools → [同上 13 个]
-[http] read_book → '\n1.一种时间序列预测模型部署期可信自适应控制方法，其特征在于，所述方法包括以下步骤：\n步骤一，冻结基础预测模型：将离线'…
-[http] patch_block → {'ok': True, 'mode': 'suggest', 'sha': 'cff2b6c98182648cc642e9f5f53635a34f1dff2c', 'block_id': 'claims/1'}
-[http] markup → ['1.一种时间序列预测模型部署期可信自适应控制方法{++及系统++}，其特征在于，所述方法包括以下步骤：']
-[http] lint → counts={'error': 0, 'warning': 2, 'info': 0}
-[http] build → status=ok docx_url=/api/projects/method/builds/20260905-020633-abacb9/out.docx
-audit tail: {"ts": "2026-09-05T02:06:34Z", "who": "local", "tool": "build", "args": {"mode": "final", "pdf": false}, "result": "ok"}
+```toml
+[mcp_servers.paper_studio]
+url = "https://paper.example.edu/api/mcp"
+bearer_token_env_var = "PAPER_STUDIO_PAT"
 ```
 
-`npx -y @modelcontextprotocol/inspector --cli http://127.0.0.1:8765/mcp`（uvicorn `patent_studio.asgi:app`，AUTH=off，临时案卷目录）实跑：
-
-```
-## tools/list
-['list_projects', 'read_book', 'get_ast', 'get_docs', 'patch_block', 'insert_block', 'lint', 'preflight', 'build', 'export_xml', 'list_figures', 'add_comment', 'get_history']
-## read_book  --tool-arg pid=method book=claims
-'\n1.一种时间序列预测模型部署期可信自适应控制方法，其特征在于，所述方法包括以下步骤：\n步骤一，冻结基础预测模型：将离线'
-## patch_block  --tool-arg pid=method block_id=claims/1 "markdown=<整块，仅第一行加「及系统」>"
-{'ok': True, 'mode': 'suggest', 'sha': 'b18933d90dd8275efff00d34848a1a62ea5bad16', 'block_id': 'claims/1'}
-## read_book mode=markup（含标记行）
-['1.一种时间序列预测模型部署期可信自适应控制方法{++及系统++}，其特征在于，所述方法包括以下步骤：']
-## lint
-{'error': 0, 'warning': 2, 'info': 0}
-## build  --tool-arg pid=method pdf=false
-status= ok docx_url= /api/projects/method/builds/20260905-021228-382fca/out.docx
-## resources/read --uri patent://method/docs/abstract
-text/markdown '\n本发明公开了一种时间序列预测模型部署期可信自适应控制方法及装置。方法包括：冻结'
-## audit tail
-{"ts": "2026-09-05T02:12:28Z", "who": "local", "tool": "build", "args": {"mode": "final", "pdf": false}, "result": "ok"}
-```
-
-注：inspector `--cli` 的 stdio 目标参数解析在本机多种写法下都报 `Target is required` / `No servers found`，stdio 传输的实测以上面官方 Python 客户端（`StdioServerParameters` 起 `python -m app.mcp` 子进程）为准。
-
-`make check`（ruff + 278 pytest + oxlint + tsc + vite build）、`make zero-drift`、`make roundtrip` 全绿。
-
-### unverified
-
-- Codex CLI、Claude Code 真实客户端连接（本机未安装；上面的配置按两者公开文档格式书写）。
-- inspector Web UI（只跑了 `--cli`）。
-- `build(pdf=true)` 经 LibreOffice 出 PDF 的 MCP 路径（测试用 `pdf=false`；PDF 转换本身由 `tests/test_build*.py` 覆盖）。
+启动前在终端导出环境变量 `export PAPER_STUDIO_PAT=ps_pat_your_token_here`，随后即可在对话中直接让 Agent 检查投稿就绪度、核对术语表或向 `main.tex` 提交行内待审阅润色提案。

@@ -1,0 +1,57 @@
+# Paper Studio — Single-Origin Nginx HTTPS Reverse Proxy Example
+# Exposes BOTH Paper Studio (/) and ONLYOFFICE Docs (/ds/) through ONE domain,
+# including WebSocket support for LaTeX Yjs CRDT collaboration and ONLYOFFICE co-editing.
+#
+# Replace paper.example.com and TLS certificate paths.
+# Remember to set in .env:
+#   PAPER_PORT=127.0.0.1:8000
+#   ONLYOFFICE_BIND=127.0.0.1
+#   PAPER_STUDIO_COOKIE_SECURE=on
+#   PAPER_STUDIO_PUBLIC_ORIGIN=https://paper.example.com
+#   PAPER_STUDIO_ONLYOFFICE_URL=https://paper.example.com/ds
+#   PAPER_STUDIO_ONLYOFFICE_PUBLIC_URL=http://app:8000   # inside same Docker network
+
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+server {
+    listen 443 ssl http2;
+    server_name paper.example.com;
+
+    ssl_certificate     /etc/letsencrypt/live/paper.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/paper.example.com/privkey.pem;
+
+    client_max_body_size 64m;
+    gzip on;
+    gzip_types text/plain text/css application/json application/javascript image/svg+xml;
+
+    # ONLYOFFICE Docs under /ds/ (note the trailing slash on proxy_pass)
+    location /ds/ {
+        proxy_pass http://127.0.0.1:9980/;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Host $host/ds;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_read_timeout 300s;
+    }
+
+    # Paper Studio app (REST + SSE AI streaming + Yjs CRDT WebSocket)
+    location / {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_buffering off;
+        proxy_read_timeout 300s;
+    }
+}

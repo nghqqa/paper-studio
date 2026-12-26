@@ -62,7 +62,7 @@
 
 ## 场景对比
 
-| 维度 | 研稿 · Paper Studio（v1.6.2） | Overleaf（Cloud / 社区版） | 本地 Word / WPS + 零散工具 |
+| 维度 | 研稿 · Paper Studio（v1.6.3） | Overleaf（Cloud / 社区版） | 本地 Word / WPS + 零散工具 |
 | :--- | :--- | :--- | :--- |
 | **开源协议与数据归属** | **Apache-2.0 开源自托管**，论文与数据库完全留在自有服务器 | 云端托管或 AGPLv3 社区版 | 靠微信/邮箱来回传文件 |
 | **双轨写作格式** | **原生 LaTeX + 原生 Word（`.docx`）**统一项目管理 | 仅 LaTeX | 仅 Word |
@@ -75,10 +75,10 @@
 
 首次安装建议先在本机编译一篇论文，再按需要开启 Word 或公网访问。[个人自托管指南](docs/deploy.md) 提供 Bash、Windows PowerShell、局域网与 HTTPS 配置，以及备份和恢复步骤。
 
-1. 安装 Git、Docker 和 Docker Compose。v1.6.2 发布镜像支持 `linux/amd64`；在 Windows 上使用 Docker Desktop 的 Linux 容器模式。首次启动需要下载包含 TeX Live 的镜像。
+1. 安装 Git、Docker 和 Docker Compose。v1.6.3 发布镜像支持 `linux/amd64`；在 Windows 上使用 Docker Desktop 的 Linux 容器模式。首次启动需要下载包含 TeX Live 的镜像。
 
    ```sh
-   git clone --branch v1.6.2 --depth 1 https://github.com/nghqqa/paper-studio.git
+   git clone --branch v1.6.3 --depth 1 https://github.com/nghqqa/paper-studio.git
    cd paper-studio
    cp .env.example .env
    ```
@@ -86,7 +86,7 @@
 2. 打开根目录 `.env`，将 `PAPER_STUDIO_SECRET` 的占位值替换为自己生成的随机密钥（Bash 可运行 `openssl rand -hex 32`；[PowerShell 命令](docs/deploy.md#下载指定版本)）。自 v1.4.10 起密钥为空、纯空白、少于 32 个字符或仍是占位值时应用会**拒绝启动**，这一步不能省略。显式设置 `PAPER_STUDIO_AUTH=off` 可在无密钥的情况下单人使用（仅限可信本机）。修改以下已有行，使版本固定、首次注册仅对本机开放：
 
    ```dotenv
-   PAPER_STUDIO_IMAGE=ghcr.io/nghqqa/paper-studio:1.6.2
+   PAPER_STUDIO_IMAGE=ghcr.io/nghqqa/paper-studio:1.6.3
    PAPER_PORT=127.0.0.1:8000
    PAPER_STUDIO_PUBLIC_ORIGIN=http://127.0.0.1:8000
    ```

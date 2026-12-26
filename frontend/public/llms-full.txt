@@ -4,7 +4,7 @@
 
 - **Website & Live Demo**: https://paper.nghqqa.cn/ (supports passwordless guest sandbox via `PAPER_STUDIO_DEMO_MODE=on`)
 - **GitHub Repository**: https://github.com/nghqqa/paper-studio
-- **Latest Version**: v1.6.2 (2026-12-25)
+- **Latest Version**: v1.6.3 (2026-12-26)
 - **License**: Apache License 2.0 (ONLYOFFICE Docs CE runs as an optional independent AGPLv3 container; CSL styles are CC BY-SA 3.0)
 - **Languages**: Simplified Chinese (`zh-CN`) and English (`en`) UI, bilingual AI Usage Disclosure export
 
@@ -16,7 +16,7 @@ Academic teams frequently split a single paper across Overleaf (for LaTeX), desk
 
 ### Objective Comparison
 
-| Dimension | Paper Studio (研稿 v1.6.2) | Overleaf (CE / Cloud) | Local Word / WPS + Tools |
+| Dimension | Paper Studio (研稿 v1.6.3) | Overleaf (CE / Cloud) | Local Word / WPS + Tools |
 | :--- | :--- | :--- | :--- |
 | **Deployment & Data Sovereignty** | Self-hosted Docker (Apache-2.0); manuscripts & SQLite stay on your server | Cloud-hosted SaaS or AGPLv3 Community Edition | Local files scattered across emails/chat |
 | **Document Formats** | **Native LaTeX + Native Word (`.docx`)** in one workspace | LaTeX only | Word only |
@@ -66,10 +66,10 @@ Academic teams frequently split a single paper across Overleaf (for LaTeX), desk
 - **Frontend**: React 19, TypeScript, Zustand, CodeMirror 6, `yjs`, `y-codemirror.next`, `pdf.js`, KaTeX, Excalidraw.
 - **Quick Start (Docker Compose)**:
   ```sh
-  git clone --branch v1.6.2 --depth 1 https://github.com/nghqqa/paper-studio.git
+  git clone --branch v1.6.3 --depth 1 https://github.com/nghqqa/paper-studio.git
   cd paper-studio
   cp .env.example .env
-  # Set a random >=32-char PAPER_STUDIO_SECRET and PAPER_STUDIO_IMAGE=ghcr.io/nghqqa/paper-studio:1.6.2
+  # Set a random >=32-char PAPER_STUDIO_SECRET and PAPER_STUDIO_IMAGE=ghcr.io/nghqqa/paper-studio:1.6.3
   docker compose pull app && docker compose up -d app
   ```
 - **Word Editing Profile**: Set `ONLYOFFICE_JWT_SECRET`, enable `COMPOSE_PROFILES=word`, bind `ONLYOFFICE_BIND=127.0.0.1`, and run `docker compose up -d`.
