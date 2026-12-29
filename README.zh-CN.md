@@ -19,6 +19,7 @@
     <a href="backend/pyproject.toml"><img src="https://img.shields.io/badge/Python-3.11%2B-3776AB" alt="Python 3.11+" /></a>
     <a href="frontend/package.json"><img src="https://img.shields.io/badge/React-19-149ECA" alt="React 19" /></a>
     <img src="https://img.shields.io/badge/Docker-私有自托管-2496ED" alt="Docker 自托管" />
+    <a href="https://www.tensorblock.co/mcp/servers/github-nghqqa-paper-studio-54e21244"><img src="https://mcp-index.tensorblock.co/v1/servers/github-nghqqa-paper-studio-54e21244/badge.svg" alt="Indexed on TensorBlock MCP Index" /></a>
   </p>
 </div>
 
