@@ -239,6 +239,7 @@ class CollabRoom:
 
         self._flush_task: asyncio.Task[None] | None = None
         self._gc_task: asyncio.Task[None] | None = None
+        self._flush_lock = asyncio.Lock()
         self._closed = False
 
     def load_from_disk_sync(self) -> str:
@@ -314,22 +315,23 @@ class CollabRoom:
 
     async def flush_to_disk(self, *, reason: str = "collab", force_history: bool = False) -> bool:
         del reason  # 保留参数签名语义，commit message 统一为 "collab <rel>"
-        if not self.loaded or not self.dirty:
-            return False
-        snapshot = str(self.ytext)
-        if snapshot == self.last_written_text:
-            self.dirty = False
-            return False
-        author = self.last_editor
-        written = await asyncio.to_thread(
-            self._flush_sync, text=snapshot, author=author, force_history=force_history
-        )
-        if written:
-            self.last_written_text = snapshot
-            # 若写盘期间未再发生新的编辑才清 dirty
-            if str(self.ytext) == snapshot:
+        async with self._flush_lock:
+            if not self.loaded or not self.dirty:
+                return False
+            snapshot = str(self.ytext)
+            if snapshot == self.last_written_text:
                 self.dirty = False
-        return written
+                return False
+            author = self.last_editor
+            written = await asyncio.to_thread(
+                self._flush_sync, text=snapshot, author=author, force_history=force_history
+            )
+            if written:
+                self.last_written_text = snapshot
+                # 若写盘期间未再发生新的编辑才清 dirty
+                if str(self.ytext) == snapshot:
+                    self.dirty = False
+            return written
 
     async def broadcast(self, payload: bytes, *, exclude_peer_id: str | None = None) -> None:
         targets = [p for pid, p in list(self.peers.items()) if pid != exclude_peer_id]
@@ -415,12 +417,13 @@ class CollabRoom:
 
     async def apply_external_write(self, new_text: str) -> bool:
         """把外部磁盘写入以最小增量 diff 合并进内存 Yjs 文档并广播至全部在线成员。"""
-        if not self.loaded:
-            return False
-        delta = _apply_text_diff_to_ytext(self.ydoc, self.ytext, new_text)
-        self.last_written_text = new_text
-        self.dirty = False
-        self.cancel_flush()
+        async with self._flush_lock:
+            if not self.loaded:
+                return False
+            delta = _apply_text_diff_to_ytext(self.ydoc, self.ytext, new_text)
+            self.last_written_text = new_text
+            self.dirty = False
+            self.cancel_flush()
         if delta is not None:
             await self.broadcast(create_update_message(delta))
             return True
@@ -601,6 +604,23 @@ class CollabRoomManager:
         synced = 0
         for room in rooms:
             if not os.path.isfile(room.abs_path):
+                try:
+                    running = asyncio.get_running_loop()
+                except RuntimeError:
+                    running = None
+                if running is room.loop:
+                    room.loop.create_task(
+                        self.evict_room(project.id, room.rel, close_code=4404, reason="file_deleted")
+                    )
+                else:
+                    try:
+                        room.loop.call_soon_threadsafe(
+                            lambda r_pid=project.id, r_rel=room.rel, r_loop=room.loop: r_loop.create_task(
+                                self.evict_room(r_pid, r_rel, close_code=4404, reason="file_deleted")
+                            )
+                        )
+                    except RuntimeError:
+                        pass
                 continue
             try:
                 with open(room.abs_path, encoding="utf-8") as f:
@@ -610,6 +630,13 @@ class CollabRoomManager:
             if self.notify_external_write(project.id, room.rel, new_text):
                 synced += 1
         return synced
+
+    async def flush_room(self, pid: str, rel: str) -> bool:
+        """立即将单个活动协作房间的脏改动落盘。"""
+        room = self.get_room(pid, rel)
+        if room is None or not room.dirty:
+            return False
+        return await room.flush_to_disk(reason="collab", force_history=False)
 
     async def flush_project_rooms(self, pid: str) -> int:
         """立即将指定项目下所有脏协作房间落盘（编译前/手动刷盘调用），返回实际落盘房间数。"""
@@ -718,6 +745,10 @@ async def notify_external_write_async(pid: str, rel: str, new_text: str) -> bool
 
 def notify_project_external_write(project) -> int:
     return _MANAGER.notify_project_external_write(project)
+
+
+async def flush_room(pid: str, rel: str) -> bool:
+    return await _MANAGER.flush_room(pid, rel)
 
 
 async def flush_project_rooms(pid: str) -> int:

@@ -19,7 +19,10 @@ import io
 import json
 import os
 import re
+import shutil
+import subprocess
 import time
+import xml.etree.ElementTree as ET
 from typing import Annotated, Literal
 from urllib.parse import quote
 
@@ -42,9 +45,14 @@ MAX_WORD_IMAGE_PIXELS = 16_000_000
 # 方法图场景真源上限：scene JSON（含内嵌资源 dataURL）与元素数量。
 MAX_SCENE_BYTES = 10 * 1024 * 1024
 MAX_SCENE_ELEMENTS = 5000
+MAX_SVG_BYTES = 5 * 1024 * 1024
 
 
 def _fig_dir(pid: str) -> str:
+    return os.path.join(config.PROJECTS_DIR, pid, ".studio", "figures")
+
+
+def _legacy_fig_dir(pid: str) -> str:
     return os.path.join(config.PROJECTS_DIR, pid, "figures")
 
 
@@ -52,7 +60,69 @@ def _fig_meta(pid: str) -> str:
     return os.path.join(_fig_dir(pid), "index.json")
 
 
+def _migrate_legacy_figures_if_needed(pid: str) -> None:
+    """将旧版存放在项目根目录 `figures/` 下的图表库内部文件迁至 `.studio/figures/`。
+    仅迁移 `index.json` 及索引中登记的 `<fid>.png`/`<fid>.excalidraw`，保留用户手动上传或已发布到 `figures/` 的插图。"""
+    new_meta = _fig_meta(pid)
+    if os.path.isfile(new_meta):
+        return
+    legacy_dir = _legacy_fig_dir(pid)
+    legacy_meta = os.path.join(legacy_dir, "index.json")
+    if not os.path.isfile(legacy_meta):
+        return
+    project_dir = os.path.join(config.PROJECTS_DIR, pid)
+    if not os.path.isdir(project_dir):
+        return
+    with atomic.studio_lock(project_dir, "project-figures"):
+        if os.path.isfile(new_meta) or not os.path.isfile(legacy_meta):
+            return
+        try:
+            with open(legacy_meta, encoding="utf-8") as f:
+                rows = json.load(f)
+        except (OSError, ValueError):
+            return
+        if not isinstance(rows, list):
+            return
+        new_dir = _fig_dir(pid)
+        os.makedirs(new_dir, exist_ok=True)
+        tex_blobs: list[str] = []
+        for root, dirs, files in os.walk(project_dir):
+            dirs[:] = [d for d in dirs if d != ".studio"]
+            for fn in files:
+                if fn.lower().endswith(".tex"):
+                    try:
+                        with open(os.path.join(root, fn), encoding="utf-8", errors="replace") as tf:
+                            tex_blobs.append(tf.read())
+                    except OSError:
+                        pass
+        tex_all = "\n".join(tex_blobs)
+        for row in rows:
+            fid = str((row or {}).get("id") or "").strip()
+            if not fid or not re.match(r"^fig-[0-9]+-[0-9a-f]{6}$", fid):
+                continue
+            png_referenced = f"figures/{fid}" in tex_all
+            for suffix in (".png", ".excalidraw"):
+                src = os.path.join(legacy_dir, fid + suffix)
+                dst = os.path.join(new_dir, fid + suffix)
+                if os.path.isfile(src) and not os.path.isfile(dst):
+                    if suffix == ".png" and png_referenced:
+                        shutil.copy2(src, dst)
+                    else:
+                        os.replace(src, dst)
+        atomic.write_json(new_meta, rows)
+        try:
+            os.remove(legacy_meta)
+        except OSError:
+            pass
+        try:
+            if os.path.isdir(legacy_dir) and not os.listdir(legacy_dir):
+                os.rmdir(legacy_dir)
+        except OSError:
+            pass
+
+
 def _load_meta(pid: str) -> list[dict]:
+    _migrate_legacy_figures_if_needed(pid)
     p = _fig_meta(pid)
     if not os.path.isfile(p):
         return []
@@ -78,11 +148,12 @@ class FigureCreate(ChartIn):
 
 
 class DiagramCreate(BaseModel):
-    """方法图首存：场景 JSON 文本 + 高清导出 PNG（前端编辑器产出）。"""
+    """方法图首存：场景 JSON 文本 + 高清导出 PNG + 可选矢量 SVG（前端编辑器产出）。"""
     kind: Literal["diagram"]
     name: str = Field(min_length=1, max_length=120)
     scene: str
     png_data_url: str
+    svg: str | None = None
 
 
 class DiagramUpdate(BaseModel):
@@ -90,6 +161,7 @@ class DiagramUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=120)
     scene: str
     png_data_url: str
+    svg: str | None = None
     expected_version: int = Field(ge=1)
 
 
@@ -97,7 +169,7 @@ class PublishLatexIn(BaseModel):
     """发布到 LaTeX 工程的目标文件名（不含目录/扩展名）；留空由服务端从图名清洗。"""
     stem: str = Field(default="", max_length=120)
     overwrite: bool = False
-    format: Literal["png", "pdf"] = "png"
+    format: Literal["png", "pdf", "svg"] = "png"
 
 
 def _chart_in_from_row(figure: dict, *, dpi: int) -> ChartIn:
@@ -109,6 +181,7 @@ def _chart_in_from_row(figure: dict, *, dpi: int) -> ChartIn:
         categories=figure.get("categories") or [],
         series=figure.get("series") or [],
         palette=figure.get("palette") or "default",
+        layout_preset=figure.get("layout_preset") or "default",
         dpi=dpi,
         show_values=bool(figure.get("show_values", False)),
     )
@@ -164,12 +237,77 @@ def _decode_diagram_png(png_data_url: str) -> tuple[bytes, int, int]:
     return png, width, height
 
 
+def _sanitize_svg(raw_svg: str) -> bytes:
+    """对上传的矢量 SVG 做体积、XML 结构与安全净化（拒绝 DOCTYPE/ENTITY，剥离 script 与 on* 事件属性）。"""
+    raw_bytes = raw_svg.encode("utf-8")
+    if len(raw_bytes) > MAX_SVG_BYTES:
+        raise HTTPException(413, "矢量 SVG 超过 5MB 上限")
+    if re.search(r"<!(?:DOCTYPE|ENTITY)\b", raw_svg, re.IGNORECASE):
+        raise HTTPException(422, "SVG 不允许包含 DOCTYPE 或外部实体声明")
+    try:
+        root = ET.fromstring(raw_bytes)
+    except ET.ParseError as exc:
+        raise HTTPException(422, "SVG 不是有效的 XML 文档") from exc
+    root_tag = root.tag.rsplit("}", 1)[-1].lower()
+    if root_tag != "svg":
+        raise HTTPException(422, "SVG 根节点必须为 <svg>")
+
+    def _clean(el: ET.Element) -> None:
+        # 移除危险子元素
+        for child in list(el):
+            ctag = child.tag.rsplit("}", 1)[-1].lower()
+            if ctag in ("script", "foreignobject"):
+                el.remove(child)
+            else:
+                _clean(child)
+        # 移除事件属性与 javascript: URI
+        for attr in list(el.attrib.keys()):
+            local_attr = attr.rsplit("}", 1)[-1].lower()
+            val = (el.attrib.get(attr) or "").strip()
+            if local_attr.startswith("on") or re.match(r"^\s*javascript:", val, re.IGNORECASE):
+                del el.attrib[attr]
+
+    _clean(root)
+    ET.register_namespace("", "http://www.w3.org/2000/svg")
+    return ET.tostring(root, encoding="utf-8", xml_declaration=True)
+
+
+def _convert_svg_to_pdf(svg_bytes: bytes) -> bytes | None:
+    """尝试将 SVG 转为矢量 PDF：优先 rsvg-convert，其次 cairosvg；均不可用则返回 None。"""
+    rsvg = shutil.which("rsvg-convert")
+    if rsvg:
+        try:
+            proc = subprocess.run(
+                [rsvg, "-f", "pdf"],
+                input=svg_bytes,
+                capture_output=True,
+                timeout=30,
+                check=False,
+            )
+            if proc.returncode == 0 and proc.stdout.startswith(b"%PDF"):
+                return proc.stdout
+        except (OSError, subprocess.SubprocessError):
+            pass
+    try:
+        import cairosvg  # type: ignore[import-not-found]
+
+        out = cairosvg.svg2pdf(bytestring=svg_bytes)
+        if isinstance(out, bytes) and out.startswith(b"%PDF"):
+            return out
+    except Exception:
+        pass
+    return None
+
+
 def _diagram_row(fid: str, name: str, png_len: int, width: int, height: int,
-                 version: int, created_at: float | None = None) -> dict:
+                 version: int, created_at: float | None = None, *, has_svg: bool = False) -> dict:
     now = time.time()
-    return {"id": fid, "kind": "diagram", "name": name, "version": version,
-            "created_at": created_at if created_at is not None else now,
-            "updated_at": now, "bytes": png_len, "width_px": width, "height_px": height}
+    row = {"id": fid, "kind": "diagram", "name": name, "version": version,
+           "created_at": created_at if created_at is not None else now,
+           "updated_at": now, "bytes": png_len, "width_px": width, "height_px": height}
+    if has_svg:
+        row["has_svg"] = True
+    return row
 
 
 def _load_scene_bytes(pid: str, fid: str) -> str:
@@ -228,17 +366,22 @@ async def create_figure(pid: str, body: FigureCreate | DiagramCreate,
         def _create_diagram() -> dict:
             _validate_scene(body.scene)
             png, width, height = _decode_diagram_png(body.png_data_url)
-            row = _diagram_row(fid, body.name, len(png), width, height, version=1)
+            svg_bytes = _sanitize_svg(body.svg) if body.svg else None
+            row = _diagram_row(fid, body.name, len(png), width, height, version=1, has_svg=svg_bytes is not None)
             with atomic.studio_lock(project_dir, "project-figures"):
                 rows = _load_meta(pid)
                 scene_path = os.path.join(_fig_dir(pid), fid + ".excalidraw")
                 png_path = os.path.join(_fig_dir(pid), fid + ".png")
+                svg_path = os.path.join(_fig_dir(pid), fid + ".svg")
                 atomic.write_text(scene_path, body.scene)
                 atomic.write_bytes(png_path, png)
+                if svg_bytes is not None:
+                    atomic.write_bytes(svg_path, svg_bytes)
                 try:
                     _save_meta(pid, [*rows, row])
                 except Exception:
                     _restore_file(scene_path, None)
+                    _restore_file(svg_path, None)
                     os.remove(png_path)
                     raise
             return row
@@ -257,6 +400,8 @@ async def create_figure(pid: str, body: FigureCreate | DiagramCreate,
         }
         if body.palette != "default":
             row["palette"] = body.palette
+        if body.layout_preset != "default":
+            row["layout_preset"] = body.layout_preset
         if body.show_values:
             row["show_values"] = True
         with atomic.studio_lock(project_dir, "project-figures"):
@@ -278,13 +423,22 @@ async def create_figure(pid: str, body: FigureCreate | DiagramCreate,
 async def list_figures(pid: str, request: Request, user: CurrentUser) -> dict:
     _require_project(request, pid)
     rows = _load_meta(pid)
-    return {"figures": rows}
+    fig_dir = _fig_dir(pid)
+    out = []
+    for row in rows:
+        if row.get("kind") == "diagram" and not row.get("has_svg"):
+            fid = str(row.get("id") or "")
+            if fid and os.path.isfile(os.path.join(fig_dir, fid + ".svg")):
+                row = {**row, "has_svg": True}
+        out.append(row)
+    return {"figures": out}
 
 
 @router.get("/{fid}/png")
 async def figure_png(pid: str, fid: FigureId, request: Request, user: CurrentUser):
     # ETag=sha16 + no-cache：原地更新（PUT）后浏览器不得再吃缓存旧图（已知缺陷修复）。
     _require_project(request, pid)
+    _migrate_legacy_figures_if_needed(pid)
     png = os.path.join(_fig_dir(pid), fid + ".png")
     if not os.path.isfile(png):
         raise HTTPException(404, "图表不存在")
@@ -321,14 +475,24 @@ async def export_figure(
     safe_base = re.sub(r"[^a-zA-Z0-9._-]+", "_", figure.get("name") or fid).strip("_") or fid
     disp = f"attachment; filename=\"{safe_base}.{format}\"; filename*=UTF-8''{quote(figure.get('name') or fid)}.{format}"
     if figure.get("kind") == "diagram":
-        if format != "png":
-            raise HTTPException(422, "方法图请在画布编辑器内导出矢量文件")
-        png_path = os.path.join(_fig_dir(pid), fid + ".png")
-        if not os.path.isfile(png_path):
-            raise HTTPException(404, "图表文件不存在")
-        with open(png_path, "rb") as f:
-            data = f.read()
-        return Response(content=data, media_type="image/png", headers={"Content-Disposition": disp})
+        if format == "png":
+            png_path = os.path.join(_fig_dir(pid), fid + ".png")
+            if not os.path.isfile(png_path):
+                raise HTTPException(404, "图表文件不存在")
+            with open(png_path, "rb") as f:
+                data = f.read()
+            return Response(content=data, media_type="image/png", headers={"Content-Disposition": disp})
+        svg_path = os.path.join(_fig_dir(pid), fid + ".svg")
+        if not os.path.isfile(svg_path):
+            raise HTTPException(422, "该方法图尚未保存矢量 SVG，请在编辑器中点击「保存更新」后再导出矢量稿")
+        with open(svg_path, "rb") as f:
+            svg_bytes = f.read()
+        if format == "svg":
+            return Response(content=svg_bytes, media_type="image/svg+xml", headers={"Content-Disposition": disp})
+        pdf_bytes = await asyncio.to_thread(_convert_svg_to_pdf, svg_bytes)
+        if pdf_bytes is None:
+            raise HTTPException(422, "服务端未安装 rsvg-convert 或 cairosvg，请改用 SVG 或高清 PNG 导出")
+        return Response(content=pdf_bytes, media_type="application/pdf", headers={"Content-Disposition": disp})
 
     chart_in = _chart_in_from_row(figure, dpi=dpi)
     data = await asyncio.to_thread(render_chart, chart_in, fmt=format, dpi=dpi)
@@ -343,7 +507,7 @@ async def delete_figure(pid: str, fid: FigureId, request: Request, user: Current
         with atomic.studio_lock(project_dir, "project-figures"):
             rows = [r for r in _load_meta(pid) if r["id"] != fid]
             _save_meta(pid, rows)
-            for suffix in (".png", ".excalidraw"):
+            for suffix in (".png", ".excalidraw", ".svg"):
                 path = os.path.join(_fig_dir(pid), fid + suffix)
                 if os.path.isfile(path):
                     os.remove(path)
@@ -361,8 +525,10 @@ async def update_diagram(pid: str, fid: FigureId, body: DiagramUpdate,
     def _update() -> dict:
         _validate_scene(body.scene)
         png, width, height = _decode_diagram_png(body.png_data_url)
+        svg_bytes = _sanitize_svg(body.svg) if body.svg else None
         scene_path = os.path.join(_fig_dir(pid), fid + ".excalidraw")
         png_path = os.path.join(_fig_dir(pid), fid + ".png")
+        svg_path = os.path.join(_fig_dir(pid), fid + ".svg")
         with atomic.studio_lock(project_dir, "project-figures"):
             rows = _load_meta(pid)
             index = next((i for i, r in enumerate(rows) if r.get("id") == fid), None)
@@ -384,16 +550,25 @@ async def update_diagram(pid: str, fid: FigureId, body: DiagramUpdate,
             if os.path.isfile(png_path):
                 with open(png_path, "rb") as f:
                     old_png_bytes = f.read()
+            old_svg_bytes: bytes | None = None
+            if os.path.isfile(svg_path):
+                with open(svg_path, "rb") as f:
+                    old_svg_bytes = f.read()
+            has_svg = svg_bytes is not None or old_svg_bytes is not None
             updated = _diagram_row(fid, body.name or row["name"], len(png), width, height,
                                    version=version + 1,
-                                   created_at=row.get("created_at"))
+                                   created_at=row.get("created_at"),
+                                   has_svg=has_svg)
             try:
                 atomic.write_text(scene_path, body.scene)
                 atomic.write_bytes(png_path, png)
+                if svg_bytes is not None:
+                    atomic.write_bytes(svg_path, svg_bytes)
                 _save_meta(pid, rows[:index] + [updated] + rows[index + 1:])
             except Exception:
                 _restore_file(scene_path, old_scene_bytes)
                 _restore_file(png_path, old_png_bytes)
+                _restore_file(svg_path, old_svg_bytes)
                 raise
         return updated
 
@@ -427,33 +602,49 @@ async def publish_figure_to_latex(pid: str, fid: FigureId, body: PublishLatexIn,
         raise HTTPException(400, "只有 LaTeX 项目可以发布图表")
     with atomic.studio_lock(project_dir, "project-figures"):
         row, png = _read_locked_png(pid, fid)
-    if row.get("kind") == "diagram" and body.format != "png":
-        raise HTTPException(422, "方法图暂仅支持导出 PNG 到 LaTeX 工程")
+        svg_bytes: bytes | None = None
+        if row.get("kind") == "diagram" and body.format in ("svg", "pdf"):
+            svg_path = os.path.join(_fig_dir(pid), fid + ".svg")
+            if os.path.isfile(svg_path):
+                with open(svg_path, "rb") as sf:
+                    svg_bytes = sf.read()
 
     stem = _latex_stem(body.stem.strip() or row["name"], fid)
     ext = body.format
     rel = f"figures/{stem}.{ext}"
-    if ext == "pdf":
+    if row.get("kind") == "diagram":
+        if ext == "png":
+            payload = png
+        elif ext == "svg":
+            if svg_bytes is None:
+                raise HTTPException(422, "该方法图尚未保存矢量 SVG，请在画布编辑器中重新保存后再发布 SVG")
+            payload = svg_bytes
+        else:  # pdf
+            if svg_bytes is None:
+                raise HTTPException(422, "该方法图尚未保存矢量 SVG，请在画布编辑器中重新保存，或改选 PNG 发布")
+            pdf_bytes = await asyncio.to_thread(_convert_svg_to_pdf, svg_bytes)
+            if pdf_bytes is None:
+                raise HTTPException(422, "服务端未安装 rsvg-convert 或 cairosvg，无法自动转为矢量 PDF，请改选 SVG 或 PNG 发布")
+            payload = pdf_bytes
+    elif ext in ("pdf", "svg"):
         chart_in = _chart_in_from_row(row, dpi=300)
-        payload = await asyncio.to_thread(render_chart, chart_in, fmt="pdf", dpi=300)
-        saved = await asyncio.to_thread(latex_files.upload_file, project, rel, payload, body.overwrite)
-        await asyncio.to_thread(latex_history.commit, project.dir,
-                                f"publish figure {fid} -> {saved}",
-                                user.email if user is not None else None, True)
+        payload = await asyncio.to_thread(render_chart, chart_in, fmt=ext, dpi=300)
     else:
-        # LaTeX 工程 source root = 工程目录本体，图表库的 figures/ 天然在源码树内；
-        # stem 回退为 fid 时目标即库文件本身，资源已在位，无需拷贝。
-        library_png = os.path.join(_fig_dir(pid), fid + ".png")
-        saved = rel
-        if os.path.realpath(os.path.join(project.dir, rel)) != os.path.realpath(library_png):
-            saved = await asyncio.to_thread(latex_files.upload_file, project, rel, png, body.overwrite)
-            await asyncio.to_thread(latex_history.commit, project.dir,
-                                    f"publish figure {fid} -> {saved}",
-                                    user.email if user is not None else None, True)
+        payload = png
+
+    saved = await asyncio.to_thread(latex_files.upload_file, project, rel, payload, body.overwrite)
+    await asyncio.to_thread(latex_history.commit, project.dir,
+                            f"publish figure {fid} -> {saved}",
+                            user.email if user is not None else None, True)
+    include_cmd = (
+        f"  \\includesvg[width=0.8\\linewidth]{{{os.path.splitext(saved)[0]}}} % 需 \\usepackage{{svg}}\n"
+        if ext == "svg"
+        else f"  \\includegraphics[width=0.8\\linewidth]{{{os.path.splitext(saved)[0]}}}\n"
+    )
     snippet = ("\\begin{figure}[htbp]\n  \\centering\n"
-               f"  \\includegraphics[width=0.8\\linewidth]{{{os.path.splitext(saved)[0]}}}\n"
-               f"  \\caption{{{_tex_escape(row['name'])}}}\n"
-               f"  \\label{{fig:{stem}}}\n\\end{{figure}}")
+               + include_cmd
+               + f"  \\caption{{{_tex_escape(row['name'])}}}\n"
+               + f"  \\label{{fig:{stem}}}\n\\end{{figure}}")
     return {"ok": True, "path": saved, "stem": stem, "format": ext, "snippet": snippet}
 
 

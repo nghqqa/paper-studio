@@ -1,4 +1,5 @@
 import { EditorState, Prec, type Extension } from '@codemirror/state'
+import { EditorView } from '@codemirror/view'
 import { ySyncAnnotation } from 'y-codemirror.next'
 import type { CreateHumanProposalInput } from '@/lib/api/paperProposals'
 
@@ -77,35 +78,75 @@ export function createTrackChangesExtension({
   onSuggest: (payload: CreateHumanProposalInput) => void
   onOpenDraft?: (draft: SuggestionDraft) => void
 }): Extension {
-  return Prec.highest(
-    EditorState.transactionFilter.of((tr) => {
-      if (!isActive() || !tr.docChanged) return tr
-      // 放行 Yjs 远端协同同步事务
-      if (tr.annotation(ySyncAnnotation) !== undefined) return tr
+  return [
+    Prec.highest(
+      EditorState.transactionFilter.of((tr) => {
+        if (!isActive() || !tr.docChanged) return tr
+        // 放行 Yjs 远端协同同步事务
+        if (tr.annotation(ySyncAnnotation) !== undefined) return tr
 
-      const isUser =
-        tr.isUserEvent('input') ||
-        tr.isUserEvent('delete') ||
-        tr.isUserEvent('undo') ||
-        tr.isUserEvent('redo') ||
-        tr.isUserEvent('move')
-      if (!isUser) return tr
+        const isUser =
+          tr.isUserEvent('input') ||
+          tr.isUserEvent('delete') ||
+          tr.isUserEvent('undo') ||
+          tr.isUserEvent('redo') ||
+          tr.isUserEvent('move')
+        if (!isUser) return tr
 
-      // 忽略未上屏的中文 IME 组合中间事务
-      if (tr.isUserEvent('input.type.compose')) {
-        return []
-      }
+        // 忽略未上屏的中文 IME 组合中间事务
+        if (tr.isUserEvent('input.type.compose')) {
+          return []
+        }
 
-      const file = getFile()
-      if (!file) return []
+        const file = getFile()
+        if (!file) return []
 
-      const docText = tr.startState.doc.toString()
-      const isPaste = tr.isUserEvent('input.paste')
-      const isDelete = tr.isUserEvent('delete')
-      const hadNonEmptySelection = tr.startState.selection.ranges.some((r) => !r.empty)
+        const docText = tr.startState.doc.toString()
+        const isPaste = tr.isUserEvent('input.paste')
+        const isDelete = tr.isUserEvent('delete')
+        const hadNonEmptySelection = tr.startState.selection.ranges.some((r) => !r.empty)
 
-      // 一步成单：粘贴 或 选区非空时按退格/删除整段
-      if (isPaste || (isDelete && hadNonEmptySelection)) {
+        // 一步成单：粘贴 或 选区非空时按退格/删除整段
+        if (isPaste || (isDelete && hadNonEmptySelection)) {
+          tr.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
+            const payload = buildHumanSuggestionPayload({
+              docText,
+              from: fromA,
+              to: toA,
+              insertedText: inserted.toString(),
+              file,
+            })
+            if (payload) onSuggest(payload)
+          })
+          return []
+        }
+
+        // 键盘键入 / 光标单字删除：拦截并唤起整句草稿输入条（若未注入 onOpenDraft 则回退直发）
+        if (onOpenDraft) {
+          let captured: SuggestionDraft | null = null
+          tr.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
+            if (captured) return
+            const safeFrom = Math.max(0, Math.min(fromA, docText.length))
+            const safeTo = Math.max(safeFrom, Math.min(toA, docText.length))
+            const originalText = docText.slice(safeFrom, safeTo)
+            const insertedText = inserted.toString()
+            if (!originalText && !insertedText) return
+            captured = {
+              file,
+              from: safeFrom,
+              to: safeTo,
+              originalText,
+              // 删除为 ''，替换/插入为新键入内容 insertedText
+              initialText: isDelete ? '' : insertedText,
+              contextBefore: docText.slice(Math.max(0, safeFrom - 400), safeFrom),
+              contextAfter: docText.slice(safeTo, Math.min(docText.length, safeTo + 400)),
+              insert: originalText.length === 0 && insertedText.length > 0,
+            }
+          })
+          if (captured) onOpenDraft(captured)
+          return []
+        }
+
         tr.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
           const payload = buildHumanSuggestionPayload({
             docText,
@@ -117,44 +158,33 @@ export function createTrackChangesExtension({
           if (payload) onSuggest(payload)
         })
         return []
-      }
-
-      // 键盘键入 / 光标单字删除：拦截并唤起整句草稿输入条（若未注入 onOpenDraft 则回退直发）
-      if (onOpenDraft) {
-        let captured: SuggestionDraft | null = null
-        tr.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
-          if (captured) return
-          const safeFrom = Math.max(0, Math.min(fromA, docText.length))
-          const safeTo = Math.max(safeFrom, Math.min(toA, docText.length))
-          const originalText = docText.slice(safeFrom, safeTo)
-          const insertedText = inserted.toString()
-          if (!originalText && !insertedText) return
-          captured = {
-            file,
-            from: safeFrom,
-            to: safeTo,
-            originalText,
-            initialText: originalText ? originalText : insertedText,
-            contextBefore: docText.slice(Math.max(0, safeFrom - 400), safeFrom),
-            contextAfter: docText.slice(safeTo, Math.min(docText.length, safeTo + 400)),
-            insert: originalText.length === 0 && insertedText.length > 0,
-          }
-        })
-        if (captured) onOpenDraft(captured)
-        return []
-      }
-
-      tr.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
-        const payload = buildHumanSuggestionPayload({
-          docText,
-          from: fromA,
-          to: toA,
-          insertedText: inserted.toString(),
+      }),
+    ),
+    EditorView.domEventHandlers({
+      compositionstart(event, view) {
+        if (!isActive() || !onOpenDraft) return false
+        const file = getFile()
+        if (!file) return false
+        const docText = view.state.doc.toString()
+        const sel = view.state.selection.main
+        const safeFrom = Math.max(0, Math.min(sel.from, docText.length))
+        const safeTo = Math.max(safeFrom, Math.min(sel.to, docText.length))
+        const originalText = docText.slice(safeFrom, safeTo)
+        event.preventDefault()
+        // 失焦正文以中止编辑器内 IME 组合态，交由独立草稿输入框承接中文输入
+        view.contentDOM.blur()
+        onOpenDraft({
           file,
+          from: safeFrom,
+          to: safeTo,
+          originalText,
+          initialText: '',
+          contextBefore: docText.slice(Math.max(0, safeFrom - 400), safeFrom),
+          contextAfter: docText.slice(safeTo, Math.min(docText.length, safeTo + 400)),
+          insert: originalText.length === 0,
         })
-        if (payload) onSuggest(payload)
-      })
-      return []
+        return true
+      },
     }),
-  )
+  ]
 }

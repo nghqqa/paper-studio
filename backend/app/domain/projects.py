@@ -165,7 +165,18 @@ def normalize_settings(raw, _figs=None):
         if raw.get("latex") is not None:
             s["latex"] = _normalize_latex_cfg(raw["latex"])
         if isinstance(raw.get("submission"), dict):
-            s["submission"] = {k: str(v or "")[:200] for k, v in raw["submission"].items() if v}
+            sub_norm: dict = {}
+            for k, v in raw["submission"].items():
+                if v is None or v == "":
+                    continue
+                if isinstance(v, bool):
+                    if v:
+                        sub_norm[k] = True
+                elif k in ("notes", "url"):
+                    sub_norm[k] = str(v)[:1000]
+                else:
+                    sub_norm[k] = str(v)[:200]
+            s["submission"] = sub_norm
         if isinstance(raw.get("blind_terms"), list):
             terms = [str(t).strip()[:80] for t in raw["blind_terms"] if str(t).strip()]
             if len(terms) > 50:

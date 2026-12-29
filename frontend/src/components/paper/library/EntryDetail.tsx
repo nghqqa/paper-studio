@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react'
-import { ArrowUpCircle, CheckCircle2, FileText, FileUp, Loader2, Search, Sparkles, Trash2 } from 'lucide-react'
+import { ArrowUpCircle, CheckCircle2, FileText, FileUp, KeyRound, Loader2, Search, Sparkles, Tag, Trash2, X } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { latexApi } from '@/lib/api/latex'
 import {
   type CitationVerifyItem,
   libraryApi,
@@ -16,6 +17,7 @@ import { SOURCE_LABEL_FALLBACK, SOURCE_LABEL_FALLBACK_EN, errText } from './type
 export function EntryDetail({
   pid,
   entry,
+  mode = 'index',
   canEdit,
   sourceLabels,
   onChanged,
@@ -26,6 +28,7 @@ export function EntryDetail({
 }: {
   pid: string
   entry: LibraryEntry
+  mode?: 'bib' | 'index'
   canEdit: boolean
   sourceLabels: Record<string, string>
   onChanged: () => Promise<void> | void
@@ -43,10 +46,26 @@ export function EntryDetail({
   const [fieldPicks, setFieldPicks] = useState<Record<string, 'survivor' | 'loser'>>({})
   const [edits, setEdits] = useState<Record<string, string>>({})
   const [editing, setEditing] = useState(false)
+  const [renamingKey, setRenamingKey] = useState(false)
+  const [nextKey, setNextKey] = useState(entry.citation_key)
+  const [tagDraft, setTagDraft] = useState('')
+  const [notesDraft, setNotesDraft] = useState(entry.notes ?? '')
+  const [metaDirty, setMetaDirty] = useState(false)
   const [applyingVerify, setApplyingVerify] = useState(false)
   const [pdfOpen, setPdfOpen] = useState(false)
   const [pdfBusy, setPdfBusy] = useState(false)
   const pdfInputRef = useRef<HTMLInputElement>(null)
+
+  const readBibBaseSha = async (): Promise<string | null> => {
+    const bibFile = mode === 'bib' ? entry.bib_files?.[0] : undefined
+    if (!bibFile) return null
+    try {
+      const f = await latexApi.read(pid, bibFile)
+      return f.sha
+    } catch {
+      return null
+    }
+  }
 
   async function applyAuthoritativeVerify() {
     if (!verifyItem?.remote_fields || applyingVerify) return
@@ -61,7 +80,9 @@ export function EntryDetail({
     if (Object.keys(patch).length === 0) return
     setApplyingVerify(true)
     try {
-      await libraryApi.editEntry(pid, entry.reference_id, patch)
+      const baseSha = await readBibBaseSha()
+      if (baseSha) await libraryApi.editEntry(pid, entry.reference_id, patch, baseSha)
+      else await libraryApi.editEntry(pid, entry.reference_id, patch)
       onNotice(tr('已根据权威核验结果更新文献元数据', 'Updated metadata from authoritative verification'))
       await onChanged()
     } catch (e) {
@@ -69,6 +90,79 @@ export function EntryDetail({
     } finally {
       setApplyingVerify(false)
     }
+  }
+
+  async function applyPublishedUpgrade() {
+    const upg = verifyItem?.published_upgrade
+    if (!upg || busy) return
+    const patch: Record<string, string> = {}
+    for (const k of ['entry_type', 'venue', 'year', 'doi', 'volume', 'number', 'pages', 'publisher', 'url'] as const) {
+      if (upg[k]) patch[k] = upg[k]
+    }
+    if (!Object.keys(patch).length) return
+    await run(async () => {
+      const baseSha = await readBibBaseSha()
+      if (baseSha) await libraryApi.editEntry(pid, entry.reference_id, patch, baseSha)
+      else await libraryApi.editEntry(pid, entry.reference_id, patch)
+      onNotice(tr('已将 arXiv 预印本一键升级为正式发表版本', 'Upgraded arXiv preprint to formal published version'))
+      await onChanged()
+    })
+  }
+
+  async function submitRenameKey() {
+    const trimmed = nextKey.trim()
+    if (!trimmed || trimmed === entry.citation_key) {
+      setRenamingKey(false)
+      return
+    }
+    await run(async () => {
+      const oldKey = entry.citation_key
+      const baseSha = await readBibBaseSha()
+      if (baseSha) await libraryApi.editEntry(pid, entry.reference_id, { citation_key: trimmed }, baseSha)
+      else await libraryApi.editEntry(pid, entry.reference_id, { citation_key: trimmed })
+      let replacedTotal = 0
+      if (mode === 'bib') {
+        try {
+          const cit = await libraryApi.citations(pid)
+          const usageFiles = (cit.usage?.[oldKey] ?? []).map((u) => u.file)
+          if (usageFiles.length > 0) {
+            const updates = await Promise.all(
+              usageFiles.map(async (path) => {
+                const fileData = await latexApi.read(pid, path)
+                return { path, base: fileData.sha, renames: { [oldKey]: trimmed } }
+              }),
+            )
+            const res = await libraryApi.applyRenames(pid, updates)
+            replacedTotal = res.results.reduce((acc, r) => acc + (r.replaced || 0), 0)
+          }
+        } catch (err) {
+          onError(errText(err))
+        }
+      }
+      onNotice(
+        replacedTotal > 0
+          ? tr(`已将 Citation Key 修改为 ${trimmed}，并同步更新正文 ${replacedTotal} 处 \\cite`, `Renamed key to ${trimmed} and updated ${replacedTotal} \\cite occurrence(s)`)
+          : tr(`已将 Citation Key 修改为 ${trimmed}`, `Renamed Citation Key to ${trimmed}`),
+      )
+      setRenamingKey(false)
+      await onChanged()
+    })
+  }
+
+  const saveTags = async (nextTags: string[]) => {
+    await run(async () => {
+      await libraryApi.updateEntryMeta(pid, entry.reference_id, { tags: nextTags })
+      await onChanged()
+    })
+  }
+
+  const saveNotes = async () => {
+    await run(async () => {
+      await libraryApi.updateEntryMeta(pid, entry.reference_id, { notes: notesDraft })
+      setMetaDirty(false)
+      onNotice(tr('阅读笔记已保存（不污染 .bib）', 'Reading notes saved (does not modify .bib)'))
+      await onChanged()
+    })
   }
 
   const run = async (fn: () => Promise<void>) => {
@@ -167,14 +261,18 @@ export function EntryDetail({
                   : f === 'eprint'
                     ? (entry.arxiv_id ?? '')
                     : ((entry as unknown as Record<string, string | null>)[f] ?? entry.fields[f] ?? '')
-            if (!value) return null
             const pv = entry.field_provenance[f]
             const suggested = entry.suggested?.[f]
+            if (!value && !suggested) return null
             return (
               <tr key={f} className="align-top">
                 <td className="w-16 shrink-0 py-0.5 text-fg-muted">{label}</td>
                 <td className="py-0.5">
-                  <span className="break-all">{String(value)}</span>
+                  {value ? (
+                    <span className="break-all">{String(value)}</span>
+                  ) : (
+                    <span className="text-fg-muted">{tr('（空）', '(empty)')}</span>
+                  )}
                   {pv && (
                     <span
                       className={cn(
@@ -246,6 +344,33 @@ export function EntryDetail({
               ))}
             </ul>
           )}
+        </div>
+      )}
+      {verifyItem?.published_upgrade && (
+        <div
+          className="mt-1 rounded border border-info-dot/40 bg-info-bg p-1.5 text-xs text-info-fg"
+          data-testid={`library-verify-upgrade-${entry.citation_key}`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-medium">
+              {tr(
+                `检测到正式发表版本：${verifyItem.published_upgrade.venue || verifyItem.published_upgrade.doi || ''}`,
+                `Published version available: ${verifyItem.published_upgrade.venue || verifyItem.published_upgrade.doi || ''}`,
+              )}
+            </span>
+            {canEdit && (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                disabled={busy}
+                onClick={() => void applyPublishedUpgrade()}
+                data-testid={`library-verify-upgrade-btn-${entry.citation_key}`}
+              >
+                <ArrowUpCircle aria-hidden className="size-3" /> {tr('一键升级正式版', 'Upgrade Now')}
+              </Button>
+            )}
+          </div>
         </div>
       )}
       {entry.raw_bibtex && (
@@ -343,8 +468,21 @@ export function EntryDetail({
             >
               <Sparkles aria-hidden className="size-3" /> {tr('AI 补全', 'AI Complete')}
             </Button>
-            <Button variant="ghost" size="xs" disabled={busy} onClick={() => setEditing((v) => !v)}>
+            <Button variant="ghost" size="xs" disabled={busy} onClick={() => setEditing((v) => !v)} data-testid={`library-edit-toggle-${entry.citation_key}`}>
               {tr('编辑', 'Edit')}
+            </Button>
+            <Button
+              variant="ghost"
+              size="xs"
+              disabled={busy}
+              onClick={() => {
+                setNextKey(entry.citation_key)
+                setRenamingKey((v) => !v)
+              }}
+              data-testid={`library-rename-key-toggle-${entry.citation_key}`}
+              title={tr('修改 Citation Key 并同步更新 .tex 中的 \\cite 引用', 'Rename Citation Key and sync \\cite commands in .tex')}
+            >
+              <KeyRound aria-hidden className="size-3" /> {tr('修改 Key', 'Rename Key')}
             </Button>
           </>
         )}
@@ -459,44 +597,124 @@ export function EntryDetail({
                 <div className="mt-0.5 text-ok">{tr('已有字段与来源一致。', 'Existing fields match source.')}</div>
               )}
               {canEdit && (
-                <Button
-                  size="xs"
-                  className="mt-1"
-                  disabled={busy}
-                  onClick={() =>
-                    void run(async () => {
-                      const f = c.candidate.fields
-                      const patch: Record<string, string> = {}
-                      if (f.pages) patch.pages = String(f.pages)
-                      if (f.volume) patch.volume = String(f.volume)
-                      if (f.venue && !entry.venue) patch.venue = String(f.venue)
-                      if (f.abstract && !entry.abstract) patch.abstract = String(f.abstract)
-                      if (!Object.keys(patch).length) {
-                        onNotice(tr('来源没有可补充的字段', 'No additional fields available from source'))
-                        return
+                <div className="mt-1 flex flex-wrap gap-1.5">
+                  {lookupResult.upgradeMode && (
+                    <Button
+                      size="xs"
+                      variant="primary"
+                      disabled={busy}
+                      data-testid={`library-upgrade-apply-${entry.citation_key}-${i}`}
+                      onClick={() =>
+                        void run(async () => {
+                          const f = c.candidate.fields
+                          const patch: Record<string, string> = {}
+                          if (f.entry_type) patch.entry_type = String(f.entry_type)
+                          if (f.venue) patch.venue = String(f.venue)
+                          if (f.year) patch.year = String(f.year)
+                          if (f.doi) patch.doi = String(f.doi)
+                          if (f.volume) patch.volume = String(f.volume)
+                          if (f.number) patch.number = String(f.number)
+                          if (f.pages) patch.pages = String(f.pages)
+                          if (f.publisher) patch.publisher = String(f.publisher)
+                          if (!Object.keys(patch).length) {
+                            onNotice(tr('该候选不包含可替换的正式出版字段', 'No published metadata fields in this candidate'))
+                            return
+                          }
+                          await libraryApi.editEntry(pid, entry.reference_id, patch)
+                          onNotice(tr('已替换为正式出版版本字段', 'Replaced with published version fields'))
+                          setLookupResult(null)
+                          await onChanged()
+                        })
                       }
-                      await libraryApi.editEntry(pid, entry.reference_id, patch)
-                      onNotice(tr('已按来源补充缺失字段', 'Filled missing fields from source'))
-                      await onChanged()
-                    })
-                  }
-                >
-                  {tr('按来源补全缺失字段', 'Fill Missing Fields from Source')}
-                </Button>
+                    >
+                      {tr('替换为正式出版版本', 'Replace with Published Version')}
+                    </Button>
+                  )}
+                  <Button
+                    size="xs"
+                    disabled={busy}
+                    onClick={() =>
+                      void run(async () => {
+                        const f = c.candidate.fields
+                        const patch: Record<string, string> = {}
+                        if (f.pages) patch.pages = String(f.pages)
+                        if (f.volume) patch.volume = String(f.volume)
+                        if (f.venue && !entry.venue) patch.venue = String(f.venue)
+                        if (f.abstract && !entry.abstract) patch.abstract = String(f.abstract)
+                        if (!Object.keys(patch).length) {
+                          onNotice(tr('来源没有可补充的字段', 'No additional fields available from source'))
+                          return
+                        }
+                        await libraryApi.editEntry(pid, entry.reference_id, patch)
+                        onNotice(tr('已按来源补充缺失字段', 'Filled missing fields from source'))
+                        await onChanged()
+                      })
+                    }
+                  >
+                    {tr('按来源补全缺失字段', 'Fill Missing Fields from Source')}
+                  </Button>
+                </div>
               )}
             </div>
           ))}
         </div>
       )}
 
+      {renamingKey && canEdit && (
+        <div className="mt-1.5 flex flex-wrap items-center gap-1.5 rounded border border-line bg-app p-1.5" data-testid={`library-rename-key-box-${entry.citation_key}`}>
+          <span className="text-fg-muted">{tr('新 Citation Key：', 'New Citation Key: ')}</span>
+          <input
+            className="min-w-0 flex-1 rounded border border-line bg-panel px-1.5 py-0.5 font-mono text-xs"
+            value={nextKey}
+            onChange={(e) => setNextKey(e.target.value)}
+            data-testid={`library-rename-key-input-${entry.citation_key}`}
+          />
+          <Button size="xs" disabled={busy || !nextKey.trim() || nextKey.trim() === entry.citation_key} onClick={() => void submitRenameKey()} data-testid={`library-rename-key-submit-${entry.citation_key}`}>
+            {mode === 'bib' ? tr('修改并同步 \\cite', 'Rename & Sync \\cite') : tr('确认修改', 'Rename')}
+          </Button>
+          <Button variant="ghost" size="xs" onClick={() => setRenamingKey(false)}>
+            {tr('取消', 'Cancel')}
+          </Button>
+        </div>
+      )}
+
       {editing && canEdit && (
         <div className="mt-1.5 rounded border border-line bg-app p-1.5">
-          {(['title', 'year', 'venue', 'pages', 'volume', 'number', 'doi', 'publisher'] as const).map((f) => (
+          <label className="mb-1 flex items-center gap-1.5">
+            <span className="w-16 shrink-0 text-fg-muted">{tr('条目类型', 'Type')}</span>
+            <select
+              className="min-w-0 flex-1 rounded border border-line bg-panel px-1 py-0.5 text-xs"
+              defaultValue={entry.entry_type || 'article'}
+              onChange={(ev) => setEdits((prev) => ({ ...prev, entry_type: ev.target.value }))}
+              data-testid="library-edit-entry_type"
+            >
+              {(['article', 'inproceedings', 'book', 'incollection', 'phdthesis', 'mastersthesis', 'techreport', 'misc'] as const).map((et) => (
+                <option key={et} value={et}>
+                  {et}
+                </option>
+              ))}
+            </select>
+          </label>
+          {(
+            [
+              ['title', tr('标题', 'Title'), entry.title ?? ''],
+              ['author', tr('作者', 'Authors'), entry.authors.join(' and ')],
+              ['year', tr('年份', 'Year'), entry.year ?? ''],
+              ['venue', tr('期刊/会议', 'Venue'), entry.venue ?? ''],
+              ['pages', tr('页码', 'Pages'), entry.pages ?? ''],
+              ['volume', tr('卷', 'Vol.'), entry.volume ?? ''],
+              ['number', tr('期', 'No.'), entry.number ?? ''],
+              ['doi', 'DOI', entry.doi ?? ''],
+              ['arxiv_id', 'arXiv', entry.arxiv_id ?? ''],
+              ['url', 'URL', entry.url ?? ''],
+              ['publisher', tr('出版社', 'Publisher'), entry.publisher ?? ''],
+            ] as const
+          ).map(([f, label, defVal]) => (
             <label key={f} className="mb-1 flex items-center gap-1.5">
-              <span className="w-12 shrink-0 text-fg-muted">{f}</span>
+              <span className="w-16 shrink-0 text-fg-muted">{label}</span>
               <input
                 className="min-w-0 flex-1 rounded border border-line bg-panel px-1 py-0.5"
-                defaultValue={f === 'venue' ? (entry.venue ?? '') : ((entry as unknown as Record<string, string | null>)[f] ?? '')}
+                defaultValue={defVal}
                 onChange={(ev) => setEdits((prev) => ({ ...prev, [f]: ev.target.value }))}
                 data-testid={`library-edit-${f}`}
               />
@@ -512,7 +730,9 @@ export function EntryDetail({
                     setEditing(false)
                     return
                   }
-                  await libraryApi.editEntry(pid, entry.reference_id, edits)
+                  const baseSha = await readBibBaseSha()
+                  if (baseSha) await libraryApi.editEntry(pid, entry.reference_id, edits, baseSha)
+                  else await libraryApi.editEntry(pid, entry.reference_id, edits)
                   onNotice(tr('字段已写回 .bib', 'Fields saved to .bib'))
                   setEditing(false)
                   setEdits({})
@@ -536,6 +756,69 @@ export function EntryDetail({
           </div>
         </div>
       )}
+
+      <div className="mt-1.5 rounded border border-line bg-app p-1.5" data-testid={`library-meta-${entry.citation_key}`}>
+        <div className="mb-1 flex flex-wrap items-center gap-1">
+          <Tag aria-hidden className="size-3 text-fg-muted" />
+          <span className="text-2xs font-medium text-fg-muted">{tr('标签', 'Tags')}</span>
+          {(entry.tags ?? []).map((t) => (
+            <span key={t} className="inline-flex items-center gap-0.5 rounded bg-primary-soft px-1.5 py-px text-2xs text-primary">
+              #{t}
+              {canEdit && (
+                <button
+                  type="button"
+                  aria-label={tr(`移除标签 ${t}`, `Remove tag ${t}`)}
+                  onClick={() => void saveTags((entry.tags ?? []).filter((x) => x !== t))}
+                  className="hover:text-danger"
+                >
+                  <X aria-hidden className="size-2.5" />
+                </button>
+              )}
+            </span>
+          ))}
+          {canEdit && (
+            <form
+              className="inline-flex items-center gap-1"
+              onSubmit={(ev) => {
+                ev.preventDefault()
+                const t = tagDraft.trim()
+                if (!t) return
+                setTagDraft('')
+                void saveTags([...(entry.tags ?? []), t])
+              }}
+            >
+              <input
+                value={tagDraft}
+                onChange={(ev) => setTagDraft(ev.target.value)}
+                placeholder={tr('+ 添加标签', '+ Add tag')}
+                className="h-5 w-24 rounded border border-line bg-panel px-1 text-2xs"
+                data-testid={`library-tag-input-${entry.citation_key}`}
+              />
+            </form>
+          )}
+        </div>
+        <div className="flex flex-col gap-1">
+          <textarea
+            rows={2}
+            disabled={!canEdit}
+            value={notesDraft}
+            onChange={(ev) => {
+              setNotesDraft(ev.target.value)
+              setMetaDirty(true)
+            }}
+            placeholder={tr('轻量阅读笔记（仅保存在项目元数据，不写入 .bib）…', 'Reading notes (stored in project metadata only, not in .bib)…')}
+            className="w-full resize-y rounded border border-line bg-panel p-1 text-2xs"
+            data-testid={`library-notes-input-${entry.citation_key}`}
+          />
+          {canEdit && metaDirty && (
+            <div className="flex justify-end">
+              <Button size="xs" disabled={busy} onClick={() => void saveNotes()} data-testid={`library-notes-save-${entry.citation_key}`}>
+                {tr('保存笔记', 'Save Notes')}
+              </Button>
+            </div>
+          )}
+        </div>
+      </div>
 
       {canEdit && entries.length > 1 && (
         <div className="mt-1.5 flex flex-wrap items-center gap-1 rounded bg-sunken px-1.5 py-1">
@@ -628,7 +911,9 @@ export function EntryDetail({
           onClick={() =>
             void run(async () => {
               if (!window.confirm(tr(`从文献库删除 ${entry.citation_key}？（会从 .bib 移除该条目）`, `Delete ${entry.citation_key} from library? (This removes it from .bib)`))) return
-              await libraryApi.deleteEntry(pid, entry.reference_id)
+              const baseSha = await readBibBaseSha()
+              if (baseSha) await libraryApi.deleteEntry(pid, entry.reference_id, baseSha)
+              else await libraryApi.deleteEntry(pid, entry.reference_id)
               onNotice(tr('条目已删除', 'Entry deleted'))
               await onChanged()
             })

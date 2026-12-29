@@ -25,11 +25,13 @@ import {
 import { createSelectionToolbarExtension, makeSlashCommandSource } from '../latexQuickAssist'
 import { createTrackChangesExtension, type SuggestionDraft } from '../latexTrackChanges'
 import {
+  computeWholeDocBreakdown,
   computeWholeDocStats,
   diagnosticsField,
   diagnosticsHoverExtension,
   extractMathAtCursor,
   latexFoldService,
+  latexGoToDefinitionExtension,
   latexHighlightStyle,
   latexHoverTooltipExtension,
   makeGlossarySource,
@@ -110,6 +112,7 @@ export function useLatexEditorState({
   collabSession = null,
   collabLive = false,
   onCollabDocAligned,
+  onCollabLocalEdit,
   trackChanges = false,
   onHumanSuggestion,
   onOpenSuggestionDraft,
@@ -154,6 +157,7 @@ export function useLatexEditorState({
   collabSession?: LatexCollabSession | null
   collabLive?: boolean
   onCollabDocAligned?: (text: string) => void
+  onCollabLocalEdit?: () => void
   trackChanges?: boolean
   onHumanSuggestion?: (payload: CreateHumanProposalInput) => void
   onOpenSuggestionDraft?: (draft: SuggestionDraft) => void
@@ -174,6 +178,8 @@ export function useLatexEditorState({
   onOpenSuggestionDraftRef.current = onOpenSuggestionDraft
   const onCollabDocAlignedRef = useRef(onCollabDocAligned)
   onCollabDocAlignedRef.current = onCollabDocAligned
+  const onCollabLocalEditRef = useRef(onCollabLocalEdit)
+  onCollabLocalEditRef.current = onCollabLocalEdit
   const trackChangesRef = useRef(trackChanges)
   trackChangesRef.current = trackChanges
   const collabLiveRef = useRef(collabLive)
@@ -208,6 +214,7 @@ export function useLatexEditorState({
   onSlashFixRef.current = onSlashFix
   const inlineBusyRef = useRef(inlineBusy)
   inlineBusyRef.current = inlineBusy
+  const goToDefJumpRef = useRef<(file: string, line: number) => void>(() => {})
 
   const inlineDiffExt = useMemo(
     () =>
@@ -297,6 +304,7 @@ export function useLatexEditorState({
           diagnosticsField,
           diagnosticsHoverExtension(canEdit, onProposeFixRef),
           latexHoverTooltipExtension({ pid, activeRef, citeDataRef, contentIndex, filesRef, glossaryRef }),
+          latexGoToDefinitionExtension({ activeRef, contentIndex, filesRef, onJumpRef: goToDefJumpRef }),
           inlineDiffExt.extension,
           ...(canEdit
             ? [
@@ -362,6 +370,8 @@ export function useLatexEditorState({
               const isRemoteYjs = u.transactions.some((t) => t.annotation(ySyncAnnotation) !== undefined)
               if (ctrl.getPath() && !isRemoteYjs && !collabLiveRef.current && canWriteDocRef.current && !trackChangesRef.current) {
                 ctrl.edit(u.state.doc.toString())
+              } else if (ctrl.getPath() && !isRemoteYjs && collabLiveRef.current && canWriteDocRef.current && !trackChangesRef.current) {
+                onCollabLocalEditRef.current?.()
               }
               if (docRevTimerRef.current != null) window.clearTimeout(docRevTimerRef.current)
               docRevTimerRef.current = window.setTimeout(() => {
@@ -472,15 +482,30 @@ export function useLatexEditorState({
 
   const jumpToSearchHit = useCallback(
     (path: string, line: number) => {
-      if (path !== active) {
-        void openFile(path).then(() => {
-          window.setTimeout(() => jumpTo(path, line), 200)
-        })
+      if (path !== active || path !== ctrl.getPath()) {
+        pendingCrossFileActionRef.current = { kind: 'jump', file: path, line }
+        void openFile(path)
       } else {
         jumpTo(path, line)
       }
     },
-    [active, openFile, jumpTo],
+    [active, ctrl, openFile, jumpTo],
+  )
+  goToDefJumpRef.current = jumpToSearchHit
+
+  const replaceActiveDoc = useCallback(
+    (nextContent: string) => {
+      const view = viewRef.current
+      if (!view || !canWriteDoc) return false
+      const cur = view.state.doc.toString()
+      if (cur === nextContent) return false
+      view.dispatch({
+        changes: { from: 0, to: cur.length, insert: nextContent },
+        userEvent: 'input.replace',
+      })
+      return true
+    },
+    [canWriteDoc],
   )
 
   const insertAtCursor = useCallback(
@@ -571,52 +596,92 @@ export function useLatexEditorState({
     [pid],
   )
 
+  const pendingCrossFileActionRef = useRef<
+    | { kind: 'locate'; anchor: AnchorLike & { file: string } }
+    | { kind: 'focus'; proposal: PaperProposal }
+    | { kind: 'jump'; file: string; line: number }
+    | null
+  >(null)
+
+  const runLocateInView = useCallback((anchor: AnchorLike & { file: string }) => {
+    const view = viewRef.current
+    if (!view) return
+    const doc = view.state.doc.toString()
+    const loc = locateAnchor(doc, anchor)
+    if (loc.ok) {
+      view.dispatch({ selection: { anchor: loc.start, head: loc.end }, scrollIntoView: true })
+      view.focus()
+      onLocateFlashRef.current('')
+    } else {
+      onLocateFlashRef.current(
+        loc.reason === 'ambiguous'
+          ? tr('定位：原文出现多处且无法消歧', 'Locate: multiple matches found, cannot disambiguate')
+          : loc.reason === 'missing_anchor'
+            ? tr('定位：该历史提案缺少插入锚点，请手动定位光标', 'Locate: legacy proposal lacks an insertion anchor; place cursor manually')
+            : tr('定位：原文已变化（找不到该段）', 'Locate: source text has changed (segment not found)'),
+      )
+    }
+  }, [])
+
+  const runFocusInView = useCallback((proposal: PaperProposal) => {
+    const view = viewRef.current
+    if (!view) return
+    const ok = focusInlineDiffInView(view, proposal)
+    if (!ok) {
+      onLocateFlashRef.current(
+        tr('定位：原文已变化或无法唯一定位，请在右侧面板查看', 'Locate: source text changed or ambiguous; review in side panel'),
+      )
+    } else {
+      onLocateFlashRef.current('')
+    }
+  }, [])
+
   const locateProposal = useCallback(
     (anchor: AnchorLike & { file: string }) => {
-      const go = () => {
-        const view = viewRef.current
-        if (!view) return
-        const doc = view.state.doc.toString()
-        const loc = locateAnchor(doc, anchor)
-        if (loc.ok) {
-          view.dispatch({ selection: { anchor: loc.start, head: loc.end }, scrollIntoView: true })
-          view.focus()
-          onLocateFlashRef.current('')
-        } else {
-          onLocateFlashRef.current(
-            loc.reason === 'ambiguous'
-              ? tr('定位：原文出现多处且无法消歧', 'Locate: multiple matches found, cannot disambiguate')
-              : loc.reason === 'missing_anchor'
-                ? tr('定位：该历史提案缺少插入锚点，请手动定位光标', 'Locate: legacy proposal lacks an insertion anchor; place cursor manually')
-                : tr('定位：原文已变化（找不到该段）', 'Locate: source text has changed (segment not found)'),
-          )
-        }
+      if (anchor.file !== active || anchor.file !== ctrl.getPath()) {
+        pendingCrossFileActionRef.current = { kind: 'locate', anchor }
+        void openFile(anchor.file)
+        return
       }
-      if (anchor.file !== ctrl.getPath()) void openFile(anchor.file).then(go)
-      else go()
+      pendingCrossFileActionRef.current = null
+      runLocateInView(anchor)
     },
-    [ctrl, openFile],
+    [active, ctrl, openFile, runLocateInView],
   )
 
   const focusProposal = useCallback(
     (proposal: PaperProposal) => {
-      const go = () => {
-        const view = viewRef.current
-        if (!view) return
-        const ok = focusInlineDiffInView(view, proposal)
-        if (!ok) {
-          onLocateFlashRef.current(
-            tr('定位：原文已变化或无法唯一定位，请在右侧面板查看', 'Locate: source text changed or ambiguous; review in side panel'),
-          )
-        } else {
-          onLocateFlashRef.current('')
-        }
+      if (proposal.anchor.file !== active || proposal.anchor.file !== ctrl.getPath()) {
+        pendingCrossFileActionRef.current = { kind: 'focus', proposal }
+        void openFile(proposal.anchor.file)
+        return
       }
-      if (proposal.anchor.file !== ctrl.getPath()) void openFile(proposal.anchor.file).then(go)
-      else go()
+      pendingCrossFileActionRef.current = null
+      runFocusInView(proposal)
     },
-    [ctrl, openFile],
+    [active, ctrl, openFile, runFocusInView],
   )
+
+  // 跨文件定位/聚焦/跳转：等待目标文件对应的新 EditorView 完成挂载与协同对齐后再执行
+  useEffect(() => {
+    const pending = pendingCrossFileActionRef.current
+    if (!pending || !active || !st || !viewRef.current) return
+    const targetFile =
+      pending.kind === 'locate'
+        ? pending.anchor.file
+        : pending.kind === 'focus'
+          ? pending.proposal.anchor.file
+          : pending.file
+    if (targetFile !== active || targetFile !== ctrl.getPath()) return
+    pendingCrossFileActionRef.current = null
+    if (pending.kind === 'locate') {
+      runLocateInView(pending.anchor)
+    } else if (pending.kind === 'focus') {
+      runFocusInView(pending.proposal)
+    } else {
+      jumpTo(pending.file, pending.line)
+    }
+  }, [active, st, collabSession, ctrl, runLocateInView, runFocusInView, jumpTo])
 
   const activeRev = docRev.key === stateKey ? docRev.rev : 0
 
@@ -638,6 +703,12 @@ export function useLatexEditorState({
   const wholeDocStats = useMemo(() => {
     if (!activeDoc || !main) return null
     return computeWholeDocStats(main, contentIndex, active, activeText)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeDoc, active, main, activeText, files, indexStamp])
+
+  const wholeDocBreakdown = useMemo(() => {
+    if (!activeDoc) return null
+    return computeWholeDocBreakdown(main, contentIndex, active, activeText)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeDoc, active, main, activeText, files, indexStamp])
 
@@ -689,6 +760,8 @@ export function useLatexEditorState({
     focusProposal,
     docStats,
     wholeDocStats,
+    wholeDocBreakdown,
+    replaceActiveDoc,
     outlineItems,
   }
 }

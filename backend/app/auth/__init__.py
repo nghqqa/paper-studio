@@ -35,8 +35,11 @@ ROUTE_ROLE = {
     "/api/projects/{pid}/word/export-revision-kit": "viewer",
     "/api/projects/{pid}/latex/build": "viewer",  # 编译只写 .studio/latex-builds，不改源码
     "/api/projects/{pid}/latex/builds/cancel": "viewer",  # 允许能发起编译的角色中止当前编译
+    "/api/projects/{pid}/latex/builds/{build_id}/synctex/view": "viewer",
+    "/api/projects/{pid}/latex/builds/{build_id}/synctex/edit": "viewer",
     "/api/projects/{pid}/latex/collab/status": "viewer",
     "/api/projects/{pid}/latex/collab/flush": "viewer",
+    "/api/projects/{pid}/latex/files/{rel:path}/references": "viewer",
     "GET /api/projects/{pid}/latex/diffs": "viewer",
     "POST /api/projects/{pid}/latex/diffs": "editor",
     "/api/projects/{pid}/latex/vision-to-latex": "editor",
@@ -81,6 +84,7 @@ ROUTE_ROLE = {
     "/api/projects/{pid}/library/extract-pdf": "editor",
     "/api/projects/{pid}/library/entries/{rid}/ai-suggest": "editor",
     "/api/projects/{pid}/library/entries/{rid}/confirm": "editor",
+    "/api/projects/{pid}/library/entries/{rid}/meta": "editor",
     # 论文 AI 修改提案
     "/api/projects/{pid}/paper-proposals": "viewer",
     "/api/projects/{pid}/paper-proposals/human": "reviewer",
@@ -94,6 +98,7 @@ ROUTE_ROLE = {
     "/api/projects/{pid}/rebuttal/simulate-review": "editor",
     "/api/projects/{pid}/presence": "viewer",
     "/api/projects/{pid}/archive/export": "viewer",
+    "/api/projects/{pid}/clone": "viewer",
 }
 
 # 免登录路径前缀（公开客户审阅；路由内以 token 校验 scope / 过期 / 撤销）；auth 中间件与前端 hash 路由 #/c/<token> 对应

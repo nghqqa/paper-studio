@@ -236,6 +236,9 @@ export function useLatexSession({
           } else {
             refreshIndex()
           }
+          if (path.toLowerCase().endsWith('.bib')) {
+            setLibraryStamp((t) => t + 1)
+          }
         },
         onSaveError: (path, contentAtSend, baseSha) => {
           const scope = userScopeRef.current

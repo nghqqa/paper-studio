@@ -7,6 +7,12 @@ export interface PaperSubmission {
   field?: string
   rank?: string
   deadline?: string
+  abstract_deadline?: string
+  rebuttal_deadline?: string
+  camera_ready_deadline?: string
+  aoe?: boolean
+  url?: string
+  notes?: string
   stage?: string
   keywords?: string
 }

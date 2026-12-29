@@ -139,16 +139,32 @@ export const rebuttalApi = {
       body: JSON.stringify(patch),
     }),
 
-  draft: (pid: string, itemId: string, context?: string | null) =>
+  snapshotDiff: (pid: string, itemId: string) =>
+    req<{ has_snapshot: boolean; diff: string; truncated: boolean }>(
+      `/api/projects/${enc(pid)}/rebuttal/items/${enc(itemId)}/snapshot-diff`,
+    ),
+
+  draft: (pid: string, itemId: string, context?: string | null, opts?: { includeSnapshotDiff?: boolean }) =>
     req<RebuttalDraftResult>(`/api/projects/${enc(pid)}/rebuttal/items/${enc(itemId)}/draft`, {
       method: 'POST',
-      body: JSON.stringify({ context: context ?? null }),
+      body: JSON.stringify({
+        context: context ?? null,
+        ...(opts?.includeSnapshotDiff ? { include_snapshot_diff: true } : {}),
+      }),
     }),
 
-  draftStream: (pid: string, itemId: string, context?: string | null, opts?: SseOptions) =>
+  draftStream: (
+    pid: string,
+    itemId: string,
+    context?: string | null,
+    opts?: SseOptions & { includeSnapshotDiff?: boolean },
+  ) =>
     postSse<RebuttalDraftResult>(
       `/api/projects/${enc(pid)}/rebuttal/items/${enc(itemId)}/draft/stream`,
-      { context: context ?? null },
+      {
+        context: context ?? null,
+        ...(opts?.includeSnapshotDiff ? { include_snapshot_diff: true } : {}),
+      },
       opts,
     ),
 

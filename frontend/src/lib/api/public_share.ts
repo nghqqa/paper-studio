@@ -43,6 +43,8 @@ export const publicShareApi = {
   publicMeta: (token: string, signal?: AbortSignal) => req<PublicShareMeta>(`${PUB(token)}/meta`, { signal }),
   publicPdfUrl: (token: string, buildId?: string | null) =>
     buildId ? `${PUB(token)}/pdf?build_id=${encodeURIComponent(buildId)}` : `${PUB(token)}/pdf`,
+  publicDiffPdfUrl: (token: string, diffId?: string | null) =>
+    diffId ? `${PUB(token)}/diff-pdf?diff_id=${encodeURIComponent(diffId)}` : `${PUB(token)}/diff-pdf`,
   publicComments: (token: string, signal?: AbortSignal) => req<PublicComment[]>(`${PUB(token)}/comments`, { signal }),
   publicRevisions: (token: string, signal?: AbortSignal) =>
     req<PublicRevisionsResponse>(`${PUB(token)}/revisions`, { signal }),

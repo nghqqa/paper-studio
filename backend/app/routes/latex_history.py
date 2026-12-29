@@ -11,6 +11,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
+from app import auth
 from app.auth import CurrentUser
 from app.domain import history, latex_build, latex_diff, latex_history
 from app.errors import error_detail
@@ -47,6 +48,9 @@ async def list_versions(pid: str, request: Request):
 async def diff_versions(pid: str, request: Request, a: str, b: str = history.WORK):
     store = request.app.state.store
     project = latex_build._require_latex_project(store, pid)
+    from app.domain import latex_collab
+
+    await latex_collab.flush_project_rooms(pid)
     try:
         text = await asyncio.to_thread(latex_history.diff, project.dir, a, b)
     except history.HistoryError as e:
@@ -73,6 +77,9 @@ async def restore_version(pid: str, sha: str, request: Request, user: CurrentUse
 async def create_milestone(pid: str, body: MilestoneIn, request: Request, user: CurrentUser):
     store = request.app.state.store
     project = latex_build._require_latex_project(store, pid)
+    from app.domain import latex_collab
+
+    await latex_collab.flush_project_rooms(pid)
     email = user.email if user is not None else None
     try:
         item = await asyncio.to_thread(latex_history.create_milestone, project.dir, body.name, body.sha, email)
@@ -102,13 +109,17 @@ async def list_diffs(pid: str, request: Request):
 @diff_router.post("")
 async def create_diff_pdf(pid: str, body: DiffPdfIn, request: Request):
     store = request.app.state.store
+    from app.domain import latex_collab
+
+    await latex_collab.flush_project_rooms(pid)
     return await asyncio.to_thread(
         latex_diff.generate_diff_pdf, store, pid, body.base_sha, body.target_sha, body.engine
     )
 
 
 @diff_router.get("/{diff_id}/pdf")
-async def get_diff_pdf(pid: str, diff_id: str, request: Request, download: bool = False):
+async def get_diff_pdf(pid: str, diff_id: str, request: Request, download: bool = False, user: CurrentUser = None):
+    await auth.check_download_allowed(pid, user, request=request)
     store = request.app.state.store
     project = latex_build._require_latex_project(store, pid)
     pdf_path = latex_diff.diff_pdf_path(project, diff_id)

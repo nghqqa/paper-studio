@@ -13,6 +13,7 @@ from __future__ import annotations
 import contextlib
 import io
 import os
+import re
 import zipfile
 
 from app import atomic, config
@@ -105,7 +106,7 @@ def merge_zip(project, payload: bytes) -> dict:
             if norm.lower().endswith(ARCHIVE_EXTS):
                 raise ProjectError(f"拒绝嵌套归档条目：{norm}（请解压后按普通文件上传）", 422)
             low_parts = [q.lower() for q in norm.split("/")]
-            if any(d in ("studio", "reviews", "figs-src", "attachments", "__pycache__", "docs") for d in low_parts[:-1]) \
+            if any(d in (".studio", "studio", "reviews", "figs-src", "attachments", "__pycache__", "docs") for d in low_parts[:-1]) \
                     or low_parts[-1] in ("studio.json", "content.md", "case.json", "project.json", ".env"):
                 skipped_rejected.append(norm)
                 continue
@@ -143,11 +144,8 @@ def export_zip_bytes(project) -> bytes:
     return buf.getvalue()
 
 
-def rename_file(project, old_rel: str, new_rel: str) -> str:
-    """重命名/移动源文件。返回新相对路径。
-    约束：旧文件须存在且为可编辑文本类型；新路径不得已存在、不得改出可编辑白名单；
-    若改名的是编译主文件，调用方（路由）负责同步编译设置。提案锚点含旧路径——
-    改名后旧提案会标记原文已变化，属已知边界（面板会如实提示）。"""
+def validate_rename(project, old_rel: str, new_rel: str) -> tuple[str, str]:
+    """校验重命名路径合法性（不修改磁盘，供重命名路由在刷盘与驱逐房间前调用）。"""
     old_rel = (old_rel or "").strip()
     new_rel = (new_rel or "").strip().replace("\\", "/")
     if not old_rel or not new_rel:
@@ -156,12 +154,25 @@ def rename_file(project, old_rel: str, new_rel: str) -> str:
     if not os.path.isfile(old_p):
         raise ProjectError(f"文件不存在：{old_rel}", 404)
     old_ext = os.path.splitext(old_p)[1].lower()
-    if old_ext not in LATEX_TEXT_EXTS:
-        raise ProjectError("仅支持重命名文本源文件（图片/PDF 暂不支持改名）", 415)
+    is_text = old_ext in LATEX_TEXT_EXTS
+    is_binary = old_ext in BINARY_EXTS
+    if not is_text and not is_binary:
+        raise ProjectError("不支持重命名该类型文件", 415)
     new_p = latex_build.resolve_source_path(project, new_rel)
     new_ext = os.path.splitext(new_p)[1].lower()
-    if new_ext not in LATEX_TEXT_EXTS:
+    if is_text and new_ext not in LATEX_TEXT_EXTS:
         raise ProjectError(f"新扩展名不在可编辑白名单（{', '.join(LATEX_TEXT_EXTS)}）", 415)
+    if is_binary and new_ext not in BINARY_EXTS:
+        raise ProjectError(f"媒体文件重命名须保留支持的媒体扩展名（{', '.join(BINARY_EXTS)}）", 415)
+    if os.path.exists(new_p):
+        raise ProjectError(f"目标已存在：{new_rel}", 409)
+    return old_p, new_p
+
+
+def rename_file(project, old_rel: str, new_rel: str) -> str:
+    """重命名/移动源文件（支持文本源文件与图片/PDF 等媒体资源）。返回新相对路径。"""
+    old_p, new_p = validate_rename(project, old_rel, new_rel)
+    new_rel = (new_rel or "").strip().replace("\\", "/")
     locks = sorted({
         latex_build._source_file_lock_name(project, old_p),
         latex_build._source_file_lock_name(project, new_p),
@@ -179,13 +190,131 @@ def rename_file(project, old_rel: str, new_rel: str) -> str:
 
 
 def delete_file(project, rel: str) -> None:
-    """删除源文件（不可恢复；主文件删除由路由层拒绝并提示先换主文件）。"""
+    """删除源文件（支持文本源文件与图片/媒体资源；主文件删除由路由层拒绝）。"""
     p = latex_build.resolve_source_path(project, rel)
     lock_name = latex_build._source_file_lock_name(project, p)
     with atomic.studio_lock(project.dir, lock_name):
         if not os.path.isfile(p):
             raise ProjectError(f"文件不存在：{rel}", 404)
         ext = os.path.splitext(p)[1].lower()
-        if ext not in LATEX_TEXT_EXTS:
-            raise ProjectError("仅支持删除文本源文件（图片/PDF 暂不支持删除）", 415)
+        if ext not in LATEX_TEXT_EXTS and ext not in BINARY_EXTS:
+            raise ProjectError("不支持删除该类型文件", 415)
         os.remove(p)
+
+
+_GFX_CMD_RE = re.compile(
+    r"\\(?:includegraphics|includesvg|includepdf|pgfimage)\*?(?:\s*\[[^\]]*\])?\s*\{([^}]+)\}"
+)
+
+
+def _strip_tex_comment_line(line: str) -> str:
+    i = 0
+    while i < len(line):
+        if line[i] == "\\":
+            i += 2
+            continue
+        if line[i] == "%":
+            return line[:i]
+        i += 1
+    return line
+
+
+def _matches_media_arg(arg: str, target_rel: str, from_tex_rel: str) -> bool:
+    clean_arg = arg.strip().replace("\\", "/").lstrip("./")
+    clean_target = target_rel.strip().replace("\\", "/").lstrip("./")
+    if not clean_arg or not clean_target:
+        return False
+    target_stem, _ = os.path.splitext(clean_target)
+    base_dir = os.path.dirname(from_tex_rel.replace("\\", "/"))
+    candidates = {clean_arg}
+    if base_dir and "/" not in clean_arg:
+        candidates.add(f"{base_dir}/{clean_arg}")
+    if "/" not in clean_arg and clean_target.startswith("figures/"):
+        candidates.add(f"figures/{clean_arg}")
+    for cand in candidates:
+        cand_stem, cand_ext = os.path.splitext(cand)
+        if cand == clean_target:
+            return True
+        if not cand_ext and cand_stem == target_stem:
+            return True
+    return False
+
+
+def find_graphics_references(project, rel: str) -> list[dict]:
+    """扫描工程 .tex/.ltx 文件中引用目标图片/媒体路径的 \\includegraphics 等命令位置。"""
+    norm_rel = (rel or "").strip().replace("\\", "/").lstrip("./")
+    if not norm_rel:
+        return []
+    hits: list[dict] = []
+    for item in latex_build.list_source_files(project):
+        fpath = item["path"]
+        if not fpath.lower().endswith((".tex", ".ltx")):
+            continue
+        try:
+            content = latex_build.read_source_file(project, fpath)
+        except Exception:
+            continue
+        for lineno, raw_line in enumerate(content.splitlines(), 1):
+            clean = _strip_tex_comment_line(raw_line)
+            for m in _GFX_CMD_RE.finditer(clean):
+                arg = m.group(1).strip()
+                if _matches_media_arg(arg, norm_rel, fpath):
+                    hits.append({"file": fpath, "line": lineno, "match": arg})
+    return hits
+
+
+def rewrite_graphics_references(project, old_rel: str, new_rel: str) -> list[str]:
+    """在图片重命名后，同步更新工程 .tex/.ltx 中指向旧路径的 \\includegraphics 参数。"""
+    norm_old = (old_rel or "").strip().replace("\\", "/").lstrip("./")
+    norm_new = (new_rel or "").strip().replace("\\", "/").lstrip("./")
+    if not norm_old or not norm_new or norm_old == norm_new:
+        return []
+    old_ext = os.path.splitext(norm_old)[1].lower()
+    new_stem, new_ext = os.path.splitext(norm_new)
+    updated_files: list[str] = []
+
+    for item in latex_build.list_source_files(project):
+        fpath = item["path"]
+        if not fpath.lower().endswith((".tex", ".ltx")):
+            continue
+        try:
+            content = latex_build.read_source_file(project, fpath)
+        except Exception:
+            continue
+
+        changed = False
+        out_lines: list[str] = []
+        for raw_line in content.splitlines(keepends=True):
+            line_body = raw_line.rstrip("\r\n")
+            line_end = raw_line[len(line_body):]
+            code_part = _strip_tex_comment_line(line_body)
+            comment_part = line_body[len(code_part):]
+
+            def _repl(m: re.Match, cur_fpath: str = fpath) -> str:
+                nonlocal changed
+                arg = m.group(1)
+                if not _matches_media_arg(arg, norm_old, cur_fpath):
+                    return m.group(0)
+                arg_clean = arg.strip()
+                had_dot_slash = arg_clean.startswith("./")
+                _, arg_ext = os.path.splitext(arg_clean)
+                replacement_path = new_stem if (not arg_ext and old_ext == new_ext.lower()) else norm_new
+                if had_dot_slash:
+                    replacement_path = f"./{replacement_path}"
+                changed = True
+                full = m.group(0)
+                brace_pos = full.rfind("{")
+                return full[: brace_pos + 1] + replacement_path + "}"
+
+            new_code = _GFX_CMD_RE.sub(_repl, code_part)
+            out_lines.append(new_code + comment_part + line_end)
+
+        if changed:
+            new_content = "".join(out_lines)
+            p = latex_build.resolve_source_path(project, fpath)
+            lock_name = latex_build._source_file_lock_name(project, p)
+            with atomic.studio_lock(project.dir, lock_name):
+                atomic.write_text(p, new_content, newline="")
+            updated_files.append(fpath)
+
+    return updated_files

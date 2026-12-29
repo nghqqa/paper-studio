@@ -105,6 +105,8 @@ export function ClientReviewPage({ token }: { token: string }) {
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [page, setPage] = useState<{ current: number; total: number }>({ current: 1, total: 0 })
   const [revisions, setRevisions] = useState<PublicRevisionsResponse | null>(null)
+  const [viewMode, setViewMode] = useState<'pdf' | 'diff'>('pdf')
+  const [selectedText, setSelectedText] = useState<{ quote: string; page: number } | null>(null)
   const onPage = useCallback((current: number, total: number) => setPage({ current, total }), [])
 
   useEffect(() => {
@@ -143,7 +145,12 @@ export function ClientReviewPage({ token }: { token: string }) {
     toast(t('此链接不允许复制内容', 'Copying is disabled for this review link'), 'info')
   }
 
-  const pdfUrl = api.publicPdfUrl(token, meta?.build_id)
+  const hasDiffPdf = revisions?.latest_diff?.kind === 'latexdiff'
+  const effectiveViewMode = hasDiffPdf ? viewMode : 'pdf'
+  const pdfUrl =
+    effectiveViewMode === 'diff'
+      ? publicShareApi.publicDiffPdfUrl(token, revisions?.latest_diff?.id ?? null)
+      : api.publicPdfUrl(token, meta?.build_id)
   const canComment = meta != null && meta.scope !== 'read' && meta.allow_comment
   const canConfirm = meta?.scope === 'confirm'
   const latestVersion = meta ? Math.max(meta.version, meta.latest_version ?? meta.version) : 0
@@ -206,7 +213,7 @@ export function ClientReviewPage({ token }: { token: string }) {
           <h1 className="flex-1 text-sm font-semibold text-fg-strong">{t('论文审阅', 'Paper Review')}</h1>
         )}
         <LanguageToggle />
-        {ready && meta.allow_download && (
+        {ready && meta.allow_download && meta.pdf_ready && (
           <Button asChild variant="ghost" size={desktop ? 'md' : 'icon-md'} aria-label={t('下载 PDF', 'Download PDF')} title={t('下载 PDF', 'Download PDF')} data-testid="client-download">
             <a href={pdfUrl} download>
               <Download aria-hidden />
@@ -244,6 +251,38 @@ export function ClientReviewPage({ token }: { token: string }) {
                   {t(`正在审阅 v${meta.version}`, `Reviewing v${meta.version}`)}
                   {meta.build_id ? ` · ${meta.build_id.slice(-8)}` : ''}
                 </span>
+                {hasDiffPdf && (
+                  <div className="inline-flex items-center rounded border border-border bg-sunken p-0.5 text-2xs" data-testid="client-diff-toggle">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setViewMode('pdf')
+                        setSelectedText(null)
+                      }}
+                      className={cn(
+                        'rounded px-1.5 py-0.5 transition-colors',
+                        effectiveViewMode === 'pdf' ? 'bg-panel font-medium text-fg-strong shadow-xs' : 'text-fg-muted hover:text-fg',
+                      )}
+                      data-testid="client-view-mode-pdf"
+                    >
+                      {t('审阅稿', 'Review PDF')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setViewMode('diff')
+                        setSelectedText(null)
+                      }}
+                      className={cn(
+                        'rounded px-1.5 py-0.5 transition-colors',
+                        effectiveViewMode === 'diff' ? 'bg-panel font-medium text-fg-strong shadow-xs' : 'text-fg-muted hover:text-fg',
+                      )}
+                      data-testid="client-view-mode-diff"
+                    >
+                      {t('修订对比版 (Diff)', 'Marked-up Diff')}
+                    </button>
+                  </div>
+                )}
                 <span className="flex-1" />
                 <Button
                   variant="ghost"
@@ -306,9 +345,43 @@ export function ClientReviewPage({ token }: { token: string }) {
                       />
                     </div>
                   ) : (
-                    <ClientPdfView url={pdfUrl} ready={meta.pdf_ready} onPage={onPage} />
+                    <ClientPdfView
+                      url={pdfUrl}
+                      ready={effectiveViewMode === 'diff' ? true : meta.pdf_ready}
+                      onPage={onPage}
+                      onTextSelect={
+                        canComment
+                          ? (quote, pg) => setSelectedText(quote ? { quote, page: pg } : null)
+                          : undefined
+                      }
+                    />
                   )}
                 </div>
+                {canComment && selectedText && (
+                  <div
+                    className="absolute bottom-4 left-1/2 z-sticky flex -translate-x-1/2 items-center gap-2 rounded-full border border-border bg-panel px-3 py-1.5 text-xs shadow-lg"
+                    data-testid="client-selection-bar"
+                  >
+                    <span className="max-w-56 truncate text-fg-muted" title={selectedText.quote}>
+                      “{selectedText.quote}”
+                    </span>
+                    <Button
+                      size="xs"
+                      onClick={() => {
+                        openComposer({
+                          block_id: `pdf:page-${selectedText.page}`,
+                          line: selectedText.page,
+                          quote: selectedText.quote,
+                        })
+                        setSelectedText(null)
+                      }}
+                      data-testid="client-selection-comment-btn"
+                    >
+                      <MessageSquarePlus className="size-3.5" aria-hidden />
+                      {t('批注所选句', 'Comment Selection')}
+                    </Button>
+                  </div>
+                )}
                 {watermark}
               </div>
             </main>

@@ -22,10 +22,11 @@ export function WordBibToolbar({
   onCitationStyleChange?: (s: CitationStyle) => void
   onStripBibMarkers?: () => void
   stripBibMarkersBusy: boolean
-  onRenumberCitations?: (style?: CitationStyle) => void | Promise<unknown>
+  onRenumberCitations?: (style?: CitationStyle, opts?: { pruneUncited?: boolean }) => void | Promise<unknown>
   renumberBusy: boolean
 }) {
   const { tr, locale } = useI18n()
+  const [pruneUncited, setPruneUncited] = useState(false)
   const [hideWordGuide, setHideWordGuide] = useState(() => {
     try {
       return localStorage.getItem('paper-studio:hide-word-cite-guide') === '1'
@@ -107,7 +108,7 @@ export function WordBibToolbar({
             variant="outline"
             size="sm"
             className="h-7 shrink-0 px-2 text-xs"
-            onClick={() => void onRenumberCitations(citationStyle)}
+            onClick={() => void (pruneUncited ? onRenumberCitations(citationStyle, { pruneUncited: true }) : onRenumberCitations(citationStyle))}
             disabled={renumberBusy || !canEdit}
             title={tr('调整过段落顺序导致编号乱序或断号时，点此按正文首次出现顺序重排全文 [n] 并重建文末列表', 'Renumber [n] markers in order of appearance and rebuild the bibliography when paragraphs are reordered')}
             data-testid="library-renumber-citations"
@@ -117,6 +118,17 @@ export function WordBibToolbar({
           </Button>
         )}
       </div>
+      {onRenumberCitations && canEdit && (
+        <label className="inline-flex cursor-pointer items-center gap-1.5 text-2xs text-fg-muted">
+          <input
+            type="checkbox"
+            checked={pruneUncited}
+            onChange={(e) => setPruneUncited(e.target.checked)}
+            data-testid="library-renumber-prune-uncited"
+          />
+          {tr('重排时文末仅保留正文实际引用的文献', 'Prune uncited entries from bibliography when renumbering')}
+        </label>
+      )}
       {onStripBibMarkers && (
         <details className="text-2xs text-fg-muted" data-testid="library-finalize-details">
           <summary className="cursor-pointer select-none py-0.5 hover:text-fg">{tr('定稿前整理（去掉文末平台标记）', 'Finalize (strip managed markers)')}</summary>

@@ -55,6 +55,7 @@ class RebuttalItemPatch(BaseModel):
 
 class RebuttalDraftIn(BaseModel):
     context: str | None = None
+    include_snapshot_diff: bool = False
 
 
 class SimulateReviewIn(BaseModel):
@@ -163,6 +164,25 @@ def rebuttal_round_detail(pid: str, n: int, request: Request):
     return _run(rb.load_round, p.dir, n)
 
 
+@router.get("/rebuttal/items/{item_id}/snapshot-diff")
+async def rebuttal_item_snapshot_diff(pid: str, item_id: str, request: Request):
+    """读取条目绑定快照与当前稿件之间的精简 Diff（只读，供预览或 AI 起草参考）。"""
+    p = _paper_project(request, pid)
+    if p.settings.get("source_format") == "latex":
+        from app.domain import latex_collab
+
+        await latex_collab.flush_project_rooms(pid)
+
+    def _compute() -> dict:
+        st = rb.load_state(p.dir)
+        it = rb._find(st, item_id)
+        has_snap = bool(it.get("snapshot"))
+        diff_text, truncated = rb.extract_snapshot_diff_context(p, it)
+        return {"has_snapshot": has_snap, "diff": diff_text, "truncated": truncated}
+
+    return await asyncio.to_thread(_run, _compute)
+
+
 @router.post("/rebuttal/items/{item_id}/draft", dependencies=[Depends(require_org_ai)])
 async def rebuttal_draft(
     pid: str, item_id: str, body: RebuttalDraftIn, request: Request, user: auth.CurrentUser = None
@@ -171,7 +191,11 @@ async def rebuttal_draft(
     if config.AUTH_ON and user is None:
         raise auth.login_required()
     store = request.app.state.store
-    _paper_project(request, pid)
+    proj = _paper_project(request, pid)
+    if body.include_snapshot_diff and proj.settings.get("source_format") == "latex":
+        from app.domain import latex_collab
+
+        await latex_collab.flush_project_rooms(pid)
     provider, _source = user_ai.resolve_provider(getattr(user, "id", None))
     if provider is not None and provider.api_key:
         ai_cli, _ = user_ai.resolve_ai_client(user)
@@ -181,7 +205,9 @@ async def rebuttal_draft(
         ai_cli, _ = user_ai.resolve_ai_client(user)
     who = getattr(user, "email", None) or (str(getattr(user, "id", "")) if user else None)
     try:
-        item, warnings = await rb.generate_draft(store, pid, ai_cli, item_id, body.context, user=who)
+        item, warnings = await rb.generate_draft(
+            store, pid, ai_cli, item_id, body.context, user=who, include_snapshot_diff=body.include_snapshot_diff
+        )
     except rb.RebuttalError as e:
         raise HTTPException(e.status, error_detail(e.kind, str(e), detail=UNIT))
     return {"item": item, "warnings": warnings}
@@ -195,7 +221,11 @@ async def rebuttal_draft_stream(
     if config.AUTH_ON and user is None:
         raise auth.login_required()
     store = request.app.state.store
-    _paper_project(request, pid)
+    proj = _paper_project(request, pid)
+    if body.include_snapshot_diff and proj.settings.get("source_format") == "latex":
+        from app.domain import latex_collab
+
+        await latex_collab.flush_project_rooms(pid)
     provider, _source = user_ai.resolve_provider(getattr(user, "id", None))
     if provider is not None and provider.api_key:
         ai_cli, _ = user_ai.resolve_ai_client(user)
@@ -204,7 +234,9 @@ async def rebuttal_draft_stream(
     else:
         ai_cli, _ = user_ai.resolve_ai_client(user)
     try:
-        project_dir, messages, expected_round = rb.prepare_draft_context_with_round(store, pid, item_id, body.context)
+        project_dir, messages, expected_round = rb.prepare_draft_context_with_round(
+            store, pid, item_id, body.context, include_snapshot_diff=body.include_snapshot_diff
+        )
     except rb.RebuttalError as e:
         raise HTTPException(e.status, error_detail(e.kind, str(e), detail=UNIT))
     who = getattr(user, "email", None) or (str(getattr(user, "id", "")) if user else None)

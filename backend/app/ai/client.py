@@ -680,6 +680,26 @@ class AiClient:
                         started = True
                         parts.append(item)
                         yield item
+                except (asyncio.CancelledError, GeneratorExit):
+                    ms = int((time.monotonic() - t0) * 1000)
+                    partial = "".join(parts)
+                    if started or partial:
+                        est_p = sum(len(str(m.get("content") or "")) for m in messages) // 4
+                        est_c = max(1, len(partial) // 4) if partial else 0
+                        est_usage = usage if usage.total_tokens > 0 else Usage(est_p, est_c, est_p + est_c)
+                    else:
+                        est_usage = Usage()
+                    self._record(
+                        project_dir,
+                        model=model,
+                        fallback=fallback,
+                        usage=est_usage,
+                        ms=ms,
+                        ok=False,
+                        error="cancelled",
+                        **meta,
+                    )
+                    raise
                 except AiError as e:
                     ms = int((time.monotonic() - t0) * 1000)
                     self._record(

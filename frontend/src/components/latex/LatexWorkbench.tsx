@@ -134,13 +134,39 @@ export function LatexWorkbench({ pid }: { pid: string }) {
   const collab = useLatexCollab({
     pid,
     active: session.active,
-    enabled: collabEnabled,
+    // draftRestored / draftPaused 期间暂停挂载 yCollab，防止被服务端旧 SYNC_STEP2 覆写恢复的草稿
+    enabled: collabEnabled && !session.draftRestored && !session.snap?.draftPaused,
     fileLoading: session.fileLoading,
     canWrite: canEdit,
     userName: user?.display_name || userEmail || tr('本机作者', 'Local Author'),
     userColor: (user as { avatar_color?: string } | null)?.avatar_color ?? null,
     initialContent: session.ctrl.getContent(),
     reloadTick: session.reloadTick,
+    onFallback: (reason) => {
+      if (reason === 'not_found') {
+        useStudio
+          .getState()
+          .toast(
+            tr('当前文件已被删除或重命名，已退出协同模式并刷新文件树', 'File was deleted or renamed; exited collab mode and refreshed file tree'),
+            'info',
+          )
+        void session.reloadFiles()
+      } else if (reason === 'room_full') {
+        useStudio
+          .getState()
+          .toast(
+            tr('协同编辑房间人数已满，已自动切换为普通保存模式', 'Collab room is full; switched to standard save mode'),
+            'info',
+          )
+      } else if (reason === 'too_large') {
+        useStudio
+          .getState()
+          .toast(
+            tr('文件体积超出实时协同上限，已自动切换为普通保存模式', 'File exceeds real-time collab size limit; switched to standard save mode'),
+            'info',
+          )
+      }
+    },
   })
   const refreshProposalsRef = useRefPlaceholder<(() => void) | null>(null)
   const handleHumanSuggestion = useCallback(
@@ -170,8 +196,8 @@ export function LatexWorkbench({ pid }: { pid: string }) {
     prevCollabStatusRef.current = collab.status
     const activeFile = session.active
     if (!activeFile) return
-    // 断连降级回 HTTP 乐观锁时静默刷新最新 SHA，防止后续编辑触发假 409
-    if (prev === 'connected' && collab.status === 'fallback') {
+    // 断连降级回 HTTP 乐观锁时静默刷新最新 SHA，防止后续编辑触发假 409；若离线期间有未同步修改则继续交由 HTTP 落盘
+    if ((prev === 'connected' || prev === 'reconnecting') && collab.status === 'fallback') {
       void latexApi
         .read(pid, activeFile)
         .then((read) => {
@@ -181,13 +207,14 @@ export function LatexWorkbench({ pid }: { pid: string }) {
             session.ctrl.syncCleanSnapshot(activeFile, read.content, read.sha)
           } else {
             session.ctrl.syncBaseSha(activeFile, read.sha)
+            if (canEdit) session.ctrl.edit(curText)
           }
         })
         .catch(() => {
           /* 静默保留本地状态 */
         })
     }
-  }, [collab.status, pid, session.active, session.ctrl])
+  }, [canEdit, collab.status, pid, session.active, session.ctrl])
   const editorViewTextRef = useRefPlaceholder<(() => string | null) | null>(null)
   const flushCollabNow = useCallback(async (): Promise<boolean> => {
     const activeFile = session.active
@@ -196,11 +223,44 @@ export function LatexWorkbench({ pid }: { pid: string }) {
       const res = await latexApi.collabFlush(pid, activeFile)
       const curText = editorViewTextRef.current?.() ?? collab.session?.ytext.toString() ?? session.ctrl.getContent()
       if (res.sha) session.ctrl.syncCleanSnapshot(activeFile, curText, res.sha)
+      if (activeFile.toLowerCase().endsWith('.bib')) {
+        session.onLibraryChanged()
+      }
       return true
     } catch {
       return false
     }
-  }, [collab.isLive, collab.session, pid, session.active, session.ctrl])
+  }, [collab.isLive, collab.session, pid, session])
+  const collabAutoBuildTimerRef = useRef<number | null>(null)
+  useEffect(
+    () => () => {
+      if (collabAutoBuildTimerRef.current != null) {
+        window.clearTimeout(collabAutoBuildTimerRef.current)
+        collabAutoBuildTimerRef.current = null
+      }
+    },
+    [session.active],
+  )
+  const handleCollabLocalEdit = useCallback(() => {
+    if (!session.autoBuild || !canEdit || !collab.isLive) return
+    if (collabAutoBuildTimerRef.current != null) window.clearTimeout(collabAutoBuildTimerRef.current)
+    collabAutoBuildTimerRef.current = window.setTimeout(() => {
+      collabAutoBuildTimerRef.current = null
+      void flushCollabNow().then((ok) => {
+        if (ok) session.ctrl.buildNow()
+      })
+    }, 1500)
+  }, [canEdit, collab.isLive, flushCollabNow, session.autoBuild, session.ctrl])
+  const switchFileWithFlush = useCallback(
+    (rel: string) => {
+      if (collab.isLive && canEdit && rel !== session.active) {
+        void flushCollabNow().then(() => session.switchFile(rel))
+        return
+      }
+      session.switchFile(rel)
+    },
+    [canEdit, collab.isLive, flushCollabNow, session],
+  )
   const handleCollabDocAligned = useCallback(
     (alignedText: string) => {
       const activeFile = session.active
@@ -312,6 +372,7 @@ export function LatexWorkbench({ pid }: { pid: string }) {
     collabSession: collab.session,
     collabLive: collab.isLive,
     onCollabDocAligned: handleCollabDocAligned,
+    onCollabLocalEdit: handleCollabLocalEdit,
     trackChanges,
     onHumanSuggestion: (payload) => void handleHumanSuggestion(payload),
     onOpenSuggestionDraft: (draft) => setSuggestionDraft(draft),
@@ -364,10 +425,14 @@ export function LatexWorkbench({ pid }: { pid: string }) {
     userScope,
     openFile: session.openFile,
     clearActive: session.clearActive,
-    switchFile: session.switchFile,
+    switchFile: switchFileWithFlush,
     reloadFiles: session.reloadFiles,
     refreshIndex: session.refreshIndex,
     onUploadedZip: () => setSideView('files'),
+    onBeforeRename: async (rel) => {
+      if (collab.isLive && canEdit && rel === session.active) return flushCollabNow()
+      return true
+    },
   })
 
   const handleLeaveDashboard = async () => {
@@ -397,6 +462,7 @@ export function LatexWorkbench({ pid }: { pid: string }) {
     ctrl: session.ctrl,
     active: session.active,
     canEdit,
+    getLiveContent: () => editorViewTextRef.current?.() ?? null,
     openFile: session.openFile,
     refreshBuilds: session.refreshBuilds,
     setPreviewBuildId: session.setPreviewBuildId,
@@ -426,7 +492,7 @@ export function LatexWorkbench({ pid }: { pid: string }) {
     })
   }, [proposalsSync.proposals, proposalsSync.streaming, proposalsSync.focusedId, proposalsSync.busy])
   const fixLatestDiag = () => {
-    const firstErr = diagList[0]
+    const firstErr = diagList.find((d) => (d.severity ?? 'error') === 'error') ?? diagList[0]
     if (firstErr) {
       void review.proposeFixFromDiag(firstErr)
       return
@@ -557,7 +623,7 @@ export function LatexWorkbench({ pid }: { pid: string }) {
           outlineItems={editor.outlineItems}
           uploadRef={fileOps.uploadRef}
           zipRef={fileOps.zipRef}
-          onSwitchFile={session.switchFile}
+          onSwitchFile={switchFileWithFlush}
           onOpenFile={session.openFile}
           onJump={editor.jumpTo}
           onPreviewFile={setPreview}
@@ -570,7 +636,13 @@ export function LatexWorkbench({ pid }: { pid: string }) {
           onProposeFixFromDiag={canEdit ? (d) => void review.proposeFixFromDiag(d) : undefined}
           onRestoreHistory={session.handleHistoryRestore}
           onPulled={session.onPulled}
-          onBeforePush={session.saveBeforeAction}
+          onBeforePush={async () => {
+            if (collab.isLive && canEdit) {
+              const ok = await flushCollabNow()
+              if (!ok) return false
+            }
+            return session.saveBeforeAction()
+          }}
           onInsertAtCursor={editor.insertAtCursor}
           onGlossaryChanged={session.onGlossaryChanged}
         />
@@ -603,13 +675,7 @@ export function LatexWorkbench({ pid }: { pid: string }) {
                 viewRef={editor.viewRef}
                 mathPreview={editor.mathPreview}
                 tableOpenSignal={tableOpenSignal}
-                onSwitchTab={(rel) => {
-                  if (collab.isLive && canEdit && rel !== session.active) {
-                    void flushCollabNow().then(() => session.switchFile(rel))
-                    return
-                  }
-                  session.switchFile(rel)
-                }}
+                onSwitchTab={switchFileWithFlush}
                 onCloseTab={session.closeTab}
                 suggestionDraft={suggestionDraft}
                 suggestionDraftBusy={suggestionDraftBusy}
@@ -694,7 +760,7 @@ export function LatexWorkbench({ pid }: { pid: string }) {
             }}
             onProposalsChange={proposalsSync.handlePanelProposalsChange}
             onFixLatestError={canEdit ? fixLatestDiag : undefined}
-            hasBuildError={diagList.length > 0}
+            hasBuildError={diagList.some((d) => (d.severity ?? 'error') === 'error')}
             verifyProposalFix={canEdit ? review.verifyProposalFix : undefined}
           />
         )}
@@ -706,7 +772,7 @@ export function LatexWorkbench({ pid }: { pid: string }) {
         files={session.files}
         active={session.active}
         onOpenChange={setQuickOpen}
-        onPick={session.switchFile}
+        onPick={switchFileWithFlush}
       />
       {conflict && conflictMergeOpen && session.active && (
         <LatexConflictDialog
@@ -739,7 +805,111 @@ export function LatexWorkbench({ pid }: { pid: string }) {
           </Suspense>
         </DialogContent>
       </Dialog>
-      <CrossFileSearch index={session.contentIndex} openSignal={searchSignal} onPick={editor.jumpToSearchHit} />
+      {fileOps.mediaDialog && (
+        <Dialog open onOpenChange={(open) => { if (!open && !fileOps.mediaDialog?.busy) fileOps.setMediaDialog(null) }}>
+          <DialogContent className="sm:max-w-md" data-testid="latex-media-action-dialog">
+            <DialogHeader>
+              <DialogTitle>
+                {fileOps.mediaDialog.mode === 'rename'
+                  ? tr('重命名图片/媒体文件', 'Rename Image / Media File')
+                  : tr('删除图片/媒体文件', 'Delete Image / Media File')}
+              </DialogTitle>
+            </DialogHeader>
+            <div className="space-y-3 text-xs text-fg">
+              <div className="rounded bg-sunken px-2.5 py-1.5 font-mono text-2xs">{fileOps.mediaDialog.rel}</div>
+              {fileOps.mediaDialog.mode === 'rename' && (
+                <div className="space-y-1.5">
+                  <label className="block text-fg-muted" htmlFor="media-rename-input">
+                    {tr('新路径（保留扩展名）', 'New path (keep file extension)')}
+                  </label>
+                  <input
+                    id="media-rename-input"
+                    type="text"
+                    value={fileOps.mediaDialog.newPath}
+                    onChange={(e) =>
+                      fileOps.setMediaDialog((cur) => (cur ? { ...cur, newPath: e.target.value } : cur))
+                    }
+                    className="w-full rounded border border-line bg-panel px-2.5 py-1.5 font-mono text-xs text-fg outline-none focus:border-primary"
+                    data-testid="media-rename-input"
+                  />
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-fg">
+                    <input
+                      type="checkbox"
+                      checked={fileOps.mediaDialog.updateReferences}
+                      onChange={(e) =>
+                        fileOps.setMediaDialog((cur) => (cur ? { ...cur, updateReferences: e.target.checked } : cur))
+                      }
+                      data-testid="media-rename-update-refs"
+                    />
+                    {tr('同步更新正文 \\includegraphics 路径', 'Update \\includegraphics paths in .tex files')}
+                  </label>
+                </div>
+              )}
+              <div className="rounded border border-line bg-sunken p-2.5" data-testid="media-affected-refs">
+                <div className="mb-1 font-medium text-fg-strong">
+                  {fileOps.mediaDialog.loadingRefs
+                    ? tr('正在扫描正文引用…', 'Scanning .tex references…')
+                    : fileOps.mediaDialog.references.length > 0
+                      ? tr(
+                          `发现 ${fileOps.mediaDialog.references.length} 处正文引用：`,
+                          `Found ${fileOps.mediaDialog.references.length} reference(s) in source:`,
+                        )
+                      : tr('未在 .tex 正文中发现引用该文件。', 'No references found in .tex source files.')}
+                </div>
+                {fileOps.mediaDialog.references.length > 0 && (
+                  <ul className="max-h-32 space-y-1 overflow-auto font-mono text-2xs text-fg-muted">
+                    {fileOps.mediaDialog.references.map((ref, idx) => (
+                      <li key={`${ref.file}:${ref.line}:${idx}`}>
+                        {ref.file}:{ref.line} — {ref.match}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={fileOps.mediaDialog.busy}
+                  onClick={() => fileOps.setMediaDialog(null)}
+                  className="rounded border border-line bg-panel px-3 py-1.5 text-xs text-fg hover:bg-hover disabled:opacity-50"
+                >
+                  {tr('取消', 'Cancel')}
+                </button>
+                <button
+                  type="button"
+                  disabled={fileOps.mediaDialog.busy}
+                  onClick={() => void fileOps.confirmMediaDialog()}
+                  className={
+                    fileOps.mediaDialog.mode === 'delete'
+                      ? 'rounded bg-danger px-3 py-1.5 text-xs font-medium text-primary-fg disabled:opacity-50'
+                      : 'rounded bg-primary px-3 py-1.5 text-xs font-medium text-primary-fg disabled:opacity-50'
+                  }
+                  data-testid="media-action-confirm"
+                >
+                  {fileOps.mediaDialog.busy
+                    ? tr('处理中…', 'Processing…')
+                    : fileOps.mediaDialog.mode === 'rename'
+                      ? tr('确认重命名', 'Confirm Rename')
+                      : tr('确认删除', 'Confirm Delete')}
+                </button>
+              </div>
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
+      <CrossFileSearch
+        index={session.contentIndex}
+        openSignal={searchSignal}
+        onPick={editor.jumpToSearchHit}
+        pid={pid}
+        canEdit={canEdit}
+        activePath={session.active}
+        getActiveContent={() => editor.viewRef.current?.state.doc.toString() ?? session.ctrl.getContent()}
+        onReplaceInActive={editor.replaceActiveDoc}
+        onFilesReplaced={() => {
+          void session.refreshIndex()
+        }}
+      />
       <LatexStatusBar
         active={session.active}
         fileLoading={session.fileLoading}
@@ -748,9 +918,11 @@ export function LatexWorkbench({ pid }: { pid: string }) {
         canceling={canceling}
         latest={latest}
         staleNow={staleNow}
+        wordBreakdown={editor.wholeDocBreakdown}
         onJumpToLine={(n) => {
           if (session.active) editor.jumpTo(session.active, n)
         }}
+        onJumpSection={editor.jumpToSearchHit}
       />
     </div>
   )

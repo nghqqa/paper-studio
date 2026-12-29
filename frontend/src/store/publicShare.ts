@@ -192,8 +192,9 @@ export const publicShareSlice: Slice<PublicShareSlice> = (set, get) => {
           if (get().publicToken === publicToken) {
             set({ publicMeta: meta, publicComments: comments, publicError: msg })
           }
-        } catch {
-          /* 刷新失败保留原错误提示 */
+        } catch (refreshErr) {
+          const rMsg = refreshErr instanceof Error ? refreshErr.message : String(refreshErr)
+          get().toast(rMsg, 'error')
         }
         return false
       }

@@ -204,10 +204,14 @@ export function PasteImageDialog({
 
   const handleUploadFigure = async () => {
     if (!file || busy) return
+    if (exists && !overwrite) {
+      setErr(tr('同名图片已存在，请修改文件名或勾选「覆盖已有同名文件」', 'File already exists; rename it or check "Overwrite existing file"'))
+      return
+    }
     setBusy(true)
     setErr('')
     try {
-      const r = await latexApi.uploadFile(pid, relPath, file, overwrite || exists)
+      const r = await latexApi.uploadFile(pid, relPath, file, overwrite)
       onUploaded()
       const cap = caption.trim() || cleanStem
       const lbl = label.trim() || `fig:${cleanStem}`
@@ -536,7 +540,7 @@ export function PasteImageDialog({
             <Button
               type="button"
               size="sm"
-              disabled={!file || busy}
+              disabled={!file || busy || (exists && !overwrite)}
               onClick={() => void handleUploadFigure()}
               data-testid="paste-image-confirm"
             >

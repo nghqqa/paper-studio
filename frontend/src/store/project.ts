@@ -83,6 +83,8 @@ export const projectSlice: Slice<ProjectSlice> = (set, get) => ({
     if (get().pid === pid && get().project?.id === pid) return
     set({
       pid,
+      project: null,
+      settings: null,
       projectError: null,
       projectLoading: true,
       members: [],

@@ -24,7 +24,7 @@ _CATEGORIES = ("term", "notation", "acronym")
 
 _NEWACRONYM_RE = re.compile(r"\\newacronym\s*\{[^}]*\}\s*\{([A-Za-z0-9_-]{2,20})\}\s*\{([^}]{2,160})\}")
 _ACRO_RE = re.compile(r"\\acro\s*\{([A-Za-z0-9_-]{2,20})\}\s*(?:\[[^\]]*\]\s*)?\{([^}]{2,160})\}")
-_PAREN_ACRO_RE = re.compile(r"([A-Za-z][A-Za-z0-9 \-]{3,80}|[\u4e00-\u9fff]{2,24})\s*\(([A-Z]{2,8})\)")
+_PAREN_ACRO_RE = re.compile(r"([A-Za-z][A-Za-z0-9 \-]{3,80}|[\u4e00-\u9fff]{2,24})\s*[（(]([A-Z]{2,8})[）)]")
 _CMD_HEAD_RE = re.compile(r"\\(?:newcommand|renewcommand)\s*\*?\s*\{\s*(\\[A-Za-z@]+)\s*\}(?:\[\d+\])*\s*")
 
 
@@ -274,6 +274,37 @@ def extract_from_project(project, *, commit: bool = False) -> dict:
                         "source_file": rel,
                         "exists": _term_key(cmd, "notation") in existing_keys,
                     })
+    elif project.settings.get("source_format") == "docx":
+        docx_path = os.path.join(project.dir, "document.docx")
+        if os.path.isfile(docx_path):
+            try:
+                from docx import Document as _Doc
+
+                doc = _Doc(docx_path)
+                texts: list[str] = [p.text for p in doc.paragraphs if p.text]
+                for tbl in doc.tables:
+                    for row in tbl.rows:
+                        for cell in row.cells:
+                            for p in cell.paragraphs:
+                                if p.text:
+                                    texts.append(p.text)
+                for text in texts:
+                    for m in _PAREN_ACRO_RE.finditer(text):
+                        defn, term = m.group(1).strip(), m.group(2).strip()
+                        k = ("acronym", _term_key(term, "acronym"))
+                        if k not in seen and len(defn) >= 2:
+                            seen.add(k)
+                            candidates.append({
+                                "term": term,
+                                "category": "acronym",
+                                "symbol": term,
+                                "definition": defn,
+                                "aliases": [],
+                                "source_file": "document.docx",
+                                "exists": _term_key(term, "acronym") in existing_keys,
+                            })
+            except Exception:  # noqa: BLE001
+                pass
 
     added = 0
     if commit:

@@ -5,6 +5,18 @@ import type { DraftStore } from '../latexDraft'
 import type { SaveBuildController } from '../saveBuild'
 import { errText } from './useLatexSession'
 
+const MEDIA_EXT_RE = /\.(png|jpe?g|gif|webp|bmp|svg|pdf|eps|tiff?)$/i
+
+export interface MediaFileActionDialogState {
+  mode: 'rename' | 'delete'
+  rel: string
+  newPath: string
+  updateReferences: boolean
+  references: { file: string; line: number; match: string }[]
+  loadingRefs: boolean
+  busy: boolean
+}
+
 export function useLatexFileOps({
   pid,
   active,
@@ -18,6 +30,7 @@ export function useLatexFileOps({
   reloadFiles,
   refreshIndex,
   onUploadedZip,
+  onBeforeRename,
 }: {
   pid: string
   active: string | null
@@ -31,8 +44,10 @@ export function useLatexFileOps({
   reloadFiles: () => Promise<LatexFileInfo[] | null | void>
   refreshIndex: () => void
   onUploadedZip?: () => void
+  onBeforeRename?: (rel: string) => Promise<boolean>
 }) {
   const [panelNote, setPanelNote] = useState('')
+  const [mediaDialog, setMediaDialog] = useState<MediaFileActionDialogState | null>(null)
   const uploadRef = useRef<HTMLInputElement | null>(null)
   const zipRef = useRef<HTMLInputElement | null>(null)
 
@@ -103,28 +118,28 @@ export function useLatexFileOps({
     [pid, reloadFiles, refreshIndex, onUploadedZip],
   )
 
-  const onRenameFile = useCallback(
-    async (rel: string) => {
-      const raw = window.prompt(
-        tr(`重命名/移动文件\n当前：${rel}\n输入新路径（含目录）：`, `Rename / Move file\nCurrent: ${rel}\nEnter new path (with directory):`),
-        rel,
-      )
-      if (!raw || raw.trim() === rel) return
-      const newPath = raw.trim().replace(/^\.\//, '').replace(/^\/+/, '')
-      if (!newPath) return
+  const executeRename = useCallback(
+    async (rel: string, newPath: string, updateReferences = false) => {
       try {
+        if (onBeforeRename) {
+          const flushed = await onBeforeRename(rel)
+          if (!flushed) {
+            setPanelNote(tr('重命名已取消：当前文件实时协同刷盘失败', 'Rename canceled: failed to flush collaborative edits'))
+            return false
+          }
+        }
         if (active === rel && ctrl?.isDirty()) {
           if (ctrl.snapshot().conflict) {
             setPanelNote(tr('重命名已取消：当前文件存在冲突，请先解决冲突', 'Rename canceled: resolve conflict first'))
-            return
+            return false
           }
           const saved = await ctrl.saveNow()
           if (!saved) {
             setPanelNote(tr('重命名已取消：当前文件保存失败', 'Rename canceled: failed to save current file'))
-            return
+            return false
           }
         }
-        const r = await latexApi.renameFile(pid, rel, newPath)
+        const r = await latexApi.renameFile(pid, rel, newPath, updateReferences ? { updateReferences: true } : undefined)
         if (draftStore && userScope && r.path !== rel) {
           if (active === rel) {
             draftStore.removeDraft(userScope, pid, rel)
@@ -138,32 +153,61 @@ export function useLatexFileOps({
         }
         await reloadFiles()
         refreshIndex()
+        const refNote =
+          r.updated_references && r.updated_references.length > 0
+            ? tr(`（已同步更新 ${r.updated_references.length} 个 .tex 引用）`, ` (updated ${r.updated_references.length} .tex file(s))`)
+            : ''
         setPanelNote(
           tr(
-            `已重命名为 ${r.path}${r.main_updated ? '（编译主文件已同步更新）' : ''}`,
-            `Renamed to ${r.path}${r.main_updated ? ' (main file updated)' : ''}`,
+            `已重命名为 ${r.path}${r.main_updated ? '（编译主文件已同步更新）' : ''}${refNote}`,
+            `Renamed to ${r.path}${r.main_updated ? ' (main file updated)' : ''}${refNote}`,
           ),
         )
         if (active === rel) await openFile(r.path, { force: true, discardDraft: true })
+        else if (active && r.updated_references?.includes(active)) await openFile(active, { force: true, discardDraft: true })
+        return true
       } catch (e) {
         setPanelNote(tr(`重命名失败：${errText(e)}`, `Rename failed: ${errText(e)}`))
+        return false
       }
     },
-    [pid, active, ctrl, draftStore, userScope, reloadFiles, openFile, refreshIndex],
+    [pid, active, ctrl, draftStore, userScope, reloadFiles, openFile, refreshIndex, onBeforeRename],
   )
 
-  const onDeleteFile = useCallback(
+  const onRenameFile = useCallback(
     async (rel: string) => {
-      if (
-        !window.confirm(
-          tr(
-            `删除文件「${rel}」？\n此操作不可恢复（不影响已构建的 PDF 与提案历史）。`,
-            `Delete "${rel}"?\nThis cannot be undone (built PDFs and proposal history are preserved).`,
-          ),
-        )
-      ) {
+      if (MEDIA_EXT_RE.test(rel)) {
+        setMediaDialog({
+          mode: 'rename',
+          rel,
+          newPath: rel,
+          updateReferences: true,
+          references: [],
+          loadingRefs: true,
+          busy: false,
+        })
+        try {
+          const res = await latexApi.fileReferences(pid, rel)
+          setMediaDialog((cur) => (cur && cur.rel === rel ? { ...cur, references: res.references, loadingRefs: false } : cur))
+        } catch {
+          setMediaDialog((cur) => (cur && cur.rel === rel ? { ...cur, loadingRefs: false } : cur))
+        }
         return
       }
+      const raw = window.prompt(
+        tr(`重命名/移动文件\n当前：${rel}\n输入新路径（含目录）：`, `Rename / Move file\nCurrent: ${rel}\nEnter new path (with directory):`),
+        rel,
+      )
+      if (!raw || raw.trim() === rel) return
+      const newPath = raw.trim().replace(/^\.\//, '').replace(/^\/+/, '')
+      if (!newPath) return
+      await executeRename(rel, newPath, false)
+    },
+    [pid, executeRename],
+  )
+
+  const executeDelete = useCallback(
+    async (rel: string) => {
       try {
         await latexApi.deleteFile(pid, rel)
         if (draftStore && userScope) {
@@ -179,15 +223,72 @@ export function useLatexFileOps({
           if (next) await openFile(next.path, { force: true, discardDraft: true })
           else clearActive?.()
         }
+        return true
       } catch (e) {
         setPanelNote(tr(`删除失败：${errText(e)}`, `Delete failed: ${errText(e)}`))
+        return false
       }
     },
     [pid, active, files, draftStore, userScope, reloadFiles, openFile, clearActive, refreshIndex],
   )
 
+  const onDeleteFile = useCallback(
+    async (rel: string) => {
+      if (MEDIA_EXT_RE.test(rel)) {
+        setMediaDialog({
+          mode: 'delete',
+          rel,
+          newPath: rel,
+          updateReferences: false,
+          references: [],
+          loadingRefs: true,
+          busy: false,
+        })
+        try {
+          const res = await latexApi.fileReferences(pid, rel)
+          setMediaDialog((cur) => (cur && cur.rel === rel ? { ...cur, references: res.references, loadingRefs: false } : cur))
+        } catch {
+          setMediaDialog((cur) => (cur && cur.rel === rel ? { ...cur, loadingRefs: false } : cur))
+        }
+        return
+      }
+      if (
+        !window.confirm(
+          tr(
+            `删除文件「${rel}」？\n此操作不可恢复（不影响已构建的 PDF 与提案历史）。`,
+            `Delete "${rel}"?\nThis cannot be undone (built PDFs and proposal history are preserved).`,
+          ),
+        )
+      ) {
+        return
+      }
+      await executeDelete(rel)
+    },
+    [pid, executeDelete],
+  )
+
+  const confirmMediaDialog = useCallback(async () => {
+    if (!mediaDialog || mediaDialog.busy) return
+    setMediaDialog((cur) => (cur ? { ...cur, busy: true } : cur))
+    if (mediaDialog.mode === 'rename') {
+      const next = mediaDialog.newPath.trim().replace(/^\.\//, '').replace(/^\/+/, '')
+      if (!next || next === mediaDialog.rel) {
+        setMediaDialog(null)
+        return
+      }
+      await executeRename(mediaDialog.rel, next, mediaDialog.updateReferences)
+      setMediaDialog(null)
+    } else {
+      await executeDelete(mediaDialog.rel)
+      setMediaDialog(null)
+    }
+  }, [mediaDialog, executeRename, executeDelete])
+
   return {
     panelNote,
+    mediaDialog,
+    setMediaDialog,
+    confirmMediaDialog,
     uploadRef,
     zipRef,
     onNewFile,

@@ -283,7 +283,7 @@ def test_export_guards_and_formats(client):
     assert r.status_code == 200 and "application/x-tex" in r.headers["content-type"]
     tex = r.content.decode("utf-8")
     assert "\\section*{Response to Reviewers}" in tex and "\\begin{itemize}" in tex
-    assert "5\\%" in tex and "X\\_2" in tex and r"\textbackslash{}cite\{foo\}." in tex and "Location: main.tex 第 42 行" in tex
+    assert "5\\%" in tex and "X\\_2" in tex and r"\cite{foo}." in tex and "Location: main.tex 第 42 行" in tex
     # 非法格式 ⇒ 422
     assert c.get(f"{base}?format=pdf").status_code == 422
 

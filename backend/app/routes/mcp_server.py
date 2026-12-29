@@ -25,6 +25,7 @@ from app.domain import glossary as glossary_mod
 from app.domain import library as library_mod
 from app.domain import paper_proposals as pp
 from app.domain import rebuttal as rebuttal_mod
+from app.domain import word_preflight as word_preflight_mod
 from app.domain.projects import ProjectError
 
 router = APIRouter(tags=["mcp"])
@@ -87,7 +88,7 @@ _TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "paper_run_preflight",
-        "description": "对 LaTeX 工程执行确定性投稿前检查（latex-general / double-blind / submission-readiness）。",
+        "description": "对 LaTeX 或 Word 论文工程执行确定性投稿前检查。",
         "inputSchema": {
             "type": "object",
             "required": ["pid"],
@@ -95,7 +96,7 @@ _TOOLS: list[dict[str, Any]] = [
                 "pid": {"type": "string"},
                 "ruleset": {
                     "type": "string",
-                    "enum": ["latex-general", "double-blind", "submission-readiness"],
+                    "enum": ["latex-general", "jcip-preflight", "cn-general", "double-blind", "submission-readiness"],
                     "default": "latex-general",
                 },
             },
@@ -133,6 +134,7 @@ _TOOLS: list[dict[str, Any]] = [
                 "rationale": {"type": "string"},
                 "instruction": {"type": "string"},
                 "insert": {"type": "boolean", "default": False},
+                "model": {"type": "string", "description": "可选：来源 Agent / 模型标识"},
             },
         },
     },
@@ -201,6 +203,8 @@ def _list_projects(store) -> list[dict]:
             "id": p.id,
             "title": p.title,
             "source_format": p.settings.get("source_format", "markdown"),
+            "stage": p.settings.get("stage"),
+            "submission": p.settings.get("submission"),
         })
     return out
 
@@ -266,6 +270,28 @@ async def _call_tool(request: Request, user, name: str, args: dict[str, Any]) ->
         _check_pat_scope(request, "read")
         await auth.check_access(request, user, pid, "viewer")
         proj = store.get(pid)
+        src_fmt = proj.settings.get("source_format", "latex")
+        if src_fmt == "docx":
+            docx_path = os.path.join(proj.dir, "document.docx")
+            if not os.path.isfile(docx_path):
+                return _tool_result({"error": "Word 项目尚无已保存的 document.docx 快照"}, is_error=True)
+            req_rs = str(args.get("ruleset") or "").strip()
+            if not req_rs or req_rs == "latex-general":
+                req_rs = word_preflight_mod.DEFAULT_RULESET
+            rid, entry = word_preflight_mod.resolve_ruleset(req_rs)
+            fn = getattr(word_preflight_mod, entry["run"])
+            with open(docx_path, "rb") as f:
+                data = f.read()
+            if rid == "double-blind":
+                terms = tuple(proj.settings.get("blind_terms") or ())
+                res = await asyncio.to_thread(fn, data, terms)
+            elif rid == "submission-readiness":
+                res = await asyncio.to_thread(fn, data, project_dir=proj.dir, settings=proj.settings)
+            elif rid == "cn-general":
+                res = await asyncio.to_thread(fn, data, project_dir=proj.dir)
+            else:
+                res = await asyncio.to_thread(fn, data)
+            return _tool_result({"ruleset_id": rid, "report": res})
         ruleset = str(args.get("ruleset") or "latex-general")
         rid, entry = latex_preflight.resolve_ruleset(ruleset)
         fn = getattr(latex_preflight, entry["run"])
@@ -300,16 +326,44 @@ async def _call_tool(request: Request, user, name: str, args: dict[str, Any]) ->
         if len(file_path) > 400 or len(orig) > 8000 or len(sug) > 10000 or len(instr) > 500:
             return _tool_result({"error": "file / original_text / suggested_text / instruction 长度超限"}, is_error=True)
         insert_mode = bool(args.get("insert", False)) or (action == "writing")
+        if not insert_mode and not orig.strip():
+            return _tool_result({"error": "非插入模式下 original_text 不能为空"}, is_error=True)
+        anchor_offset: int | None = None
+        ctx_before = ""
+        ctx_after = ""
         if mode == "latex":
             base_sha = await asyncio.to_thread(latex_build.source_file_sha, proj, file_path)
             if base_sha is None:
                 return _tool_result({"error": f"文件不存在或路径非法：{file_path}"}, is_error=True)
+            content = await asyncio.to_thread(latex_build.read_source_file, proj, file_path)
+            if insert_mode:
+                raw_off = args.get("offset")
+                if isinstance(raw_off, int) and 0 <= raw_off <= len(content):
+                    anchor_offset = raw_off
+                else:
+                    end_doc = content.find("\\end{document}")
+                    anchor_offset = end_doc if end_doc >= 0 else len(content)
+                ctx_before = content[max(0, anchor_offset - 200) : anchor_offset]
+                ctx_after = content[anchor_offset : anchor_offset + 200]
+                orig = ""
+            else:
+                idx = content.find(orig)
+                if idx < 0:
+                    return _tool_result(
+                        {"error": f"在 {file_path} 中未找到 original_text，无法定位提案锚点"},
+                        is_error=True,
+                    )
+                anchor_offset = idx
+                ctx_before = content[max(0, idx - 200) : idx]
+                ctx_after = content[idx + len(orig) : idx + len(orig) + 200]
         else:
             base_sha = ""
         who = getattr(user, "email", None) or (str(getattr(user, "id", "")) if user else "mcp-agent")
+        model_label = str(args.get("model") or "mcp-agent").strip()[:120] or "mcp-agent"
         flags = pp.analyze_changes(orig, sug)
         prop = pp.Proposal(
             proposal_id=pp.new_id(),
+            project_id=pid,
             mode=mode,  # type: ignore[arg-type]
             origin="mcp",
             action=action,  # type: ignore[arg-type]
@@ -317,12 +371,15 @@ async def _call_tool(request: Request, user, name: str, args: dict[str, Any]) ->
             anchor=pp.Anchor(
                 file=file_path,
                 base_sha=base_sha,
+                offset=anchor_offset,
+                context_before=ctx_before,
+                context_after=ctx_after,
                 original_text=orig,
                 insert=insert_mode,
             ),
             suggested_text=sug,
             rationale=str(args.get("rationale") or "由外部 MCP Agent 提交的待确认修改提案")[:600],
-            model="mcp-agent",
+            model=model_label,
             created_by=who,
             status="pending",
             protection_flags=flags,
@@ -432,7 +489,7 @@ async def mcp_endpoint(request: Request, user: auth.CurrentUser = None):
         except Exception as exc:  # noqa: BLE001
             detail = getattr(exc, "detail", None)
             err_msg = detail.get("message") if isinstance(detail, dict) else str(getattr(exc, "message", exc))
-            if getattr(exc, "status_code", None) in (401, 403, 404):
+            if getattr(exc, "status_code", None) in (401, 403):
                 raise
             return _ok(req_id, _tool_result({"error": err_msg}, is_error=True))
     if method == "resources/list":

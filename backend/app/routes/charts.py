@@ -43,6 +43,45 @@ PALETTES: dict[str, tuple[str, ...]] = {
     "grayscale": ("#111111", "#4d4d4d", "#7f7f7f", "#a6a6a6", "#595959", "#969696"),
 }
 PaletteName = Literal["default", "academic", "colorblind", "grayscale"]
+LayoutPreset = Literal["default", "single_col", "double_col", "wide"]
+LAYOUT_PRESETS: dict[str, dict] = {
+    "default": {
+        "figsize": (8.0, 4.5),
+        "radar_figsize": (7.0, 5.0),
+        "base_font": 10.0,
+        "title_font": 12.0,
+        "tick_font": 9.0,
+        "legend_font": 9.0,
+        "annot_font": 8.0,
+    },
+    "single_col": {
+        "figsize": (3.5, 2.4),
+        "radar_figsize": (3.5, 3.2),
+        "base_font": 8.0,
+        "title_font": 9.0,
+        "tick_font": 7.5,
+        "legend_font": 7.0,
+        "annot_font": 6.5,
+    },
+    "double_col": {
+        "figsize": (7.0, 3.2),
+        "radar_figsize": (5.5, 4.2),
+        "base_font": 9.0,
+        "title_font": 10.5,
+        "tick_font": 8.5,
+        "legend_font": 8.5,
+        "annot_font": 7.5,
+    },
+    "wide": {
+        "figsize": (8.0, 4.5),
+        "radar_figsize": (7.0, 5.0),
+        "base_font": 10.0,
+        "title_font": 12.0,
+        "tick_font": 9.0,
+        "legend_font": 9.0,
+        "annot_font": 8.0,
+    },
+}
 _GRAY_LINESTYLES = ("-", "--", "-.", ":")
 _GRAY_MARKERS = ("o", "s", "^", "D", "v", "P")
 
@@ -114,6 +153,7 @@ class ChartIn(BaseModel):
     categories: list[str] = Field(min_length=1, max_length=MAX_CATEGORIES)
     series: list[SeriesIn] = Field(min_length=1, max_length=MAX_SERIES)
     palette: PaletteName = "default"
+    layout_preset: LayoutPreset = "default"
     dpi: int = Field(default=140, ge=72, le=600)
     show_values: bool = False
 
@@ -135,8 +175,13 @@ class ChartIn(BaseModel):
     @field_validator("series")
     @classmethod
     def _series_ok(cls, v: list[SeriesIn], info) -> list[SeriesIn]:
+        chart_type = info.data.get("type")
+        is_dist = chart_type in ("boxplot", "violin")
         for s in v:
-            if len(s.values) != len(info.data.get("categories", [])):
+            if is_dist:
+                if len(s.values) == 0:
+                    raise ValueError(f"系列「{s.name}」至少需要 1 个数据点")
+            elif len(s.values) != len(info.data.get("categories", [])):
                 raise ValueError(f"系列「{s.name}」数据点数与分类数不一致")
             if any(x != x or abs(x) > 1e12 for x in s.values):
                 raise ValueError(f"系列「{s.name}」含无效数值")
@@ -166,24 +211,33 @@ def render_chart(body: ChartIn, *, fmt: Literal["png", "pdf", "svg"] = "png", dp
     cats = body.categories
     xs = list(range(len(cats)))
 
+    preset = LAYOUT_PRESETS.get(body.layout_preset, LAYOUT_PRESETS["default"])
+
     with _RENDER_LOCK:
         if family:
             plt.rcParams["font.sans-serif"] = [family, "DejaVu Sans"]
         plt.rcParams["axes.unicode_minus"] = False
         plt.rcParams["pdf.fonttype"] = 42
         plt.rcParams["ps.fonttype"] = 42
+        plt.rcParams["font.size"] = preset["base_font"]
 
         if body.type == "radar":
-            fig, ax = plt.subplots(figsize=(7, 5), dpi=effective_dpi, subplot_kw={"polar": True})
+            fig, ax = plt.subplots(figsize=preset["radar_figsize"], dpi=effective_dpi, subplot_kw={"polar": True})
         else:
-            fig, ax = plt.subplots(figsize=(8, 4.5), dpi=effective_dpi)
+            fig, ax = plt.subplots(figsize=preset["figsize"], dpi=effective_dpi)
         try:
-            return _draw_and_export(fig, ax, body, cats, xs, colors, fmt, effective_dpi)
+            return _draw_and_export(fig, ax, body, cats, xs, colors, fmt, effective_dpi, preset)
         finally:
             plt.close(fig)
 
 
-def _draw_and_export(fig, ax, body: ChartIn, cats, xs, colors, fmt, effective_dpi) -> bytes:
+def _draw_and_export(fig, ax, body: ChartIn, cats, xs, colors, fmt, effective_dpi, preset: dict | None = None) -> bytes:
+    preset = preset or LAYOUT_PRESETS["default"]
+    annot_fs = preset["annot_font"]
+    tick_fs = preset["tick_font"]
+    legend_fs = preset["legend_font"]
+    title_fs = preset["title_font"]
+    base_fs = preset["base_font"]
     if body.type == "pie":
         pie_colors = list(colors[: len(cats)]) if colors else None
         ax.pie(body.series[0].values, labels=cats, autopct="%1.1f%%", startangle=90, colors=pie_colors)
@@ -349,16 +403,28 @@ def _draw_and_export(fig, ax, body: ChartIn, cats, xs, colors, fmt, effective_dp
         ax.spines["top"].set_visible(False)
         ax.spines["right"].set_visible(False)
     if body.title:
-        ax.set_title(body.title, pad=14 if body.type == "radar" else None)
+        ax.set_title(body.title, fontsize=title_fs, pad=14 if body.type == "radar" else None)
     if body.x_label and body.type not in ("radar",):
-        ax.set_xlabel(body.x_label)
+        ax.set_xlabel(body.x_label, fontsize=base_fs)
     if body.y_label and body.type not in ("radar",):
-        ax.set_ylabel(body.y_label)
+        ax.set_ylabel(body.y_label, fontsize=base_fs)
+    if body.type not in ("pie", "radar"):
+        ax.tick_params(axis="both", labelsize=tick_fs)
+    if body.type in ("line", "bar", "scatter", "heatmap") and cats:
+        avg_len = sum(len(c) for c in cats) / len(cats)
+        dense_x = (
+            len(cats) >= 6
+            or (body.layout_preset == "single_col" and (len(cats) >= 4 or avg_len >= 6))
+            or avg_len >= 9
+        )
+        if dense_x:
+            plt.setp(ax.get_xticklabels(), rotation=30, ha="right", rotation_mode="anchor")
     if body.type not in ("pie", "heatmap", "boxplot", "violin") and len(body.series) > 1:
-        ax.legend(fontsize=9, frameon=False)
+        ax.legend(fontsize=legend_fs, frameon=False)
     if body.type not in ("pie", "heatmap", "radar"):
         axis_dir = "x" if body.type in ("forest", "grouped_bar") else "y"
         ax.grid(axis=axis_dir, linestyle="--", alpha=0.35)
+    _ = annot_fs
 
     buf = io.BytesIO()
     fig.tight_layout()

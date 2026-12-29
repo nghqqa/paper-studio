@@ -1,27 +1,46 @@
 import { useState } from 'react'
-import { Archive, ArchiveRestore, LogOut, MoreHorizontal, Trash2, Undo2 } from 'lucide-react'
+import { Archive, ArchiveRestore, Copy, LogOut, MoreHorizontal, Trash2, Undo2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuTrigger } from '@/components/ui/dropdown'
 import { MenuContent, MenuRow, MenuSeparator } from '@/components/ui/menu-bits'
+import { archiveApi } from '@/lib/api/archive'
 import { useI18n } from '@/lib/i18n'
 import type { ProjectSummary } from '@/lib/types'
 import { FOCUS_RING, cn, touchHit } from '@/lib/utils'
 import { useStudio } from '@/store'
 
-/** 行尾 ⋯：归档 / 回收站 / 恢复 / 永久删除（owner）/ 退出（非 owner）。 */
+/** 行尾 ⋯：复制项目 / 归档 / 回收站 / 恢复 / 永久删除（owner）/ 退出（非 owner）。 */
 export function RowActions({ row, canEdit, touch, iconStates }: { row: ProjectSummary; canEdit: boolean; touch?: boolean; iconStates?: boolean }) {
   const { tr } = useI18n()
   const setListState = useStudio((s) => s.setListState)
   const deleteProject = useStudio((s) => s.deleteProject)
   const leaveProject = useStudio((s) => s.leaveProject)
+  const loadDashboard = useStudio((s) => s.loadDashboard)
+  const toast = useStudio((s) => s.toast)
   const authOff = useStudio((s) => s.authStatus === 'off')
   const [confirmDel, setConfirmDel] = useState(false)
   const [delBusy, setDelBusy] = useState(false)
+  const [cloneBusy, setCloneBusy] = useState(false)
   const state = row.list_state ?? 'active'
   const isOwner = authOff || row.my_role === 'owner'
-  const hasMenuItems = !isOwner || !iconStates
+  const canClone = state !== 'trashed'
+  const hasMenuItems = canClone || !isOwner || !iconStates
   if (!hasMenuItems) return null
+
+  const handleClone = async () => {
+    if (cloneBusy) return
+    setCloneBusy(true)
+    try {
+      const res = await archiveApi.cloneProject(row.id)
+      await loadDashboard()
+      toast(tr(`已复制为「${res.project.title}」`, `Cloned as "${res.project.title}"`), 'success')
+    } catch (e) {
+      toast(e instanceof Error ? e.message : tr('复制项目失败', 'Failed to clone paper'), 'error')
+    } finally {
+      setCloneBusy(false)
+    }
+  }
   return (
     <>
       <DropdownMenu modal={false}>
@@ -41,6 +60,16 @@ export function RowActions({ row, canEdit, touch, iconStates }: { row: ProjectSu
           </button>
         </DropdownMenuTrigger>
         <MenuContent align="end" className="min-w-[200px]">
+          {canClone && (
+            <MenuRow
+              icon={<Copy />}
+              disabled={cloneBusy}
+              onSelect={() => void handleClone()}
+              data-testid={`row-clone-${row.id}`}
+            >
+              {cloneBusy ? tr('复制中…', 'Cloning…') : tr('复制项目', 'Clone Paper')}
+            </MenuRow>
+          )}
           {state === 'active' && !iconStates && (
             <>
               <MenuRow icon={<Archive />} disabled={!canEdit} onSelect={() => void setListState(row.id, 'archived')}>{tr('归档', 'Archive')}</MenuRow>

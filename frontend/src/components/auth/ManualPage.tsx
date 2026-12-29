@@ -6,10 +6,10 @@ import { brandName, useI18n } from '@/lib/i18n'
 
 /**
  * 在线用户手册页（#/manual）：匿名与登录态均可达，落地页与工作空间页脚可直达。
- * 内容与 docs/user-manual.md 保持同步（对应线上 v1.6.3）。
+ * 内容与 docs/user-manual.md 保持同步（对应线上 v1.7.0）。
  */
 
-const DOC_VERSION = 'v1.6.3'
+const DOC_VERSION = 'v1.7.0'
 
 const SECTIONS: { id: string; title: string; titleEn: string; items: string[]; itemsEn: string[] }[] = [
   {
@@ -38,12 +38,12 @@ const SECTIONS: { id: string; title: string; titleEn: string; items: string[]; i
     items: [
       '列表与看板：支持表格列表与看板视图（支持跨阶段拖拽调整）；点击「列」可自定义显示写作阶段、负责人、投稿目标、学科领域、等级分区、投稿截止、标签与最后修改。',
       '检索与迁移：按 / 快捷键聚焦搜索，支持导出 CSV 项目清单，并支持导出/导入便携项目整档 .zip 完整迁移源码、文献与协作记录。',
-      '投稿计划与月历：顶部「投稿计划」支持列表与截稿月历双视图，自动高亮临近截止论文，支持导出 RFC 5545 .ics 日历订阅与站内截稿提醒；跨项目共享库支持复用个人文献与常用 LaTeX 片段。',
+      '投稿计划与月历：顶部「投稿计划」支持列表与截稿月历双视图，支持 Abstract / Full Paper / Rebuttal / Camera-Ready 多里程碑与 AoE (UTC-12) 截稿管理、导出 RFC 5545 .ics 订阅与站内提醒，支持一键复制项目；跨项目共享库支持搜索筛选并复用个人文献与 LaTeX 片段。',
     ],
     itemsEn: [
       'List & Board Views: Switch between table and drag-and-drop Kanban stage boards; customize columns for writing stage, owner, venue, field, rank, deadline, tags, and last modified.',
       'Search & Migration: Press / to focus search, export project inventories to CSV, and export/import portable .zip archives containing sources, bibliography, and collaboration history.',
-      'Submission Calendar & Shared Assets: Track deadlines in list or monthly calendar views, export RFC 5545 .ics feeds, receive deadline alerts, and reuse shared BibTeX entries and LaTeX snippets across projects.',
+      'Submission Calendar & Shared Assets: Track Abstract, Full Paper, Rebuttal, and Camera-Ready deadlines with AoE (UTC-12) support, export RFC 5545 .ics feeds, clone projects in one click, and search/reuse shared BibTeX entries and LaTeX snippets across projects.',
     ],
   },
   {
@@ -53,14 +53,14 @@ const SECTIONS: { id: string; title: string; titleEn: string; items: string[]; i
     items: [
       '实时协同与建议模式：内置基于 Yjs CRDT 的多人实时同编（多色远程光标、个人独立 Ctrl+Z 撤销栈，断连自动降级 HTTP 乐观锁），并提供人工「建议模式（Track Changes）」供导师和审阅者提交行内增删改提案（严格不计入 AI 披露台账）。',
       '导航、截图识别与表格直粘：支持已打开文件 Tab 栏、Ctrl+P 快切、跨文件大纲（\\input/\\include）、全工程字数统计、截图转公式（含 KaTeX 预览）/三线表，以及 Excel/Word/网页表格本地直粘转 booktabs。',
-      '悬停、符号与行内诊断：光标入数学环境自动呈现 KaTeX 实时预览；悬停 \\cite/\\ref/\\includegraphics/术语表即时展示题录、公式上下文与缩略图；编译诊断波浪线直达源码行并支持跨文件搜索与 124 项符号面板。',
-      '编译、返修高亮与投稿打包：支持 pdflatex / xelatex / lualatex（含 biber）与 SyncTeX 双向定位；支持里程碑打标、latexdiff 返修高亮 PDF、返修包三件套（终稿 PDF + Diff PDF + 回复信）以及干净投稿源码 ZIP，并支持远端 Git 推拉。',
+      '悬停、定义跳转与三级诊断：光标入数学环境自动呈现 KaTeX 实时预览；悬停 \\cite/\\ref/\\includegraphics/术语表即时预览，支持 Ctrl+Click 跳转定义；三级编译诊断（错误/警告/溢出）与净字数分节浮层直达源码行，支持增强跨文件查找替换与 124 项符号面板。',
+      '编译、返修高亮与投稿打包：支持 pdflatex / xelatex / lualatex（含 biber）与 SyncTeX 双向定位；支持里程碑打标、任意两里程碑 latexdiff 返修高亮 PDF、公开审阅 Diff 切换与划词批注、返修包三件套与干净投稿源码 ZIP，并支持图片资源改名联动更新 \\includegraphics 与远端 Git 推拉。',
     ],
     itemsEn: [
       'Real-Time Co-Editing & Track Changes: Built-in Yjs CRDT co-editing (colored cursors, per-user Ctrl+Z undo stacks, automatic HTTP optimistic-lock fallback) plus Human Track Changes (Suggesting Mode) for advisors and reviewers, strictly excluded from AI disclosure ledgers.',
       'Navigation, Screenshot OCR & Table Paste: Open file tabs, Ctrl+P quick switcher, cross-file outline (\\input/\\include), project-wide word counts, screenshot-to-LaTeX (equations with KaTeX preview & booktabs tables), and zero-latency Excel/Word/HTML table paste.',
-      'Hover, Symbols & Inline Diagnostics: Automatic KaTeX preview inside math blocks; hover previews for \\cite, \\ref, \\includegraphics, and glossary terms; inline compiler squiggles with cross-file search and a 124-symbol palette.',
-      'Build, Latexdiff & Submission ZIP: pdflatex / xelatex / lualatex (+ biber) with SyncTeX; named milestones, latexdiff highlight PDFs, 3-piece revision kits (final PDF + diff PDF + rebuttal), clean submission ZIPs, and remote Git push/pull.',
+      'Hover, Go-to-Definition & 3-Level Diagnostics: Automatic KaTeX preview inside math blocks; hover previews and Ctrl+Click go-to-definition for \\cite, \\ref, \\input, and labels; error/warning/badbox inline squiggles, net section word-count breakdown, cross-file find/replace, and a 124-symbol palette.',
+      'Build, Latexdiff & Submission ZIP: pdflatex / xelatex / lualatex (+ biber) with SyncTeX; named milestones, any-two-version latexdiff highlight PDFs, public review diff-view & text-selection comments, 3-piece revision kits, clean submission ZIPs, image rename with \\includegraphics updates, and Git push/pull.',
     ],
   },
   {

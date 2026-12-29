@@ -75,7 +75,7 @@ export function PublicLinksSection({ links, loading, unavailable, error = null, 
     }
   }
 
-  const active = links.filter((l) => !l.revoked)
+  const active = links.filter((l) => !l.revoked && fmtPublicExpiry(l, undefined, locale) !== tr('已过期', 'Expired'))
   const visits = links.reduce((n, l) => n + l.visits, 0)
 
   return (
@@ -225,7 +225,7 @@ function PublicLinkCard({ link: l, canManage, copied, onCopy, onRevoke }: CardPr
           {' · '}
           {tr(`${l.created_by.display_name} 创建于 ${fmtRelative(l.created_at * 1000, undefined, locale)}`, `By ${l.created_by.display_name} ${fmtRelative(l.created_at * 1000, undefined, locale)}`)}
         </p>
-        {!l.revoked && (
+        {!dead && (
           <Button variant="ghost" size="xs" aria-label={copied ? tr('已复制', 'Copied') : tr('复制审阅链接', 'Copy review link')} onClick={onCopy} data-testid={`collab-public-link-copy-${l.token}`}>
             {copied ? <Check className="text-ok-fg" aria-hidden /> : <Copy aria-hidden />}
             {copied ? tr('已复制', 'Copied') : tr('复制', 'Copy')}

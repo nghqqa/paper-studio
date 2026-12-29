@@ -134,6 +134,8 @@ async def run_preflight(pid: str, request: Request, body: PreflightIn | None = N
             result = await asyncio.to_thread(check_fn, data, tuple(terms))
         elif ruleset_id == "submission-readiness":
             result = await asyncio.to_thread(check_fn, data, project_dir=project_dir, settings=project.settings)
+        elif ruleset_id == "cn-general":
+            result = await asyncio.to_thread(check_fn, data, project_dir=project_dir)
         else:
             result = await asyncio.to_thread(check_fn, data)
     except ValueError as e:
@@ -187,17 +189,22 @@ async def get_preflight(pid: str, request: Request, ruleset: str | None = None,
         ruleset_id, _entry = word_preflight.resolve_ruleset(ruleset)
     except ValueError as e:
         raise HTTPException(422, {"kind": "content", "message": str(e)})
-    report = _read_report(project_dir, ruleset_id)
+    report = await asyncio.to_thread(_read_report, project_dir, ruleset_id)
     if report is None:
         raise HTTPException(404, {"kind": "not_found", "message": "尚未运行投稿前检查"})
     docx_path = os.path.join(project_dir, "document.docx")
-    cur_sha = ""
-    if os.path.isfile(docx_path):
-        with open(docx_path, "rb") as f:
-            cur_sha = hashlib.sha256(f.read()).hexdigest()
-    with atomic.studio_lock(project_dir, "word"):
-        with open(word_documents._state_path(project_dir), encoding="utf-8") as f:
-            state = json.load(f)
+
+    def _read_current() -> tuple[dict, str]:
+        with atomic.studio_lock(project_dir, "word"):
+            with open(word_documents._state_path(project_dir), encoding="utf-8") as f:
+                st = json.load(f)
+            sha_val = ""
+            if os.path.isfile(docx_path):
+                with open(docx_path, "rb") as f:
+                    sha_val = hashlib.sha256(f.read()).hexdigest()
+            return st, sha_val
+
+    state, cur_sha = await asyncio.to_thread(_read_current)
     current = {"version": state.get("version", 0), "sha256": cur_sha, "saving": bool(state.get("saving"))}
     expired = current["sha256"] != report.get("sha256") or current["version"] != report.get("version")
     return {"report": report, "expired": expired, "current": current}

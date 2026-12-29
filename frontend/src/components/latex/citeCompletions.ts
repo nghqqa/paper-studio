@@ -25,8 +25,8 @@ export interface LabelCandidate {
   line: number
 }
 
-const CITE_RE = /\\([a-zA-Z]*[cC]ite[a-zA-Z]*)\{(?:[^{},]*,)*([^{},]*)$/
-const REF_RE = /\\(ref|eqref|autoref|cref|Cref)\{([^}]*)$/
+const CITE_RE = /\\([a-zA-Z]*[cC]ite[a-zA-Z]*)\*?(?:\[[^\]]*\]){0,2}\{(?:[^{},]*,)*([^{},]*)$/
+const REF_RE = /\\(ref|eqref|autoref|cref|Cref|vref|Vref|nameref|pageref)\*?\{(?:[^{},]*,)*([^{},]*)$/
 
 export function citeDetail(e: CiteCandidate): string {
   const first = (e.authors || [])[0] || ''
@@ -58,7 +58,7 @@ export function makeCiteSource(entries: CiteCandidate[]) {
       const key = e.citation_key
       if (!key || seen.has(key)) continue
       if (typed) {
-        const hay = `${key} ${e.title || ''}`.toLowerCase()
+        const hay = `${key} ${e.title || ''} ${(e.authors || []).join(' ')} ${e.year || ''}`.toLowerCase()
         if (!hay.includes(typed)) continue
       }
       seen.add(key)
@@ -96,7 +96,7 @@ export function makeRefSource(labels: LabelCandidate[]) {
     return {
       from: m.to - (groups[2] || '').length,
       options,
-      validFor: /^[^}]*$/,
+      validFor: /^[^,}]*$/,
     }
   }
 }

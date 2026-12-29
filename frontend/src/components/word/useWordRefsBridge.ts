@@ -22,7 +22,7 @@ export function useWordRefsBridge({
   docKeyProp: string | null
   /** 当前部署配置的 ONLYOFFICE origin（如 document_server_url）；仅允许同源或该 origin 的 postMessage */
   allowedOrigin?: string | null
-  onRenumberCitations?: (style?: CitationStyle) => Promise<WordRenumberResult | null>
+  onRenumberCitations?: (style?: CitationStyle, opts?: { pruneUncited?: boolean }) => Promise<WordRenumberResult | null>
 }) {
   const [selection, setSelection] = useState('')
   const [mode, setMode] = useState<'sdt' | 'plain' | null>(null)
@@ -177,7 +177,7 @@ export function useWordRefsBridge({
       const numOf = new Map<string, number>()
       order.forEach((rid, i) => numOf.set(rid, i + 1))
       const items = bib.bibliography.map((text, k) =>
-        text.replace(/^(\s*)\[\d+\]/, (_m, sp: string) => `${sp}[${numOf.get(cited[k]) ?? k + 1}]`),
+        text.replace(/^(\s*)(?:\[\d+\]|\d+[.):])/, (_m, sp: string) => `${sp}[${numOf.get(cited[k]) ?? k + 1}]`),
       )
       await runRefsTaskAuto(pid, () => docKeyRef.current, setDocKey, 'set-bibliography', { items })
       setMode('sdt')
@@ -260,12 +260,12 @@ export function useWordRefsBridge({
   }, [pid, requireReady])
 
   const renumberCitations = useCallback(
-    async (style?: CitationStyle): Promise<WordRenumberResult | null> => {
+    async (style?: CitationStyle, opts?: { pruneUncited?: boolean }): Promise<WordRenumberResult | null> => {
       if (!onRenumberCitations) return null
       setBridgeError('')
       setBibMessage('')
       setBibWarnings([])
-      const res = await onRenumberCitations(style)
+      const res = opts ? await onRenumberCitations(style, opts) : await onRenumberCitations(style)
       if (!res) return null
       setBibWarnings(res.warnings ?? [])
       const styleLabel = citationStyleLabel(style ?? 'gb-t-7714-2015', getLocale()).replace(/（默认）| \(Default\)/, '')

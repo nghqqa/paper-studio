@@ -5,11 +5,39 @@ import { tr } from '@/lib/i18n'
 import type { SaveBuildController } from '../saveBuild'
 import { errText } from './useLatexSession'
 
+function findSemanticInsertOffset(fullText: string): number {
+  let pos = 0
+  let fallback = fullText.length
+  const lines = fullText.split('\n')
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]
+    const stripped = line.replace(/(?<!\\)%.*$/, '')
+    if (/\\(?:bibliography\s*\{|printbibliography\b)/.test(stripped)) {
+      return pos
+    }
+    if (/\\end\s*\{document\}/.test(stripped) && fallback === fullText.length) {
+      fallback = pos
+    }
+    pos += line.length + 1
+  }
+  return fallback
+}
+
+function lineStartOffset(lines: string[], lineNumber: number): number {
+  const clamped = Math.max(1, Math.min(lines.length, lineNumber))
+  let offset = 0
+  for (let i = 0; i < clamped - 1; i += 1) {
+    offset += lines[i].length + 1
+  }
+  return offset
+}
+
 export function useLatexReviewActions({
   pid,
   ctrl,
   active,
   canEdit,
+  getLiveContent,
   openFile,
   refreshBuilds,
   setPreviewBuildId,
@@ -22,6 +50,7 @@ export function useLatexReviewActions({
   ctrl: SaveBuildController
   active: string | null
   canEdit: boolean
+  getLiveContent?: () => string | null
   openFile: (rel: string) => Promise<unknown>
   refreshBuilds: () => Promise<{ builds: LatexBuildInfo[]; latest_ok_build_id: string | null } | null>
   setPreviewBuildId: (id: string | null) => void
@@ -32,9 +61,20 @@ export function useLatexReviewActions({
 }) {
   const [proposalTick, setProposalTick] = useState(0)
 
+  const readFileText = useCallback(
+    (file: string): string => {
+      if (file === active) {
+        const live = getLiveContent?.()
+        if (live != null) return live
+      }
+      return ctrl.getContent()
+    },
+    [active, ctrl, getLiveContent],
+  )
+
   const aiReviewCurrentFile = useCallback(
     async (file: string): Promise<number> => {
-      const content = ctrl.getContent()
+      const content = readFileText(file)
       if (!content.trim()) {
         throw new Error(tr(`「${file}」当前内容为空，无法进行 AI 审阅`, `"${file}" is empty and cannot be reviewed by AI`))
       }
@@ -51,7 +91,7 @@ export function useLatexReviewActions({
       const r = await latexApi.aiReview(pid, file, content)
       return r.added
     },
-    [pid, ctrl],
+    [pid, readFileText],
   )
 
   const proposeFixFromDiag = useCallback(
@@ -67,29 +107,52 @@ export function useLatexReviewActions({
           setLoadErr(tr(`无法打开 ${file}，请手动打开后再生成修复提案`, `Could not open ${file}. Please open it manually and retry.`))
           return
         }
-        const lines = ctrl.getContent().split('\n')
+        const fullText = readFileText(file)
+        const lines = fullText.split('\n')
         const pick = (n: number) => (n >= 1 && n <= lines.length ? lines[n - 1] : '')
-        const ln = diag.line ?? 1
-        let used = ln
-        let lineText = pick(ln).trim()
-        if (!lineText) {
-          for (const d of [1, -1, 2, -2]) {
-            if (pick(ln + d).trim()) {
-              used = ln + d
-              lineText = pick(ln + d).trim()
-              break
+        const isInsert = diag.action === 'writing'
+        let offset: number
+        let originalText = ''
+        let contextBefore = ''
+        let contextAfter = ''
+        if (isInsert) {
+          if (diag.line == null) {
+            offset = findSemanticInsertOffset(fullText)
+          } else {
+            const start = lineStartOffset(lines, diag.line)
+            offset = Math.min(fullText.length, start + pick(diag.line).length)
+          }
+          contextBefore = fullText.slice(Math.max(0, offset - 400), offset)
+          contextAfter = fullText.slice(offset, offset + 400)
+        } else {
+          const ln = diag.line ?? 1
+          let used = ln
+          let lineText = pick(ln).trim()
+          if (!lineText) {
+            for (const d of [1, -1, 2, -2]) {
+              if (pick(ln + d).trim()) {
+                used = ln + d
+                lineText = pick(ln + d).trim()
+                break
+              }
             }
           }
-        }
-        const isInsert = !lineText && diag.action === 'writing'
-        if (!lineText && !isInsert) {
-          setLoadErr(
-            tr(
-              '错误行附近没有可定位的文本——请手动选中相关代码后用「自定义修改」生成',
-              'No locatable text near the error line — select code manually and use Custom Edit.',
-            ),
-          )
-          return
+          if (!lineText) {
+            setLoadErr(
+              tr(
+                '错误行附近没有可定位的文本——请手动选中相关代码后用「自定义修改」生成',
+                'No locatable text near the error line — select code manually and use Custom Edit.',
+              ),
+            )
+            return
+          }
+          const rawLine = pick(used)
+          const lineOff = lineStartOffset(lines, used)
+          const leadSpaces = rawLine.indexOf(lineText)
+          offset = lineOff + Math.max(0, leadSpaces)
+          originalText = lineText.slice(0, 300)
+          contextBefore = `${pick(used - 2)}\n${pick(used - 1)}`.slice(-400)
+          contextAfter = `${pick(used + 1)}\n${pick(used + 2)}`.slice(0, 400)
         }
         const s = ctrl.snapshot()
         const resolvedAction: ProposalAction = isInsert ? 'writing' : (diag.action ?? 'custom')
@@ -101,9 +164,10 @@ export function useLatexReviewActions({
           mode: 'latex' as const,
           file,
           base_sha: s.savedSha || '0'.repeat(64),
-          original_text: isInsert ? '' : lineText.slice(0, 300),
-          context_before: `${pick(used - 2)}\n${pick(used - 1)}`,
-          context_after: `${pick(used + 1)}\n${pick(used + 2)}`,
+          offset,
+          original_text: originalText,
+          context_before: contextBefore,
+          context_after: contextAfter,
           action: resolvedAction,
           instruction: resolvedInstruction,
           error_context: { file, line: diag.line, message: diag.message },
@@ -119,7 +183,7 @@ export function useLatexReviewActions({
         setLoadErr(errText(e))
       }
     },
-    [pid, ctrl, active, canEdit, openFile, setLoadErr, onShowProposals],
+    [pid, ctrl, active, canEdit, openFile, readFileText, setLoadErr, onShowProposals],
   )
 
   const verifyProposalFix = useCallback(

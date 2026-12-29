@@ -41,6 +41,7 @@ class CreateFileIn(BaseModel):
 
 class RenameFileIn(BaseModel):
     new_path: str = Field(min_length=1, max_length=400)
+    update_references: bool = False
 
 
 class IssueIn(BaseModel):
@@ -74,19 +75,36 @@ async def list_files(pid: str, request: Request):
     return {"files": latex_build.list_source_files(project)}
 
 
+@router.get("/latex/files/{rel:path}/references")
+async def file_references(pid: str, rel: str, request: Request):
+    """查询引用某图片/媒体文件的 \\includegraphics 等源码位置（只读）。"""
+    store = request.app.state.store
+    project = store.get(pid)
+    from app.domain import latex_collab
+
+    await latex_collab.flush_project_rooms(pid)
+    refs = await asyncio.to_thread(latex_files.find_graphics_references, project, rel)
+    return {"path": rel, "references": refs}
+
+
 @router.get("/latex/files/{rel:path}")
 async def read_file(pid: str, rel: str, request: Request):
     store = request.app.state.store
     project = store.get(pid)
+    from app.domain import latex_collab
+
+    await latex_collab.flush_room(pid, rel)
     content = await asyncio.to_thread(latex_build.read_source_file, project, rel)
     return {"path": rel, "content": content, "sha": hashlib.sha256(content.encode()).hexdigest()}
 
 
 @router.get("/latex/raw/{rel:path}")
-async def raw_source_file(pid: str, rel: str, request: Request):
+async def raw_source_file(pid: str, rel: str, request: Request, user: auth.CurrentUser = None):
     """只读预览工程内二进制源文件（图片/PDF）。"""
     store = request.app.state.store
     project = store.get(pid)
+    if request.query_params.get("dl"):
+        await auth.check_download_allowed(pid, user, request=request)
     ext = os.path.splitext(rel)[1].lower()
     if ext not in _RAW_MEDIA:
         raise ProjectError("该类型不支持预览（仅图片与 PDF）", 415)
@@ -160,6 +178,9 @@ async def export_zip(pid: str, request: Request, user: auth.CurrentUser = None):
     store = request.app.state.store
     project = store.get(pid)
     await auth.check_download_allowed(pid, user, request=request)
+    from app.domain import latex_collab
+
+    await latex_collab.flush_project_rooms(pid)
     data = await asyncio.to_thread(latex_files.export_zip_bytes, project)
     filename = f"{project.title or pid}.zip"
     return Response(
@@ -230,9 +251,19 @@ async def rename_file_route(
     project = store.get(pid)
     from app.domain import latex_collab
 
+    await asyncio.to_thread(latex_files.validate_rename, project, rel, body.new_path)
+    if body.update_references:
+        await latex_collab.flush_project_rooms(pid)
+    else:
+        await latex_collab.flush_room(pid, rel)
     await latex_collab.evict_room(pid, rel, reason="file_renamed")
     new_rel = await asyncio.to_thread(latex_files.rename_file, project, rel, body.new_path)
     await latex_collab.evict_room(pid, new_rel, reason="file_renamed")
+    updated_refs: list[str] = []
+    if body.update_references and os.path.splitext(rel)[1].lower() in latex_files.BINARY_EXTS:
+        updated_refs = await asyncio.to_thread(latex_files.rewrite_graphics_references, project, rel, new_rel)
+        if updated_refs:
+            latex_collab.notify_project_external_write(project)
     cfg = project.settings.get("latex") or {}
     if cfg.get("main") == rel:
         await asyncio.to_thread(store.update_settings, pid, {"latex": {"main": new_rel}})
@@ -243,7 +274,7 @@ async def rename_file_route(
         user.email if user is not None else None,
         True,
     )
-    return {"ok": True, "path": new_rel, "main_updated": cfg.get("main") == rel}
+    return {"ok": True, "path": new_rel, "main_updated": cfg.get("main") == rel, "updated_references": updated_refs}
 
 
 @router.delete("/latex/files/{rel:path}")
@@ -259,12 +290,16 @@ async def delete_file_route(pid: str, rel: str, request: Request, user: auth.Cur
         )
     from app.domain import latex_collab
 
+    affected_refs: list[dict] = []
+    if os.path.splitext(rel)[1].lower() in latex_files.BINARY_EXTS:
+        await latex_collab.flush_project_rooms(pid)
+        affected_refs = await asyncio.to_thread(latex_files.find_graphics_references, project, rel)
     await latex_collab.evict_room(pid, rel, reason="file_deleted")
     await asyncio.to_thread(latex_files.delete_file, project, rel)
     await asyncio.to_thread(
         latex_history.commit, project.dir, f"delete {rel}", user.email if user is not None else None, True
     )
-    return {"ok": True}
+    return {"ok": True, "affected_references": affected_refs}
 
 
 @router.post("/latex/files/{rel:path}")
@@ -336,7 +371,8 @@ async def artifact_inline_pdf(pid: str, build_id: str, request: Request):
 
 
 @router.get("/latex/builds/{build_id}/artifacts/{name}")
-async def artifact(pid: str, build_id: str, name: str, request: Request):
+async def artifact(pid: str, build_id: str, name: str, request: Request, user: auth.CurrentUser = None):
+    await auth.check_download_allowed(pid, user, request=request)
     path, media, filename = await _artifact_file(request, pid, build_id, name)
     headers = {**_NO_STORE, "Content-Disposition": f"attachment; filename*=utf-8''{quote(filename)}"}
     return FileResponse(path, media_type=media, headers=headers)

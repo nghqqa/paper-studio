@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app import auth, config
 from app.auth import ROLE_RANK, CurrentUser, login_required
@@ -39,6 +39,14 @@ class RegisterIn(BaseModel):
 class MemberIn(BaseModel):
     email: str
     role: str
+
+    @field_validator("email")
+    @classmethod
+    def _email_ok(cls, v: str) -> str:
+        s = (v or "").strip()
+        if not s or "@" not in s or not s.split("@", 1)[0] or not s.split("@", 1)[1]:
+            raise ValueError("邮箱格式不合法")
+        return s
 
 
 class RoleIn(BaseModel):
@@ -244,8 +252,8 @@ if config.AUTH_ON:
         return await acl.share_links_out(pid, _origin(request))
 
     @router.post("/share/{token}/accept")
-    async def accept_share(token: str, user: CurrentUser):
-        """登录用户凭链接加入：写/升级 ACL 行（不降级已有更高角色）；过期 410。"""
+    async def accept_share(token: str, request: Request, user: CurrentUser):
+        """登录用户凭链接加入：写/升级 ACL 行（不降级已有更高角色）；项目已删 404，过期 410。"""
         if user is None:
             raise login_required()
         link = await acl.get_share_link(token)
@@ -253,6 +261,10 @@ if config.AUTH_ON:
             raise HTTPException(404, error_detail("not_found", "分享链接不存在或已撤销"))
         if acl.is_expired(link):
             raise HTTPException(410, error_detail("expired", "分享链接已过期"))
+        try:
+            request.app.state.store.get(link.project_id)
+        except Exception:  # noqa: BLE001 — 项目目录已删，禁止写入孤儿 ACL
+            raise HTTPException(404, error_detail("not_found", "关联项目已不存在")) from None
         role = await acl.set_role(link.project_id, user.id, link.role, upgrade_only=True)
         await acl.record_share_accept(token, user.id)
         _member_changed(link.project_id, user, user_id=user.id, role=role)

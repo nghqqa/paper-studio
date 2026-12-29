@@ -101,28 +101,28 @@ def _verify_numbering(docx_path: str, numbering: dict) -> list[str]:
         hits = re.findall(pat, text)
         if hits:
             issues.append(f"{name}: {', '.join(sorted(set(hits)))}")
-    fig_n = {f["n"] for f in numbering.get("figures", [])}
-    tab_n = {t["n"] for t in numbering.get("tables", [])}
-    eq_n = {e["n"] for e in numbering.get("equations", [])}
+    fig_n = {str(f["n"]) for f in numbering.get("figures", [])}
+    tab_n = {str(t["n"]) for t in numbering.get("tables", [])}
+    eq_n = {str(e["n"]) for e in numbering.get("equations", [])}
     seen_fig, seen_tab = set(), set()
     for p in root.iter(f"{_W}p"):
         st = p.find(f"{_W}pPr/{_W}pStyle")
         sv = st.get(f"{_W}val") if st is not None else ""
         pt = "".join(t.text or "" for t in p.iter(f"{_W}t")).strip()
         if sv == "ImageCaption":
-            m = re.match(r"^图(\d+) ", pt)
+            m = re.match(r"^(?:图|Figure\s+)(\d+(?:-\d+)?)(?:\.|\s|$)", pt)
             if m:
-                seen_fig.add(int(m.group(1)))
+                seen_fig.add(m.group(1))
         elif sv == "TableCaption":
-            m = re.match(r"^表(\d+) ", pt)
+            m = re.match(r"^(?:表|Table\s+)(\d+(?:-\d+)?)(?:\.|\s|$)", pt)
             if m:
-                seen_tab.add(int(m.group(1)))
+                seen_tab.add(m.group(1))
     if fig_n and seen_fig != fig_n:
         issues.append(f"图题注编号集合不一致: {sorted(seen_fig)} vs {sorted(fig_n)}")
     if tab_n and seen_tab != tab_n:
         issues.append(f"表题注编号集合不一致: {sorted(seen_tab)} vs {sorted(tab_n)}")
     expect = {f"({n})" for n in eq_n}
-    found = {f"({int(x)})" for x in re.findall(r"\((\d+)\)", text)}
+    found = {f"({x})" for x in re.findall(r"\((\d+(?:-\d+)?)\)", text)}
     miss = expect - found
     if miss:
         issues.append(f"公式编号引用缺失于正文: {sorted(miss)}")

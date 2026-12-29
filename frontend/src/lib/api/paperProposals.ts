@@ -66,6 +66,7 @@ export interface PaperProposal {
   updated_at: number
   status: ProposalStatus
   protection_flags: string[]
+  unknown_citations?: string[]
   error: string | null
   applied_at: number | null
   applied_text: string | null
@@ -134,6 +135,7 @@ export const PROTECTION_LABELS: Record<string, string> = {
   numbers: '数值改动',
   units: '单位改动',
   citations: '引用键改动',
+  unknown_citations: '未入库/疑似幻觉引文',
   math: '公式改动',
   refs: 'ref/label 改动',
 }
@@ -142,6 +144,7 @@ export const PROTECTION_LABELS_EN: Record<string, string> = {
   numbers: 'numbers changed',
   units: 'units changed',
   citations: 'citation keys changed',
+  unknown_citations: 'unknown/unverified citations',
   math: 'equations changed',
   refs: 'ref/label changed',
 }

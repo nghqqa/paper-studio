@@ -156,6 +156,7 @@ class Proposal(BaseModel):
     updated_at: float = Field(default_factory=time.time)
     status: ProposalStatus = "pending"
     protection_flags: list[str] = Field(default_factory=list)
+    unknown_citations: list[str] = Field(default_factory=list)
     error: str | None = None
     applied_at: float | None = None
     applied_text: str | None = None  # 实际写入口径（用户编辑建议后采纳时 ≠ suggested_text）
@@ -259,9 +260,14 @@ def record_verification(project_dir: str, pid: str, proposal_id: str,
 
 # ---------------------------------------------------------------- 保护分析 ----
 
-_NUM_RE = re.compile(r"\d+(?:\.\d+)?%?")
+_NUM_RE = re.compile(r"(?<![A-Za-z0-9_])[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?%?")
 _UNIT_RE = re.compile(
-    r"\d+(?:\.\d+)?\s?(?:km|m|cm|mm|μm|um|kg|g|mg|s|ms|μs|us|min|h|Hz|kHz|MHz|GHz|GB|MB|KB|bps|%|°C|K\b)")
+    r"[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\s?(?:km|m|cm|mm|μm|um|kg|g|mg|s|ms|μs|us|min|h|Hz|kHz|MHz|GHz|GB|MB|KB|bps|%|°C|K\b)")
+_MATH_SEG_RE = re.compile(
+    r"\\begin\{(equation|align|gather|multline|eqnarray)\*?\}.*?\\end\{\1\*?\}"
+    r"|\$\$.*?\$\$|\\\[.*?\\\]|\\\(.*?\\\)|\$[^$\n]+\$",
+    re.DOTALL,
+)
 
 
 def _multiset_diff(a: list[str], b: list[str]) -> bool:
@@ -272,7 +278,7 @@ def _multiset_diff(a: list[str], b: list[str]) -> bool:
 
 def _math_segments(text: str) -> list[str]:
     segs: list[str] = []
-    for m in re.finditer(r"\$\$.*?\$\$|\\\[.*?\\\]|\\\(.*?\\\)|\$[^$\n]+\$", text, re.DOTALL):
+    for m in _MATH_SEG_RE.finditer(text):
         segs.append(re.sub(r"\s+", "", m.group(0)))
     return segs
 
@@ -290,8 +296,10 @@ def _cite_keys(text: str) -> list[str]:
 
 def _ref_label_keys(text: str) -> list[str]:
     keys: list[str] = []
-    for m in re.finditer(r"\\(?:ref|eqref|label|autoref|cref|Cref)\{([^{}]*)\}", text):
-        keys.append(m.group(1).strip())
+    for m in re.finditer(r"\\(?:ref|eqref|label|autoref|cref|Cref|vref|Vref)\*?\{([^{}]*)\}", text):
+        for k in m.group(1).split(","):
+            if k.strip():
+                keys.append(k.strip())
     return keys
 
 
@@ -309,6 +317,55 @@ def analyze_changes(original: str, suggested: str) -> list[str]:
     if _multiset_diff(_ref_label_keys(original), _ref_label_keys(suggested)):
         flags.append("refs")
     return flags
+
+
+_BIB_KEY_SCAN_RE = re.compile(
+    r"^\s*@\s*(?!comment\b|string\b|preamble\b)[A-Za-z]+\s*[({]\s*([^,\s]+)\s*,",
+    re.MULTILINE,
+)
+
+
+def project_citation_keys(project) -> set[str]:
+    """收集项目已知文献键（index.json + 工程全部 .bib 文件），用于防幻觉引文门禁。"""
+    from app.domain import latex_build, library
+
+    keys: set[str] = set()
+    try:
+        idx = library.load_index(project.dir)
+        for ent in idx.entries:
+            if ent.citation_key:
+                keys.add(ent.citation_key.strip())
+    except Exception:  # noqa: BLE001
+        pass
+    if (getattr(project, "settings", None) or {}).get("source_format") == "latex":
+        try:
+            root = latex_build.source_root(project)
+            for item in latex_build.list_source_files(project):
+                rel = item["path"]
+                if not rel.lower().endswith(".bib"):
+                    continue
+                p = os.path.join(root, rel)
+                try:
+                    with open(p, encoding="utf-8", errors="replace") as f:
+                        txt = f.read()
+                except OSError:
+                    continue
+                for m in _BIB_KEY_SCAN_RE.finditer(txt):
+                    k = m.group(1).strip()
+                    if k:
+                        keys.add(k)
+        except Exception:  # noqa: BLE001
+            pass
+    return keys
+
+
+def find_unknown_citations(project, suggested: str) -> list[str]:
+    """检测建议文本中的 \\cite* 键是否均存在于项目文献库/.bib，返回缺失键列表（保序去重）。"""
+    cited = list(dict.fromkeys(_cite_keys(suggested or "")))
+    if not cited:
+        return []
+    known = project_citation_keys(project)
+    return [k for k in cited if k not in known]
 
 
 # ---------------------------------------------------------------- 定位辅助（服务端校验用） ----

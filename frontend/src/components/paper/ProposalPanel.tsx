@@ -1,8 +1,8 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { BookMarked, BookOpen, Bug, CheckCheck, GraduationCap, Info, RotateCcw, ShieldCheck, Sparkles, TriangleAlert } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { libraryApi, type LibraryEntry } from '@/lib/api/library'
-import type { FixVerification, PaperProposal } from '@/lib/api/paperProposals'
+import type { FixVerification, PaperProposal, ProposalAction } from '@/lib/api/paperProposals'
 import { useI18n } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 import { AiDisclosurePanel } from './proposal/AiDisclosurePanel'
@@ -15,6 +15,46 @@ import { useProposalActions, type WordCursorAnchor } from './proposal/useProposa
 import type { AnchorLike, ApplyOutcome } from './proposalApply'
 
 export type { SelectionSnapshot }
+
+function tokenizeMatchText(text: string): string[] {
+  const low = (text || '').toLowerCase()
+  const out: string[] = []
+  const ascii = low.match(/[a-z0-9]{3,}/g) ?? []
+  for (const w of ascii) out.push(w)
+  const cjkRuns = low.match(/[\u4e00-\u9fff]{2,}/g) ?? []
+  for (const run of cjkRuns) {
+    for (let i = 0; i < run.length - 1; i += 1) {
+      out.push(run.slice(i, i + 2))
+    }
+  }
+  return out
+}
+
+export function matchRelevantEntries(entries: LibraryEntry[], queryText: string, limit = 6): LibraryEntry[] {
+  const qTokens = Array.from(new Set(tokenizeMatchText(queryText)))
+  if (qTokens.length === 0 || entries.length === 0) return []
+  const scored: Array<{ entry: LibraryEntry; score: number }> = []
+  for (const entry of entries) {
+    const hay = [
+      entry.citation_key,
+      entry.title,
+      (entry.authors ?? []).join(' '),
+      entry.venue ?? '',
+      entry.abstract ?? '',
+      (entry.tags ?? []).join(' '),
+    ]
+      .join(' ')
+      .toLowerCase()
+    if (!hay.trim()) continue
+    let score = 0
+    for (const tok of qTokens) {
+      if (hay.includes(tok)) score += tok.length >= 4 ? 2 : 1
+    }
+    if (score > 0) scored.push({ entry, score })
+  }
+  scored.sort((a, b) => b.score - a.score)
+  return scored.slice(0, limit).map((s) => s.entry)
+}
 
 interface Props {
   pid: string
@@ -40,6 +80,8 @@ interface Props {
   mode?: 'latex' | 'word'
   hideSectionOption?: boolean
   verifyFix?: (proposalId: string) => Promise<FixVerification>
+  pendingPrompt?: { id: number; action: ProposalAction; instruction: string } | null
+  onPendingPromptConsumed?: () => void
 }
 
 export function ProposalPanel({
@@ -66,6 +108,8 @@ export function ProposalPanel({
   mode = 'latex',
   hideSectionOption = false,
   verifyFix,
+  pendingPrompt = null,
+  onPendingPromptConsumed,
 }: Props) {
   const { tr } = useI18n()
   const [scopeAll, setScopeAll] = useState(false)
@@ -78,16 +122,26 @@ export function ProposalPanel({
   const [useGlossary, setUseGlossary] = useState(false)
   const [citeKeys, setCiteKeys] = useState<string[]>([])
   const [citePickerOpen, setCitePickerOpen] = useState(false)
+  const [citeSearch, setCiteSearch] = useState('')
   const [libEntries, setLibEntries] = useState<LibraryEntry[] | null>(null)
+
+  const ensureLibEntries = async (): Promise<LibraryEntry[]> => {
+    if (libEntries !== null) return libEntries
+    try {
+      const r = await libraryApi.get(pid)
+      setLibEntries(r.entries)
+      return r.entries
+    } catch {
+      setLibEntries([])
+      return []
+    }
+  }
 
   const toggleCitePicker = () => {
     const next = !citePickerOpen
     setCitePickerOpen(next)
     if (next && libEntries === null) {
-      void libraryApi
-        .get(pid)
-        .then((r) => setLibEntries(r.entries))
-        .catch(() => setLibEntries([]))
+      void ensureLibEntries()
     }
   }
 
@@ -96,6 +150,16 @@ export function ProposalPanel({
       prev.includes(key) ? prev.filter((k) => k !== key) : prev.length < 6 ? [...prev, key] : prev,
     )
   }
+
+  const filteredLibEntries = useMemo(() => {
+    const list = libEntries ?? []
+    const q = citeSearch.trim().toLowerCase()
+    if (!q) return list
+    return list.filter((e) => {
+      const hay = `${e.citation_key} ${e.title} ${(e.authors ?? []).join(' ')} ${e.year ?? ''} ${e.venue ?? ''}`.toLowerCase()
+      return hay.includes(q)
+    })
+  }, [libEntries, citeSearch])
 
   const act = useProposalActions({
     pid,
@@ -118,6 +182,17 @@ export function ProposalPanel({
     const all = act.proposals ?? []
     return scopeAll ? all : all.filter((p) => p.anchor.file === activePath)
   }, [act.proposals, scopeAll, activePath])
+
+  const lastPromptIdRef = useRef<number>(0)
+  useEffect(() => {
+    if (!pendingPrompt || !canEdit || pendingPrompt.id === lastPromptIdRef.current) return
+    lastPromptIdRef.current = pendingPrompt.id
+    onPendingPromptConsumed?.()
+    const hasSel = Boolean(getSelection()?.text.trim())
+    const effAction: ProposalAction =
+      mode === 'word' && pendingPrompt.action !== 'writing' && !hasSel ? 'writing' : pendingPrompt.action
+    void act.generate(effAction, pendingPrompt.instruction, false, { useGlossary, citeKeys })
+  }, [pendingPrompt, canEdit, mode, getSelection, act, useGlossary, citeKeys, onPendingPromptConsumed])
 
   const pending = visible.filter((p) => p.status === 'pending')
   // empty（模型未给正文、只给了说明）与 failed 同属已结束的记录：进历史列表，但按中性样式展示
@@ -218,30 +293,93 @@ export function ProposalPanel({
         >
           <BookMarked aria-hidden className="size-3" /> {tr(`引用文献 (${citeKeys.length}/6)`, `Cite (${citeKeys.length}/6)`)}
         </button>
+        <button
+          type="button"
+          disabled={act.busy || act.readingBusy}
+          onClick={() => {
+            void (async () => {
+              const entries = await ensureLibEntries()
+              const sel = getSelection()
+              const selCtx = sel?.doc
+                ? sel.doc.slice(Math.max(0, sel.from - 300), Math.min(sel.doc.length, sel.to + 300))
+                : ''
+              const queryText = [sel?.text ?? '', selCtx, citeSearch].filter(Boolean).join(' ')
+              const matched = matchRelevantEntries(entries, queryText, 6)
+              if (matched.length > 0) {
+                setCiteKeys(matched.map((e) => e.citation_key))
+                setCitePickerOpen(true)
+                act.showNotice(
+                  tr(`已自动匹配 ${matched.length} 篇相关文献并勾选`, `Auto-matched and selected ${matched.length} relevant references`),
+                  'info',
+                )
+              } else {
+                setCitePickerOpen(true)
+                act.showNotice(
+                  tr('未找到与当前选区强匹配的文献，请在文献选择器中输入关键词检索', 'No strong match for current selection; search by keyword below'),
+                  'info',
+                )
+              }
+            })()
+          }}
+          className="inline-flex items-center gap-1 rounded border border-line bg-app px-1.5 py-0.5 text-2xs text-fg-muted transition-colors hover:text-fg disabled:opacity-50"
+          title={tr('按当前选区与上下文词频自动勾出最多 6 篇最相关文献', 'Auto-select up to 6 most relevant references for the current selection')}
+          data-testid="proposal-cite-automatch"
+        >
+          <Sparkles aria-hidden className="size-3" /> {tr('自动匹配相关文献', 'Auto-Match')}
+        </button>
       </div>
       {citePickerOpen && (
-        <div className="max-h-32 shrink-0 overflow-auto border-b border-line bg-sunken p-2 text-2xs" data-testid="proposal-cite-picker">
+        <div className="shrink-0 border-b border-line bg-sunken p-2 text-2xs" data-testid="proposal-cite-picker">
           {libEntries === null ? (
             <span className="text-fg-muted">{tr('正在加载文献库…', 'Loading library…')}</span>
           ) : libEntries.length === 0 ? (
             <span className="text-fg-muted">{tr('当前项目文献库为空，请先在「文献」面板导入。', 'Library is empty; import entries in the References panel first.')}</span>
           ) : (
-            <ul className="space-y-1">
-              {libEntries.slice(0, 30).map((e) => (
-                <li key={e.reference_id}>
-                  <label className="flex cursor-pointer items-center gap-1.5">
-                    <input
-                      type="checkbox"
-                      className="accent-primary"
-                      checked={citeKeys.includes(e.citation_key)}
-                      onChange={() => toggleCiteKey(e.citation_key)}
-                    />
-                    <code className="font-mono text-primary">{e.citation_key}</code>
-                    <span className="truncate text-fg-muted">{e.title}</span>
-                  </label>
-                </li>
-              ))}
-            </ul>
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="search"
+                  value={citeSearch}
+                  onChange={(e) => setCiteSearch(e.target.value)}
+                  placeholder={tr('按标题、作者、年份或 key 搜索全部文献…', 'Search all entries by title, author, year, or key…')}
+                  className="h-6 min-w-0 flex-1 rounded border border-line bg-panel px-1.5 text-2xs text-fg outline-none focus:border-primary"
+                  data-testid="proposal-cite-search"
+                />
+                <span className="shrink-0 text-2xs text-fg-muted tabular">
+                  {filteredLibEntries.length}/{libEntries.length}
+                </span>
+                {citeKeys.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setCiteKeys([])}
+                    className="shrink-0 text-2xs text-fg-muted underline hover:text-fg"
+                  >
+                    {tr('清空', 'Clear')}
+                  </button>
+                )}
+              </div>
+              {filteredLibEntries.length === 0 ? (
+                <div className="py-1 text-fg-muted">{tr('没有匹配的文献条目', 'No matching references')}</div>
+              ) : (
+                <ul className="max-h-36 space-y-1 overflow-auto">
+                  {filteredLibEntries.map((e) => (
+                    <li key={e.reference_id}>
+                      <label className="flex cursor-pointer items-center gap-1.5">
+                        <input
+                          type="checkbox"
+                          className="accent-primary"
+                          checked={citeKeys.includes(e.citation_key)}
+                          onChange={() => toggleCiteKey(e.citation_key)}
+                        />
+                        <code className="shrink-0 font-mono text-primary">{e.citation_key}</code>
+                        {e.year && <span className="shrink-0 text-fg-muted">({e.year})</span>}
+                        <span className="truncate text-fg-muted">{e.title}</span>
+                      </label>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
           )}
         </div>
       )}
@@ -487,7 +625,7 @@ export function ProposalPanel({
                 })
               }}
               onReject={() => void act.doReject(p)}
-              onRefine={(inst) => void act.refine(p, inst)}
+              onRefine={(inst) => void act.refine(p, inst, { useGlossary, citeKeys })}
               editing={editingId === p.proposal_id}
               onStartEdit={() => {
                 setEditingId(p.proposal_id)

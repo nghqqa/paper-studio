@@ -195,7 +195,7 @@ def resolve_ai_client(user):
                     val = box[0]
                     box[0] = 0
                     try:
-                        ai_quota.settle(uid, 0, val, day=est_day)
+                        ai_quota.settle(uid, 0, val, day=est_day, project_dir=project_dir)
                     except OSError:
                         pass
 

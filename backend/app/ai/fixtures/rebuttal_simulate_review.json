@@ -1,0 +1,25 @@
+{
+  "summary": "模拟审稿预演：稿件结构清晰，但在实验对比基线、消融分析与统计显著性说明方面仍有改进空间。",
+  "strengths": [
+    "问题定义明确，整体行文与章节组织较为连贯。",
+    "方法动机清楚，核心思路具备一定的实用价值。"
+  ],
+  "weaknesses": [
+    {
+      "severity": "major",
+      "section": "Experiments",
+      "comment": "缺少近两年强基线对比与关键模块的消融实验说明。",
+      "actionable_fix": "补充与最新代表方法的同口径对比表，并逐项汇报消融贡献与多次运行方差。"
+    },
+    {
+      "severity": "minor",
+      "section": "Method",
+      "comment": "部分符号在首次出现时未给出明确定义与维度说明。",
+      "actionable_fix": "在方法节开头增加符号说明或于公式后紧跟各变量含义。"
+    }
+  ],
+  "questions": [
+    "方法在更大规模或跨领域数据集上的计算开销与泛化表现如何？"
+  ],
+  "overall_readiness": "minor_revision"
+}

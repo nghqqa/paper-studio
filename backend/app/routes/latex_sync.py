@@ -122,6 +122,9 @@ async def git_status_route(pid: str, request: Request):
     store = request.app.state.store
     project = store.get(pid)
     latex_build._require_latex_project(store, pid)
+    from app.domain import latex_collab
+
+    await latex_collab.flush_project_rooms(pid)
     return await asyncio.to_thread(latex_git.status, project)
 
 
@@ -153,6 +156,9 @@ async def git_push_route(pid: str, request: Request, body: GitPushIn | None = No
     store = request.app.state.store
     project = store.get(pid)
     latex_build._require_latex_project(store, pid)
+    from app.domain import latex_collab
+
+    await latex_collab.flush_project_rooms(pid)
     try:
         return await asyncio.to_thread(latex_git.push, project, bool(body.force) if body else False)
     except projects_domain.ProjectError as e:
@@ -166,6 +172,9 @@ async def git_pull_route(pid: str, request: Request, body: GitPullIn | None = No
     store = request.app.state.store
     project = store.get(pid)
     latex_build._require_latex_project(store, pid)
+    from app.domain import latex_collab
+
+    await latex_collab.flush_project_rooms(pid)
     try:
         res = await asyncio.to_thread(latex_git.pull, project, bool(body.force) if body else False)
     except projects_domain.ProjectError as e:

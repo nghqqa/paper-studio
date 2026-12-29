@@ -84,7 +84,7 @@ def test_create_list_download_delete_real_png(matrix, kind):
     assert figure["series"] == [{"name": "Method", "values": [1.0, 2.5]}]
     assert figure["categories"] == ["A", "B"]
     assert client.get(url).json() == {"figures": [figure]}
-    folder = matrix["projects"] / pid / "figures"
+    folder = matrix["projects"] / pid / ".studio" / "figures"
     assert json.loads((folder / "index.json").read_text(encoding="utf-8")) == [figure]
     image = client.get(f"{url}/{figure['id']}/png")
     assert image.status_code == 200 and image.headers["content-type"] == "image/png"
@@ -114,7 +114,7 @@ def test_invalid_data_is_422_before_any_figure_is_written(matrix, changes):
     pid = new_project(matrix)
     result = matrix["clients"]["owner"].post(f"/api/project-figures/{pid}", json=chart(**changes))
     assert result.status_code == 422, result.text
-    assert not (matrix["projects"] / pid / "figures").exists()
+    assert not (matrix["projects"] / pid / ".studio" / "figures").exists()
 
 
 def test_project_access_and_cross_project_isolation(matrix):
@@ -165,7 +165,7 @@ def test_failed_index_write_does_not_leave_unlisted_png(matrix, monkeypatch):
     monkeypatch.setattr(project_figures, "_save_meta", fail)
     with pytest.raises(OSError, match="simulated index"):
         matrix["clients"]["owner"].post(f"/api/project-figures/{pid}", json=chart())
-    assert not list((matrix["projects"] / pid / "figures").glob("*.png"))
+    assert not list((matrix["projects"] / pid / ".studio" / "figures").glob("*.png"))
 
 
 def word_figure(matrix):
@@ -187,7 +187,7 @@ def test_word_image_returns_real_png_snapshot_without_changing_document_or_sessi
     state_path = project / ".studio" / "word" / "state.json"
     state_before = state_path.read_bytes()
     doc_before = client.get(f"/api/projects/{pid}/word/download").content
-    png = (project / "figures" / f"{figure['id']}.png").read_bytes()
+    png = (project / ".studio" / "figures" / f"{figure['id']}.png").read_bytes()
     result = client.get(image_url(pid, figure["id"], key))
     assert result.status_code == 200, result.text
     assert result.headers["cache-control"] == "no-store"
@@ -260,7 +260,7 @@ def test_word_image_requires_project_index_membership_and_existing_png(matrix):
     other_pid = new_project(matrix)
     other_key = client.get(f"/api/projects/{other_pid}/word/state").json()["doc_key"]
     assert client.get(image_url(other_pid, figure["id"], other_key)).status_code == 404
-    folder = matrix["projects"] / pid / "figures"
+    folder = matrix["projects"] / pid / ".studio" / "figures"
     png_path = folder / f"{figure['id']}.png"
     index_path = folder / "index.json"
     index = index_path.read_bytes()
@@ -277,7 +277,7 @@ def test_word_image_rejects_invalid_or_oversized_images(matrix, monkeypatch, kin
     from app.routes import project_figures
 
     client, pid, figure, key = word_figure(matrix)
-    png_path = matrix["projects"] / pid / "figures" / f"{figure['id']}.png"
+    png_path = matrix["projects"] / pid / ".studio" / "figures" / f"{figure['id']}.png"
     expected = 422
     if kind == "damaged":
         png_path.write_bytes(b"not a valid PNG")

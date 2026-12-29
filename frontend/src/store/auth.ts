@@ -203,8 +203,14 @@ export const authSlice: Slice<AuthSlice> = (set, get) => ({
     if (!get().pid || get().pid === pid) set({ members, membersError: null })
   },
   removeMember: async (pid, userId) => {
-    const members = await api.removeMember(pid, userId)
-    if (!get().pid || get().pid === pid) set({ members, membersError: null })
+    try {
+      const members = await api.removeMember(pid, userId)
+      if (!get().pid || get().pid === pid) set({ members, membersError: null })
+    } catch (e) {
+      const m = msg(e)
+      get().toast(m, 'error')
+      throw e
+    }
   },
 
   loadShareLinks: async (pid) => {
@@ -224,13 +230,21 @@ export const authSlice: Slice<AuthSlice> = (set, get) => ({
       if (!get().pid || get().pid === pid) set({ shareLinks: [link, ...get().shareLinks], shareLinksError: null })
       return link
     } catch (e) {
-      set({ authError: msg(e) })
+      const m = msg(e)
+      set({ authError: m })
+      get().toast(m, 'error')
       return null
     }
   },
   revokeShareLink: async (pid, token) => {
-    const shareLinks = await api.revokeShareLink(pid, token)
-    if (!get().pid || get().pid === pid) set({ shareLinks, shareLinksError: null })
+    try {
+      const shareLinks = await api.revokeShareLink(pid, token)
+      if (!get().pid || get().pid === pid) set({ shareLinks, shareLinksError: null })
+    } catch (e) {
+      const m = msg(e)
+      get().toast(m, 'error')
+      throw e
+    }
   },
 
   acceptShare: async (token) => {

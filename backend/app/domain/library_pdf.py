@@ -8,6 +8,7 @@ import json
 import os
 import re
 import time
+import uuid
 
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
@@ -102,6 +103,81 @@ def extract_identifiers_from_pdf(raw: bytes, filename: str = "paper.pdf") -> dic
 
 PDF_MAX_BYTES = 25 * 1024 * 1024
 _PDF_DIR = os.path.join(".studio", "library", "pdfs")
+_STAGED_DIR = os.path.join(".studio", "library", "staged")
+STAGED_TTL_SEC = 24 * 3600
+STAGED_TOKEN_RE = re.compile(r"^pdf_[0-9a-f]{24}$")
+
+
+def _staged_base(project_dir: str) -> str:
+    return os.path.join(project_dir, _STAGED_DIR)
+
+
+def prune_staged_pdfs(project_dir: str, ttl_sec: int = STAGED_TTL_SEC) -> int:
+    """清理过期的暂存 PDF，防止 .studio/library/staged 堆积。"""
+    base = _staged_base(project_dir)
+    if not os.path.isdir(base):
+        return 0
+    now = time.time()
+    removed = 0
+    for name in os.listdir(base):
+        p = os.path.join(base, name)
+        try:
+            if os.path.isfile(p) and (now - os.path.getmtime(p)) > ttl_sec:
+                os.remove(p)
+                removed += 1
+        except OSError:
+            continue
+    return removed
+
+
+def stage_pdf(project_dir: str, raw: bytes, filename: str = "paper.pdf") -> str:
+    """在 extract-pdf 预览阶段暂存上传的 PDF，返回 token 供 commit 自动归档附件。"""
+    if not raw or not raw.startswith(b"%PDF-") or len(raw) > PDF_MAX_BYTES:
+        raise ValueError("PDF 文件无效或超过 25 MB 限制")
+    base = _staged_base(project_dir)
+    os.makedirs(base, exist_ok=True)
+    safe_name = os.path.basename(filename or "paper.pdf") or "paper.pdf"
+    if not safe_name.lower().endswith(".pdf"):
+        safe_name += ".pdf"
+    token = "pdf_" + uuid.uuid4().hex[:24]
+    with atomic.studio_lock(project_dir, "library-pdfs"):
+        prune_staged_pdfs(project_dir)
+        atomic.write_bytes(os.path.join(base, f"{token}.pdf"), raw)
+        atomic.write_json(
+            os.path.join(base, f"{token}.json"),
+            {"filename": safe_name, "created_at": time.time()},
+        )
+    return token
+
+
+def consume_staged_pdf(project_dir: str, token: str, rid: str) -> dict | None:
+    """消费暂存 PDF 并通过 attach_pdf 自动绑定到新入库条目；缺失或过期返回 None。"""
+    if not token or not STAGED_TOKEN_RE.match(token):
+        return None
+    base = _staged_base(project_dir)
+    pdf_path = os.path.join(base, f"{token}.pdf")
+    meta_path = os.path.join(base, f"{token}.json")
+    if not os.path.isfile(pdf_path):
+        return None
+    try:
+        with open(pdf_path, "rb") as f:
+            raw = f.read()
+        fname = f"{rid}.pdf"
+        if os.path.isfile(meta_path):
+            with open(meta_path, encoding="utf-8") as mf:
+                meta = json.load(mf)
+            if isinstance(meta, dict) and meta.get("filename"):
+                fname = str(meta["filename"])
+    except (OSError, ValueError):
+        return None
+    attached = attach_pdf(project_dir, rid, raw, fname)
+    for p in (pdf_path, meta_path):
+        try:
+            if os.path.isfile(p):
+                os.remove(p)
+        except OSError:
+            pass
+    return attached
 
 
 def _pdf_base(project_dir: str) -> str:

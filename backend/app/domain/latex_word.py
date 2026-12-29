@@ -54,12 +54,55 @@ def exports_dir(project) -> str:
     return os.path.join(project.dir, EXPORTS_DIR)
 
 
-def _bib_rel(src_root: str) -> str | None:
-    for base, _dirs, files in os.walk(src_root):
-        for fn in files:
-            if fn.lower().endswith(".bib"):
-                return os.path.relpath(os.path.join(base, fn), src_root).replace(os.sep, "/")
-    return None
+_BIB_CMD_RE = re.compile(r"\\bibliography\s*\{([^}]+)\}")
+_ADDBIB_CMD_RE = re.compile(r"\\addbibresource(?:\s*\[[^\]]*\])?\s*\{([^}]+)\}")
+
+
+def _bib_rels(project, src_root: str, main_rel: str) -> list[str]:
+    """发现工程内所有非 .studio/ 下的 .bib 文件，优先按主文件 \\bibliography / \\addbibresource 声明顺序排列。"""
+    all_bibs = sorted(
+        item["path"]
+        for item in latex_build.list_source_files(project)
+        if item["path"].lower().endswith(".bib")
+    )
+    if not all_bibs:
+        return []
+    bib_set = set(all_bibs)
+    ordered: list[str] = []
+    main_path = os.path.join(src_root, *main_rel.split("/"))
+    main_dir = os.path.dirname(main_rel).replace("\\", "/")
+    if os.path.isfile(main_path):
+        try:
+            with open(main_path, encoding="utf-8", errors="replace") as f:
+                raw_tex = f.read()
+        except OSError:
+            raw_tex = ""
+        from app.domain import latex_submission
+
+        clean_tex = latex_submission.strip_tex_comments(raw_tex)
+        declared: list[str] = []
+        for m in _BIB_CMD_RE.finditer(clean_tex):
+            for part in m.group(1).split(","):
+                name = part.strip()
+                if name:
+                    declared.append(name if name.lower().endswith(".bib") else f"{name}.bib")
+        for m in _ADDBIB_CMD_RE.finditer(clean_tex):
+            name = m.group(1).strip()
+            if name:
+                declared.append(name if name.lower().endswith(".bib") else f"{name}.bib")
+        for ref in declared:
+            ref_norm = ref.replace("\\", "/").lstrip("./")
+            cands = [ref_norm]
+            if main_dir:
+                cands.insert(0, f"{main_dir}/{ref_norm}")
+            for cand in cands:
+                if cand in bib_set and cand not in ordered:
+                    ordered.append(cand)
+                    break
+    for b in all_bibs:
+        if b not in ordered:
+            ordered.append(b)
+    return ordered
 
 
 def list_exports(project) -> list[dict]:
@@ -140,7 +183,7 @@ def export_word(
         has_num_lua = os.path.isfile(os.path.join(assets_dir, "numbering.lua"))
         has_layout_lua = profile == "jcip" and os.path.isfile(os.path.join(assets_dir, "layout.lua"))
 
-        bib_rel = _bib_rel(src_root)
+        bib_rels = _bib_rels(project, src_root, main_rel)
         # 主文件在子目录时，\input 相对主文件目录解析——resource-path 必须包含主文件所在目录
         res_docker = "/proj/src" + (f":/proj/src/{main_dir}" if main_dir else "")
         layout_env = pandoc_runner.jcip_layout_env() if has_layout_lua else {}
@@ -159,12 +202,13 @@ def export_word(
                 docker_args.append(f"--top-level-division={prof['top_level']}")
             if has_ref:
                 docker_args.append(f"--reference-doc=/proj/assets/{ref_name}")
-            if bib_rel:
+            if bib_rels:
                 docker_args.append("--citeproc")
                 if has_csl:
                     docker_args.append("--csl=/proj/assets/gb7714-2015-numeric.csl")
                 docker_args.extend(["--metadata", f"reference-section-title={ref_title}"])
-                docker_args.append(f"--bibliography=/proj/src/{bib_rel}")
+                for b_rel in bib_rels:
+                    docker_args.append(f"--bibliography=/proj/src/{b_rel}")
             if has_num_lua:
                 docker_args.append("--lua-filter=/proj/assets/numbering.lua")
             if has_layout_lua:
@@ -202,12 +246,13 @@ def export_word(
                 args += ["--top-level-division", prof["top_level"]]
             if has_ref:
                 args += ["--reference-doc", os.path.join("..", "assets", ref_name)]
-            if bib_rel:
+            if bib_rels:
                 args += ["--citeproc"]
                 if has_csl:
                     args += ["--csl", os.path.join("..", "assets", "gb7714-2015-numeric.csl")]
                 args += ["--metadata", f"reference-section-title={ref_title}"]
-                args += ["--bibliography", bib_rel]
+                for b_rel in bib_rels:
+                    args += ["--bibliography", b_rel]
             if has_num_lua:
                 args += ["--lua-filter", os.path.join("..", "assets", "numbering.lua")]
             if has_layout_lua:
@@ -278,7 +323,7 @@ def export_word(
                 if dx.get("broken_links"):
                     status = "degraded" if status == "pass" else status
                     reasons.append(f"交叉引用断链: {dx['broken_links']}")
-                if (not bib_rel and status != "blocked" and any(
+                if (not bib_rels and status != "blocked" and any(
                         "\\cite{" in open(os.path.join(src_root, r), encoding="utf-8", errors="replace").read()
                         for r in digest if r.lower().endswith((".tex", ".ltx")))):
                     status = "degraded" if status == "pass" else status

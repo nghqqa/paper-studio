@@ -18,7 +18,9 @@ export {
   diagnosticsField,
   diagnosticsHoverExtension,
   extractRefContext,
+  latexGoToDefinitionExtension,
   latexHoverTooltipExtension,
+  resolveLatexDefinitionAtPos,
   setDiagnosticsEffect,
 } from './latexHoverAndDiagnostics'
 
@@ -190,7 +192,27 @@ export const latexHighlightStyle = HighlightStyle.define(
   ),
 )
 
-/** 沿主文件 \input / \include 递归统计整篇论文的字数与文件数（去重防环）。 */
+const NON_PROSE_CMD_RE =
+  /\\(?:label|ref|eqref|autoref|cref|Cref|vref|Vref|pageref|nameref|[a-zA-Z]*cite[a-zA-Z]*|nocite|includegraphics|includesvg|includepdf|pgfimage|usepackage|documentclass|bibliographystyle|bibliography|addbibresource|input|include|begin|end|url|hspace|vspace|graphicspath)\*?(?:\s*\[[^\]]*\])*(?:\s*\{[^{}]*\})+/g
+
+/** 剥离 LaTeX 导言区、% 注释、comment 环境、非正文命令参数及控制序列名，输出用于净字数统计的纯正文。 */
+export function stripTexForWordCount(raw: string): string {
+  const noComments = raw
+    .split('\n')
+    .map((ln) => stripCommentInLine(ln))
+    .join('\n')
+    .replace(/\\begin\{comment\}[\s\S]*?\\end\{comment\}/g, ' ')
+  const beginIdx = noComments.indexOf('\\begin{document}')
+  let body = beginIdx >= 0 ? noComments.slice(beginIdx + '\\begin{document}'.length) : noComments
+  const endIdx = body.indexOf('\\end{document}')
+  if (endIdx >= 0) body = body.slice(0, endIdx)
+  return body
+    .replace(NON_PROSE_CMD_RE, ' ')
+    .replace(/\\[A-Za-z@]+\*?/g, ' ')
+    .replace(/[{}]/g, ' ')
+}
+
+/** 沿主文件 \input / \include 递归统计整篇论文的净字数与文件数（去重防环，自动剥离导言区/注释/命令）。 */
 export function computeWholeDocStats(
   mainPath: string,
   contentIndex: ProjectContentIndex,
@@ -220,8 +242,9 @@ export function computeWholeDocStats(
     const text = getText(p)
     if (text === undefined) return
     visited.add(p)
-    cjk += (text.match(/[\u4e00-\u9fff]/g) ?? []).length
-    words += (text.match(/[A-Za-z0-9]+/g) ?? []).length
+    const cleanProse = stripTexForWordCount(text)
+    cjk += (cleanProse.match(/[\u4e00-\u9fff]/g) ?? []).length
+    words += (cleanProse.match(/[A-Za-z0-9]+/g) ?? []).length
     for (const line of text.split('\n')) {
       const noComment = stripCommentInLine(line)
       incRe.lastIndex = 0
@@ -235,6 +258,221 @@ export function computeWholeDocStats(
   walk(mainPath)
   if (visited.size === 0) return null
   return { cjk, words, fileCount: visited.size }
+}
+
+export interface WholeDocSectionStat {
+  title: string
+  file: string
+  line: number
+  cjk: number
+  words: number
+}
+
+export interface WholeDocBreakdown {
+  totalCjk: number
+  totalWords: number
+  fileCount: number
+  hasAbstract: boolean
+  abstractCjk: number
+  abstractWords: number
+  sections: WholeDocSectionStat[]
+  counts: {
+    equations: number
+    figures: number
+    tables: number
+  }
+}
+
+function countProseUnits(raw: string): { cjk: number; words: number } {
+  const clean = stripTexForWordCount(raw)
+  return {
+    cjk: (clean.match(/[\u4e00-\u9fff]/g) ?? []).length,
+    words: (clean.match(/[A-Za-z0-9]+/g) ?? []).length,
+  }
+}
+
+function extractBracedTitle(src: string, openIdx: number): string {
+  let depth = 0
+  let out = ''
+  for (let i = openIdx; i < src.length; i++) {
+    const ch = src[i]
+    if (ch === '\\' && i + 1 < src.length) {
+      if (depth >= 1) out += src.slice(i, i + 2)
+      i += 1
+      continue
+    }
+    if (ch === '{') {
+      depth += 1
+      if (depth > 1) out += ch
+    } else if (ch === '}') {
+      depth -= 1
+      if (depth === 0) return out.trim()
+      out += ch
+    } else if (depth >= 1) {
+      out += ch
+    }
+  }
+  return out.trim()
+}
+
+/** 沿主文件 \input/\include（或当前单文件）汇总净字数、Abstract、分节词数及公式/图/表计数。 */
+export function computeWholeDocBreakdown(
+  mainPath: string,
+  contentIndex: ProjectContentIndex,
+  activePath: string | null,
+  activeContent: string,
+): WholeDocBreakdown | null {
+  const entryPath = mainPath || activePath || ''
+  if (!entryPath) return null
+  const getText = (p: string): string | undefined => {
+    if (activePath && p === activePath) return activeContent
+    return contentIndex.ready ? contentIndex.getFileContent(p) : undefined
+  }
+  const resolveInclude = (fromPath: string, rawTarget: string): string | null => {
+    const clean = rawTarget.trim().replace(/^\.\//, '')
+    if (!clean) return null
+    const dir = fromPath.includes('/') ? fromPath.slice(0, fromPath.lastIndexOf('/') + 1) : ''
+    for (const c of [clean, clean.endsWith('.tex') ? clean : `${clean}.tex`, `${dir}${clean}`, `${dir}${clean.endsWith('.tex') ? clean : `${clean}.tex`}`]) {
+      if (getText(c) !== undefined) return c
+    }
+    return null
+  }
+
+  const visited = new Set<string>()
+  const incRe = /\\(?:input|include)\{([^}]+)\}/g
+  const secHeadRe = /\\(chapter|section)\*?(?:\s*\[[^\]]*\])?\s*\{/
+
+  let totalCjk = 0
+  let totalWords = 0
+  let hasAbstract = false
+  let abstractCjk = 0
+  let abstractWords = 0
+  let equations = 0
+  let figures = 0
+  let tables = 0
+
+  const sections: WholeDocSectionStat[] = []
+  let currentSec: WholeDocSectionStat | null = null
+  let inAbstract = false
+  let abstractBuf: string[] = []
+  let inCommentEnv = false
+  let seenBeginDoc = false
+  let inDocBody = true
+
+  const flushAbstract = () => {
+    if (!abstractBuf.length) return
+    const stat = countProseUnits(abstractBuf.join('\n'))
+    abstractCjk += stat.cjk
+    abstractWords += stat.words
+    abstractBuf = []
+  }
+
+  const walk = (p: string, isRoot: boolean) => {
+    if (visited.has(p)) return
+    const text = getText(p)
+    if (text === undefined) return
+    visited.add(p)
+
+    const rawLines = text.split('\n')
+    const hasBeginInFile = isRoot && text.includes('\\begin{document}')
+    if (hasBeginInFile) {
+      seenBeginDoc = false
+      inDocBody = false
+    }
+
+    for (let i = 0; i < rawLines.length; i++) {
+      const cleanLine = stripCommentInLine(rawLines[i])
+      if (inCommentEnv) {
+        if (/\\end\{comment\}/.test(cleanLine)) inCommentEnv = false
+        continue
+      }
+      if (/\\begin\{comment\}/.test(cleanLine)) {
+        if (!/\\end\{comment\}/.test(cleanLine)) inCommentEnv = true
+        continue
+      }
+      if (hasBeginInFile && !seenBeginDoc) {
+        const idx = cleanLine.indexOf('\\begin{document}')
+        if (idx === -1) continue
+        seenBeginDoc = true
+        inDocBody = true
+      }
+      if (isRoot && cleanLine.includes('\\end{document}')) {
+        inDocBody = false
+        break
+      }
+      if (!inDocBody) continue
+
+      // Abstract 检测
+      if (/\\begin\{abstract\}/.test(cleanLine)) {
+        hasAbstract = true
+        inAbstract = true
+        const after = cleanLine.replace(/^[\s\S]*?\\begin\{abstract\}/, '')
+        if (/\\end\{abstract\}/.test(after)) {
+          abstractBuf.push(after.replace(/\\end\{abstract\}[\s\S]*$/, ''))
+          flushAbstract()
+          inAbstract = false
+        } else {
+          abstractBuf.push(after)
+        }
+      } else if (inAbstract) {
+        if (/\\end\{abstract\}/.test(cleanLine)) {
+          abstractBuf.push(cleanLine.replace(/\\end\{abstract\}[\s\S]*$/, ''))
+          flushAbstract()
+          inAbstract = false
+        } else {
+          abstractBuf.push(cleanLine)
+        }
+      }
+
+      // 图 / 表 / 公式统计
+      figures += (cleanLine.match(/\\begin\{figure\*?\}/g) ?? []).length
+      tables += (cleanLine.match(/\\begin\{table\*?\}/g) ?? []).length
+      equations += (cleanLine.match(/\\begin\{(?:equation|align|gather|multline|eqnarray)\*?\}/g) ?? []).length
+      equations += (cleanLine.match(/\\\[/g) ?? []).length
+
+      // 一级章节切分
+      const sm = secHeadRe.exec(cleanLine)
+      if (sm) {
+        const title = extractBracedTitle(cleanLine, sm.index + sm[0].length - 1) || sm[1]
+        currentSec = { title, file: p, line: i + 1, cjk: 0, words: 0 }
+        sections.push(currentSec)
+      }
+
+      // 净词数累加
+      const lineStat = countProseUnits(cleanLine)
+      totalCjk += lineStat.cjk
+      totalWords += lineStat.words
+      if (currentSec && !sm) {
+        currentSec.cjk += lineStat.cjk
+        currentSec.words += lineStat.words
+      }
+
+      // 递归 \input / \include
+      incRe.lastIndex = 0
+      let im: RegExpExecArray | null
+      while ((im = incRe.exec(cleanLine)) !== null) {
+        const tgt = resolveInclude(p, im[1])
+        if (tgt) walk(tgt, false)
+      }
+    }
+  }
+
+  walk(entryPath, true)
+  if (visited.size === 0 && activePath && activePath !== entryPath) {
+    walk(activePath, true)
+  }
+  if (visited.size === 0) return null
+  flushAbstract()
+  return {
+    totalCjk,
+    totalWords,
+    fileCount: visited.size,
+    hasAbstract,
+    abstractCjk,
+    abstractWords,
+    sections,
+    counts: { equations, figures, tables },
+  }
 }
 
 // 诊断高亮与悬停提示已拆分至 ./latexHoverAndDiagnostics（上方重导出）

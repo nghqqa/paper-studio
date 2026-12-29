@@ -26,13 +26,15 @@ interface Props {
   className?: string
   /** 视口顶部所在页 / 总页数（顶部 PDF 工具条显示） */
   onPage?: (current: number, total: number) => void
+  /** 文本层拖选文本回调（用于发起划词批注） */
+  onTextSelect?: (quote: string, page: number) => void
 }
 
 /**
  * 客户审阅页 PDF（21 §4.5）：真实 LibreOffice PDF（后端已加水印页脚），连续页、适宽、只渲染视口 ± 1 页；
  * pdf.js 文字层开启 → 拖选 / 长按出「有意见」（选区由 ClientReviewPage 监听）。无缩放工具条、无下载按钮（下载按 meta.allow_download 放在顶栏）。
  */
-export function ClientPdfView({ url, ready, className, onPage }: Props) {
+export function ClientPdfView({ url, ready, className, onPage, onTextSelect }: Props) {
   const { tr } = useI18n()
   const scroller = useRef<HTMLDivElement>(null)
   const docRef = useRef<PDFDocumentProxy | null>(null)
@@ -146,6 +148,24 @@ export function ClientPdfView({ url, ready, className, onPage }: Props) {
 
   const options = useMemo(() => ({ ...pdfDocumentOptions }), [])
 
+  const handleMouseUp = useCallback(() => {
+    if (!onTextSelect) return
+    const sel = window.getSelection()
+    const raw = (sel?.toString() ?? '').replace(/\s+/g, ' ').trim()
+    if (!raw) {
+      onTextSelect('', current)
+      return
+    }
+    const anchorNode = sel?.anchorNode
+    const el =
+      anchorNode instanceof Element
+        ? anchorNode
+        : anchorNode?.parentElement ?? null
+    const pageHost = el?.closest<HTMLElement>('[data-page]')
+    const pageNo = pageHost ? Number.parseInt(pageHost.dataset.page || '', 10) : current
+    onTextSelect(raw.slice(0, 240), Number.isFinite(pageNo) && pageNo > 0 ? pageNo : current)
+  }, [onTextSelect, current])
+
   if (!ready) {
     return (
       <div className={cn('flex h-full items-center justify-center bg-paper-canvas', className)} data-testid="client-pdf-pending">
@@ -162,6 +182,7 @@ export function ClientPdfView({ url, ready, className, onPage }: Props) {
     <div
       ref={scroller}
       onScroll={onScroll}
+      onMouseUp={handleMouseUp}
       role="region"
       aria-label={tr('PDF 审阅', 'PDF Review')}
       tabIndex={0}

@@ -9,6 +9,7 @@ export const MSG_SYNC = 0
 export const MSG_AWARENESS = 1
 
 export type CollabStatus = 'connecting' | 'connected' | 'reconnecting' | 'fallback'
+export type CollabFallbackReason = 'disabled' | 'auth' | 'not_found' | 'room_full' | 'too_large' | 'disconnected'
 
 export interface CollabUserInfo {
   name: string
@@ -57,12 +58,15 @@ export interface LatexCollabClientOptions {
   onState?: (snap: CollabStateSnapshot) => void
   onSynced?: (text: string) => void
   onRemoteUpdate?: (text: string) => void
-  onFallback?: (reason: 'disabled' | 'auth' | 'disconnected') => void
+  onFallback?: (reason: CollabFallbackReason) => void
 }
 
 const WS_OPEN = 1
 const WS_CLOSE_UNAUTHORIZED = 4401
 const WS_CLOSE_FORBIDDEN = 4403
+const WS_CLOSE_NOT_FOUND = 4404
+const WS_CLOSE_TOO_LARGE = 4413
+const WS_CLOSE_ROOM_FULL = 4429
 const WS_CLOSE_DISABLED = 4453
 
 /**
@@ -84,7 +88,7 @@ export class LatexCollabSession {
   private readonly onState?: (snap: CollabStateSnapshot) => void
   private readonly onSynced?: (text: string) => void
   private readonly onRemoteUpdate?: (text: string) => void
-  private readonly onFallback?: (reason: 'disabled' | 'auth' | 'disconnected') => void
+  private readonly onFallback?: (reason: CollabFallbackReason) => void
 
   private ws: WebSocketLike | null = null
   private status: CollabStatus = 'connecting'
@@ -256,6 +260,21 @@ export class LatexCollabSession {
     if (closeCode === WS_CLOSE_UNAUTHORIZED || closeCode === WS_CLOSE_FORBIDDEN) {
       this.setStatus('fallback')
       this.onFallback?.('auth')
+      return
+    }
+    if (closeCode === WS_CLOSE_NOT_FOUND) {
+      this.setStatus('fallback')
+      this.onFallback?.('not_found')
+      return
+    }
+    if (closeCode === WS_CLOSE_ROOM_FULL) {
+      this.setStatus('fallback')
+      this.onFallback?.('room_full')
+      return
+    }
+    if (closeCode === WS_CLOSE_TOO_LARGE) {
+      this.setStatus('fallback')
+      this.onFallback?.('too_large')
       return
     }
     this.reconnectAttempts += 1

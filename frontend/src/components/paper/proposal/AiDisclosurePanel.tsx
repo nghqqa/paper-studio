@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Copy, Download, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
@@ -42,17 +42,21 @@ export function AiDisclosurePanel({
   const [disclosure, setDisclosure] = useState<AiDisclosureResponse | null>(null)
   const [disclosureBusy, setDisclosureBusy] = useState(false)
   const [disclosureCopied, setDisclosureCopied] = useState(false)
+  const reqSeqRef = useRef(0)
 
   const loadDisclosure = useCallback(
     async (lang: 'zh' | 'en', fmt: DisclosureFormat, template: DisclosureTemplate) => {
+      const seq = ++reqSeqRef.current
       setDisclosureBusy(true)
       try {
         const r = await paperProposalApi.disclosure(pid, { lang, format: fmt, template })
+        if (reqSeqRef.current !== seq) return
         setDisclosure(r)
       } catch (e) {
+        if (reqSeqRef.current !== seq) return
         onError(errText(e))
       } finally {
-        setDisclosureBusy(false)
+        if (reqSeqRef.current === seq) setDisclosureBusy(false)
       }
     },
     [pid, onError],

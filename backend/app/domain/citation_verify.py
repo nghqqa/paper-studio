@@ -12,24 +12,47 @@
 """
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 import time
+import unicodedata
 from typing import Any
 
 from app import atomic, config
 from app.domain import library_sources
-from app.domain.library import LibraryEntry
+from app.domain.library import LibraryEntry, normalize_doi
 
 CACHE_FILE = os.path.join(".studio", "citation-verify.json")
 MAX_BATCH = 25
+VERIFY_CONCURRENCY = 4
 
 _ASCII_WORD_RE = re.compile(r"[a-z0-9]{2,}")
 _CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]+")
+_ARXIV_DOI_RE = re.compile(r"^10\.48550/arxiv\.", re.IGNORECASE)
+_LATEX_ACCENT_BRACE_RE = re.compile(r"\{\\['`^\"~=.](?:\\i|\\j|([A-Za-z]))\}|\\['`^\"~=.](?:\{([A-Za-z])\}|([A-Za-z]))")
+_LATEX_TEXT_ACCENT_RE = re.compile(r"\\(?:c|v|u|H|r|k|b|d|t)\s*\{([A-Za-z]+)\}")
+_LATEX_SPECIAL_LETTERS = {
+    r"\o": "o", r"\O": "O", r"\l": "l", r"\L": "L",
+    r"\ae": "ae", r"\AE": "AE", r"\oe": "oe", r"\OE": "OE",
+    r"\aa": "a", r"\AA": "A", r"\ss": "ss", r"\i": "i", r"\j": "j",
+}
+_LATEX_SPECIAL_RE = re.compile(r"\\(?:ae|AE|oe|OE|aa|AA|ss|o|O|l|L|i|j)(?![A-Za-z])")
+
+
+def _strip_accents(text: str) -> str:
+    """展开常见 LaTeX 重音转义并执行 Unicode NFKD 去变音符折叠（修复 Müller / Schölkopf 误报）。"""
+    s = text or ""
+    s = _LATEX_ACCENT_BRACE_RE.sub(lambda m: m.group(1) or m.group(2) or m.group(3) or "i", s)
+    s = _LATEX_TEXT_ACCENT_RE.sub(lambda m: m.group(1), s)
+    s = _LATEX_SPECIAL_RE.sub(lambda m: _LATEX_SPECIAL_LETTERS.get(m.group(0), m.group(0)), s)
+    s = s.replace("{", "").replace("}", "")
+    decomposed = unicodedata.normalize("NFKD", s)
+    return "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
 
 
 def _norm_tokens(text: str) -> set[str]:
-    lower = (text or "").lower()
+    lower = _strip_accents(text).lower()
     tokens: set[str] = set(_ASCII_WORD_RE.findall(lower))
     for run in _CJK_RUN_RE.findall(lower):
         if len(run) == 1:
@@ -53,7 +76,7 @@ def _title_similarity(local_title: str, remote_title: str) -> float:
 def _first_surname(authors: list[str]) -> str:
     if not authors:
         return ""
-    raw = (authors[0] or "").strip()
+    raw = _strip_accents(authors[0] or "").strip()
     if not raw:
         return ""
     compact = re.sub(r"[\s,，·.]+", "", raw)
@@ -95,12 +118,72 @@ def _extract_arxiv_id(entry: LibraryEntry) -> str:
     return ""
 
 
+def _is_formal_published_fields(fields: dict[str, Any]) -> bool:
+    """判断远端字段是否指向正式发表版本（非 arXiv 预印本 DOI 或正式期刊/会议 venue）。"""
+    r_doi = (normalize_doi(fields.get("doi")) or str(fields.get("doi") or "").strip()).lower()
+    r_venue = str(fields.get("venue") or "").strip()
+    if r_doi and not _ARXIV_DOI_RE.match(r_doi):
+        return True
+    if r_venue and "arxiv" not in r_venue.lower():
+        return True
+    return False
+
+
+def _build_published_upgrade(cand: dict[str, Any]) -> dict[str, Any] | None:
+    fields = cand.get("fields") or {}
+    if not _is_formal_published_fields(fields):
+        return None
+    out: dict[str, Any] = {"source": str(cand.get("source") or "unknown")}
+    for k in ("title", "year", "venue", "doi", "volume", "number", "pages", "publisher", "entry_type", "url"):
+        val = str(fields.get(k) or "").strip()
+        if val:
+            out[k] = val
+    return out
+
+
+async def _search_title_candidates(title: str, *, min_sim: float = 0.55) -> tuple[dict[str, Any] | None, str | None]:
+    """标题检索：优先 OpenAlex，未命中时回退 Crossref query.bibliographic。"""
+    last_err: str | None = None
+
+    def _pick_best(cands: list[dict[str, Any]]) -> tuple[dict[str, Any] | None, float]:
+        best_c = None
+        best_s = 0.0
+        for c in cands:
+            rtitle = ((c.get("fields") or {}).get("title") or "").strip()
+            sim = _title_similarity(title, rtitle)
+            if sim > best_s:
+                best_s = sim
+                best_c = c
+        return best_c, best_s
+
+    try:
+        oa_cands = await library_sources.search_openalex(title, limit=5)
+        best, best_sim = _pick_best(oa_cands)
+        if best is not None and best_sim >= min_sim:
+            return best, None
+    except library_sources.SourceError as exc:
+        if exc.status not in (404, 422):
+            last_err = exc.message
+
+    try:
+        cr_cands = await library_sources.search_crossref(title, limit=5)
+        best, best_sim = _pick_best(cr_cands)
+        if best is not None and best_sim >= min_sim:
+            return best, None
+    except library_sources.SourceError as exc:
+        if exc.status not in (404, 422):
+            last_err = last_err or exc.message
+
+    return None, last_err
+
+
 async def _find_authoritative(entry: LibraryEntry) -> tuple[dict[str, Any] | None, str | None]:
-    """按优先级查询权威源（正式 DOI → arXiv → 标题检索）。返回 (candidate, error_message)。"""
+    """按优先级查询权威源（正式 DOI → arXiv → OpenAlex/Crossref 标题检索）。返回 (candidate, error_message)。"""
     doi = (entry.doi or "").strip()
     arxiv_id = _extract_arxiv_id(entry)
     title = (entry.title or "").strip()
     is_arxiv_doi = bool(doi and re.match(r"^10\.48550/arxiv\.", doi, re.IGNORECASE))
+    is_preprint_entry = bool(arxiv_id) and (not doi or is_arxiv_doi)
     last_err: str | None = None
 
     async def _try_arxiv() -> tuple[dict[str, Any] | None, str | None]:
@@ -135,47 +218,59 @@ async def _find_authoritative(entry: LibraryEntry) -> tuple[dict[str, Any] | Non
                 return None, exc.message
             return None, None
 
+    async def _attach_preprint_upgrade(cand: dict[str, Any]) -> dict[str, Any]:
+        if not is_preprint_entry:
+            return cand
+        direct_upg = _build_published_upgrade(cand)
+        if direct_upg:
+            return dict(cand, _published_upgrade=direct_upg)
+        q_title = title or str((cand.get("fields") or {}).get("title") or "").strip()
+        if len(q_title) < 6:
+            return cand
+        pub_cand, _pub_err = await _search_title_candidates(q_title, min_sim=0.80)
+        if pub_cand is not None:
+            upg = _build_published_upgrade(pub_cand)
+            if upg:
+                return dict(cand, _published_upgrade=upg)
+        return cand
+
+    doi_missed = False
     if doi and not is_arxiv_doi:
         cand, err = await _try_doi()
         if cand is not None:
             return cand, None
         if err:
             last_err = err
+        else:
+            doi_missed = True
         cand, err = await _try_arxiv()
         if cand is not None:
+            cand["_doi_not_found"] = doi_missed
             return cand, None
         if err:
             last_err = err
     else:
         cand, err = await _try_arxiv()
         if cand is not None:
-            return cand, None
+            return await _attach_preprint_upgrade(cand), None
         if err:
             last_err = err
         cand, err = await _try_doi()
         if cand is not None:
-            return cand, None
+            return await _attach_preprint_upgrade(cand), None
         if err:
             last_err = err
 
-    # 3. 标题关键词检索（OpenAlex，按最高标题相似度挑候选；中文标题允许 ≥4 字）
+    # 3. 标题关键词检索（OpenAlex 优先，未命中回退 Crossref query.bibliographic；中文标题允许 ≥4 字）
     min_title_len = 4 if _CJK_RUN_RE.search(title) else 6
     if title and len(title) >= min_title_len:
-        try:
-            cands = await library_sources.search_openalex(title, limit=5)
-            best = None
-            best_sim = 0.0
-            for c in cands:
-                rtitle = ((c.get("fields") or {}).get("title") or "").strip()
-                sim = _title_similarity(title, rtitle)
-                if sim > best_sim:
-                    best_sim = sim
-                    best = c
-            if best is not None and best_sim >= 0.55:
-                return best, None
-        except library_sources.SourceError as exc:
-            if exc.status not in (404, 422):
-                last_err = exc.message
+        best, t_err = await _search_title_candidates(title, min_sim=0.55)
+        if best is not None:
+            if doi_missed:
+                best = dict(best, _doi_not_found=True)
+            return await _attach_preprint_upgrade(best), None
+        if t_err:
+            last_err = t_err
 
     return None, last_err
 
@@ -190,6 +285,7 @@ def _compare_entry(entry: LibraryEntry, cand: dict[str, Any]) -> dict[str, Any]:
     r_venue = str(fields.get("venue") or "").strip()
     r_url = str(fields.get("url") or "").strip()
     source = str(cand.get("source") or "unknown")
+    doi_not_found = bool(cand.get("_doi_not_found"))
 
     sim = _title_similarity(entry.title or "", r_title)
     diffs: list[dict[str, str]] = []
@@ -209,6 +305,15 @@ def _compare_entry(entry: LibraryEntry, cand: dict[str, Any]) -> dict[str, Any]:
             "local": entry.authors[0] if entry.authors else "",
             "remote": r_authors[0] if r_authors else "",
         })
+
+    # 防假 DOI 漏报：本地存在非空非 arXiv DOI 时，若查无此号或与远端权威 DOI 不一致，追加 doi 差异
+    l_doi_norm = (normalize_doi(entry.doi) or (entry.doi or "").strip()).lower()
+    r_doi_norm = (normalize_doi(r_doi) or r_doi).lower()
+    if l_doi_norm and not _ARXIV_DOI_RE.match(l_doi_norm):
+        if r_doi_norm and l_doi_norm != r_doi_norm:
+            diffs.append({"field": "doi", "local": entry.doi or l_doi_norm, "remote": r_doi})
+        elif doi_not_found and not r_doi_norm:
+            diffs.append({"field": "doi", "local": entry.doi or l_doi_norm, "remote": ""})
 
     if retraction.get("status") == "retracted":
         status = "retracted"
@@ -237,7 +342,7 @@ def _compare_entry(entry: LibraryEntry, cand: dict[str, Any]) -> dict[str, Any]:
     if r_url:
         remote_fields["url"] = r_url
 
-    return {
+    out = {
         "reference_id": entry.reference_id,
         "citation_key": entry.citation_key,
         "status": status,
@@ -252,6 +357,9 @@ def _compare_entry(entry: LibraryEntry, cand: dict[str, Any]) -> dict[str, Any]:
         "reason": reason,
         "checked_at": time.time(),
     }
+    if cand.get("_published_upgrade"):
+        out["published_upgrade"] = cand["_published_upgrade"]
+    return out
 
 
 async def verify_entries(
@@ -260,7 +368,7 @@ async def verify_entries(
     *,
     rids: list[str] | None = None,
 ) -> dict[str, Any]:
-    """批量核验项目文献条目并将结果缓存到 `.studio/citation-verify.json`。"""
+    """批量核验项目文献条目（并发限流 Semaphore(4)）并将结果缓存到 `.studio/citation-verify.json`。"""
     target = entries
     if rids:
         rid_set = set(rids)
@@ -268,10 +376,11 @@ async def verify_entries(
     truncated = len(target) > MAX_BATCH
     batch = target[:MAX_BATCH]
 
-    results: list[dict[str, Any]] = []
-    for ent in batch:
+    sem = asyncio.Semaphore(VERIFY_CONCURRENCY)
+
+    async def _verify_one(ent: LibraryEntry) -> dict[str, Any]:
         if not config.LIBRARY_SOURCES_ON:
-            results.append({
+            return {
                 "reference_id": ent.reference_id,
                 "citation_key": ent.citation_key,
                 "status": "error",
@@ -284,14 +393,13 @@ async def verify_entries(
                 "diffs": [],
                 "reason": "外部文献源查询未开启（PAPER_STUDIO_LIBRARY_SOURCES=off）",
                 "checked_at": time.time(),
-            })
-            continue
-
-        cand, err = await _find_authoritative(ent)
+            }
+        async with sem:
+            cand, err = await _find_authoritative(ent)
         if cand is not None:
-            results.append(_compare_entry(ent, cand))
-        elif err:
-            results.append({
+            return _compare_entry(ent, cand)
+        if err:
+            return {
                 "reference_id": ent.reference_id,
                 "citation_key": ent.citation_key,
                 "status": "error",
@@ -304,22 +412,23 @@ async def verify_entries(
                 "diffs": [],
                 "reason": f"外部源查询异常（不判定为假文献）：{err}",
                 "checked_at": time.time(),
-            })
-        else:
-            results.append({
-                "reference_id": ent.reference_id,
-                "citation_key": ent.citation_key,
-                "status": "unverified",
-                "source": None,
-                "title_similarity": 0.0,
-                "matched_title": "",
-                "matched_year": "",
-                "matched_doi": "",
-                "retraction_status": "unknown",
-                "diffs": [],
-                "reason": "在 Crossref / OpenAlex / arXiv 中未检出匹配记录，请人工核查是否拼写有误或为 AI 虚构文献",
-                "checked_at": time.time(),
-            })
+            }
+        return {
+            "reference_id": ent.reference_id,
+            "citation_key": ent.citation_key,
+            "status": "unverified",
+            "source": None,
+            "title_similarity": 0.0,
+            "matched_title": "",
+            "matched_year": "",
+            "matched_doi": "",
+            "retraction_status": "unknown",
+            "diffs": [],
+            "reason": "在 Crossref / OpenAlex / arXiv 中未检出匹配记录，请人工核查是否拼写有误或为 AI 虚构文献",
+            "checked_at": time.time(),
+        }
+
+    results: list[dict[str, Any]] = list(await asyncio.gather(*(_verify_one(ent) for ent in batch)))
 
     cache_path = os.path.join(project_dir, CACHE_FILE)
     os.makedirs(os.path.dirname(cache_path), exist_ok=True)

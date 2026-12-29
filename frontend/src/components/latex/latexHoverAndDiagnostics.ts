@@ -3,7 +3,7 @@ import { StateEffect, StateField, type Range } from '@codemirror/state'
 import { Decoration, EditorView, hoverTooltip, type DecorationSet } from '@codemirror/view'
 import katex from 'katex'
 import type { GlossaryEntry } from '@/lib/api/glossary'
-import type { LatexDiagnostic, LatexFileInfo } from '@/lib/api/latex'
+import type { LatexDiagnostic, LatexDiagnosticSeverity, LatexFileInfo } from '@/lib/api/latex'
 import { tr } from '@/lib/i18n'
 import type { CiteCandidate } from './citeCompletions'
 import type { ProjectContentIndex } from './editorSearch'
@@ -11,25 +11,42 @@ import { normalizeEnvMath } from './latexMathAndActions'
 
 export const setDiagnosticsEffect = StateEffect.define<LatexDiagnostic[]>()
 
+const SEVERITY_RANK: Record<LatexDiagnosticSeverity, number> = {
+  error: 3,
+  warning: 2,
+  badbox: 1,
+}
+
+export function diagSeverity(d: LatexDiagnostic): LatexDiagnosticSeverity {
+  return d.severity === 'warning' || d.severity === 'badbox' ? d.severity : 'error'
+}
+
 interface DiagnosticsState {
   items: LatexDiagnostic[]
   decos: DecorationSet
 }
 
 function buildDiagDecorations(items: LatexDiagnostic[], doc: EditorView['state']['doc']): DecorationSet {
-  const byLine = new Set<number>()
+  const byLine = new Map<number, LatexDiagnosticSeverity>()
   for (const d of items) {
     if (d.line == null) continue
-    byLine.add(Math.min(Math.max(1, d.line), doc.lines))
+    const ln = Math.min(Math.max(1, d.line), doc.lines)
+    const sev = diagSeverity(d)
+    const prev = byLine.get(ln)
+    if (!prev || SEVERITY_RANK[sev] > SEVERITY_RANK[prev]) {
+      byLine.set(ln, sev)
+    }
   }
-  const sorted = [...byLine].sort((a, b) => a - b)
+  const sorted = [...byLine.entries()].sort((a, b) => a[0] - b[0])
   const ranges: Range<Decoration>[] = []
-  for (const ln of sorted) {
+  for (const [ln, sev] of sorted) {
     const lineObj = doc.line(ln)
     if (lineObj.to > lineObj.from) {
-      ranges.push(Decoration.mark({ class: 'cm-latex-diag-line' }).range(lineObj.from, lineObj.to))
+      ranges.push(Decoration.mark({ class: `cm-latex-diag-line cm-latex-diag-line-${sev}` }).range(lineObj.from, lineObj.to))
     } else {
-      ranges.push(Decoration.line({ attributes: { class: 'cm-latex-diag-line-empty' } }).range(lineObj.from))
+      ranges.push(
+        Decoration.line({ attributes: { class: `cm-latex-diag-line-empty cm-latex-diag-line-empty-${sev}` } }).range(lineObj.from),
+      )
     }
   }
   return Decoration.set(ranges, true)
@@ -61,18 +78,27 @@ export function diagnosticsHoverExtension(
     const diagState = view.state.field(diagnosticsField, false)
     if (!diagState || !diagState.items.length) return null
     const lineObj = view.state.doc.lineAt(pos)
-    const hits = diagState.items.filter((d) => d.line === lineObj.number)
+    const hits = diagState.items
+      .filter((d) => d.line === lineObj.number)
+      .sort((a, b) => SEVERITY_RANK[diagSeverity(b)] - SEVERITY_RANK[diagSeverity(a)])
     if (!hits.length) return null
+    const topSev = diagSeverity(hits[0])
+    const sevLabel =
+      topSev === 'error'
+        ? tr('编译错误', 'Build Error')
+        : topSev === 'warning'
+          ? tr('编译警告', 'Build Warning')
+          : tr('版心溢出', 'Badbox')
     return {
       pos: lineObj.from,
       end: Math.max(lineObj.to, lineObj.from),
       above: true,
       create() {
         const dom = document.createElement('div')
-        dom.className = 'cm-latex-tooltip cm-latex-tooltip-diag'
+        dom.className = `cm-latex-tooltip cm-latex-tooltip-diag cm-latex-tooltip-diag-${topSev}`
         const title = document.createElement('div')
         title.className = 'cm-latex-tooltip-title'
-        title.textContent = tr(`编译诊断 · 第 ${lineObj.number} 行`, `Build Diagnostic · Line ${lineObj.number}`)
+        title.textContent = tr(`${sevLabel} · 第 ${lineObj.number} 行`, `${sevLabel} · Line ${lineObj.number}`)
         dom.appendChild(title)
         for (const h of hits.slice(0, 3)) {
           const p = document.createElement('p')
@@ -403,5 +429,130 @@ export function latexHoverTooltipExtension({
     }
 
     return null
+  })
+}
+
+export interface DefinitionTarget {
+  kind: 'label' | 'include' | 'cite'
+  file: string
+  line: number
+  key: string
+}
+
+function resolveIncludeFile(target: string, activePath: string | null, files: LatexFileInfo[], contentIndex: ProjectContentIndex): string | null {
+  const clean = target.trim().replace(/^\.\//, '')
+  if (!clean) return null
+  const all = new Set(files.map((f) => f.path))
+  const dir = activePath && activePath.includes('/') ? activePath.slice(0, activePath.lastIndexOf('/') + 1) : ''
+  const cands = [
+    clean,
+    clean.endsWith('.tex') ? clean : `${clean}.tex`,
+    dir ? `${dir}${clean}` : '',
+    dir ? (clean.endsWith('.tex') ? `${dir}${clean}` : `${dir}${clean}.tex`) : '',
+  ].filter(Boolean)
+  for (const c of cands) {
+    if (all.has(c) || contentIndex.getFileContent(c) !== undefined) return c
+  }
+  return null
+}
+
+function findBibEntryLocation(key: string, files: LatexFileInfo[], contentIndex: ProjectContentIndex): { file: string; line: number } | null {
+  const esc = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const entryRe = new RegExp(`^\\s*@[A-Za-z]+\\s*[{(]\\s*${esc}\\s*,`, 'i')
+  const bibFiles = files.filter((f) => /\.bib$/i.test(f.path)).map((f) => f.path)
+  for (const bf of bibFiles) {
+    const content = contentIndex.getFileContent(bf)
+    if (!content) continue
+    const lines = content.split('\n')
+    for (let i = 0; i < lines.length; i++) {
+      if (entryRe.test(lines[i])) return { file: bf, line: i + 1 }
+    }
+  }
+  return null
+}
+
+/** 解析光标/点击所在列是否位于可跳转定义目标（\ref/\label、\input/\include、\cite -> .bib）。 */
+export function resolveLatexDefinitionAtPos(
+  lineText: string,
+  col: number,
+  ctx: {
+    activePath: string | null
+    contentIndex: ProjectContentIndex
+    files: LatexFileInfo[]
+  },
+): DefinitionTarget | null {
+  // 1) \ref / \eqref / \autoref / \cref / \Cref / \vref / \Vref / \pageref / \nameref -> \label
+  const refRe = /\\(?:[CcVv]?ref|eqref|autoref|pageref|nameref)\*?\{([^}]*)\}/g
+  let m: RegExpExecArray | null
+  while ((m = refRe.exec(lineText)) !== null) {
+    const braceStart = m.index + m[0].indexOf('{') + 1
+    const braceEnd = braceStart + m[1].length
+    if (col >= braceStart && col <= braceEnd) {
+      const key = findCommaTokenAt(m[1], col - braceStart)
+      if (!key) return null
+      const hit = ctx.contentIndex.collectLabels().find((l) => l.name === key)
+      if (hit) return { kind: 'label', file: hit.file, line: hit.line, key }
+      return null
+    }
+  }
+
+  // 2) \input / \include / \subfile -> 目标 .tex 文件
+  const incRe = /\\(?:input|include|subfile)\{([^}]+)\}/g
+  while ((m = incRe.exec(lineText)) !== null) {
+    const braceStart = m.index + m[0].indexOf('{') + 1
+    const braceEnd = braceStart + m[1].length
+    if (col >= m.index && col <= braceEnd) {
+      const resolved = resolveIncludeFile(m[1], ctx.activePath, ctx.files, ctx.contentIndex)
+      if (resolved) return { kind: 'include', file: resolved, line: 1, key: m[1].trim() }
+      return null
+    }
+  }
+
+  // 3) \cite* -> .bib 条目行
+  const citeRe = /\\([a-zA-Z]*[cC]ite[a-zA-Z]*)\*?(?:\[[^\]]*\])*\{([^}]*)\}/g
+  while ((m = citeRe.exec(lineText)) !== null) {
+    const braceStart = m.index + m[0].indexOf('{') + 1
+    const braceEnd = braceStart + m[2].length
+    if (col >= braceStart && col <= braceEnd) {
+      const key = findCommaTokenAt(m[2], col - braceStart)
+      if (!key) return null
+      const loc = findBibEntryLocation(key, ctx.files, ctx.contentIndex)
+      if (loc) return { kind: 'cite', file: loc.file, line: loc.line, key }
+      return null
+    }
+  }
+
+  return null
+}
+
+/** Ctrl/Cmd+Click 跳转至 \label 定义行、\input 目标文件或 .bib 对应文献条目。 */
+export function latexGoToDefinitionExtension({
+  activeRef,
+  contentIndex,
+  filesRef,
+  onJumpRef,
+}: {
+  activeRef: MutableRefObject<string | null>
+  contentIndex: ProjectContentIndex
+  filesRef: MutableRefObject<LatexFileInfo[]>
+  onJumpRef: MutableRefObject<(file: string, line: number) => void>
+}) {
+  return EditorView.domEventHandlers({
+    mousedown(event, view) {
+      if (event.button !== 0 || (!event.ctrlKey && !event.metaKey)) return false
+      const pos = view.posAtCoords({ x: event.clientX, y: event.clientY })
+      if (pos == null) return false
+      const lineObj = view.state.doc.lineAt(pos)
+      const col = pos - lineObj.from
+      const target = resolveLatexDefinitionAtPos(lineObj.text, col, {
+        activePath: activeRef.current,
+        contentIndex,
+        files: filesRef.current,
+      })
+      if (!target) return false
+      event.preventDefault()
+      onJumpRef.current(target.file, target.line)
+      return true
+    },
   })
 }

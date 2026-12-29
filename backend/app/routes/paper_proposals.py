@@ -169,7 +169,7 @@ def _prepare_generate(pid: str, body: GenerateIn, request: Request, user) -> tup
             file=body.file,
             base_sha=body.base_sha,
             offset=body.offset,
-            original_text=body.original_text,
+            original_text="" if insert_mode else body.original_text,
             context_before=body.context_before,
             context_after=body.context_after,
             insert=insert_mode,
@@ -282,11 +282,15 @@ async def generate(pid: str, body: GenerateIn, request: Request, user: auth.Curr
         pp.append(project.dir, pid, final, by=who)
         raise HTTPException(422 if is_empty else 502, error_detail("empty" if is_empty else "ai", msg))
     flags = pp.analyze_changes(body.original_text, parsed["text"])
+    unknown_cites = pp.find_unknown_citations(project, parsed["text"])
+    if unknown_cites and "unknown_citations" not in flags:
+        flags.append("unknown_citations")
     prop = placeholder.model_copy(update={
         "suggested_text": parsed["text"],
         "rationale": parsed["rationale"],
         "model": result.model,
         "protection_flags": flags,
+        "unknown_citations": unknown_cites,
         "status": "pending",
         "updated_at": time.time(),
     })
@@ -348,11 +352,15 @@ async def generate_stream(pid: str, body: GenerateIn, request: Request, user: au
                 yield _sse_event("error", err_payload)
                 return
             flags = pp.analyze_changes(body.original_text, parsed["text"])
+            unknown_cites = pp.find_unknown_citations(project, parsed["text"])
+            if unknown_cites and "unknown_citations" not in flags:
+                flags.append("unknown_citations")
             prop = placeholder.model_copy(update={
                 "suggested_text": parsed["text"],
                 "rationale": parsed["rationale"],
                 "model": model_name,
                 "protection_flags": flags,
+                "unknown_citations": unknown_cites,
                 "status": "pending",
                 "updated_at": time.time(),
             })
@@ -570,8 +578,9 @@ async def verify_fix(pid: str, proposal_id: str, request: Request, user: auth.Cu
         raise kind_error("validation", "只有 LaTeX 工程有编译验证（Word 无编译环节）")
     if prop.status != "applied":
         raise kind_error("conflict", f"仅已采纳（applied）的提案可验证修复，当前状态 {prop.status}")
-    from app.domain import latex_build
+    from app.domain import latex_build, latex_collab
 
+    await latex_collab.flush_project_rooms(pid)
     if prop.error_context is not None:
         before = [prop.error_context.model_dump()]
     else:

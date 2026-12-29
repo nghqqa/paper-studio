@@ -21,9 +21,9 @@ UNIT = "E1-ai-client"
 
 
 @router.get("/api/ai/status", dependencies=[Depends(auth.require_login)])
-async def ai_status(request: Request, probe: bool = False):
+async def ai_status(request: Request, probe: bool = False, user: CurrentUser = None):
     ai: AiClient = request.app.state.ai
-    _, source = user_ai.resolve_provider(None)
+    _, source = user_ai.resolve_provider(user)
     effective_key_present = bool(ai.key_present or source != "none")
     out = {
         "provider": ai.provider.name if ai.key_present else (source if source != "none" else ai.provider.name),
@@ -40,7 +40,7 @@ async def ai_status(request: Request, probe: bool = False):
     if not effective_key_present:
         out.update(reachable=False, error="未配置 AI_KEY")
         return out
-    probe_client = ai if ai.key_present else user_ai.resolve_ai_client(None)[0]
+    probe_client = ai if ai.key_present else user_ai.resolve_ai_client(user)[0]
     probe_models = dict(MODELS) if ai.key_present else dict(probe_client.model_map)
     out["models"] = probe_models
     try:

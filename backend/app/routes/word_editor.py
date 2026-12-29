@@ -138,6 +138,7 @@ async def upload_version(pid: str, request: Request, user: auth.CurrentUser,
 class RenumberIn(BaseModel):
     style: str = "gb-t-7714-2015"
     expected_sha: str = ""
+    prune_uncited: bool = False
 
 
 @router.post("/api/projects/{pid}/word/renumber-citations",
@@ -159,7 +160,7 @@ async def renumber_citations(pid: str, request: Request, user: auth.CurrentUser,
         raise ProjectError(f"暂不支持引用样式：{body.style}（当前支持：{'、'.join(CITATION_STYLES)}）", 422)
     from app.domain import library, word_citations
 
-    transform = word_citations.build_transform(p.dir, body.style)
+    transform = word_citations.build_transform(p.dir, body.style, prune_uncited=body.prune_uncited)
     result = await asyncio.to_thread(word.renumber_citations, p.dir,
                                      expected_sha=body.expected_sha, transform_fn=transform)
 

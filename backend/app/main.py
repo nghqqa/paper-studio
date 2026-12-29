@@ -179,6 +179,7 @@ app.mount(
 )
 
 _API_BODY_MAX = 8 * 1024 * 1024
+_FIGURE_BODY_MAX = 20 * 1024 * 1024
 
 
 @app.middleware("http")
@@ -187,27 +188,28 @@ async def _api_body_limit(request: Request, call_next):
         return await call_next(request)
     if request.headers.get("content-type", "").startswith("multipart/form-data"):
         return await call_next(request)
+    limit = _FIGURE_BODY_MAX if request.url.path.startswith("/api/project-figures/") else _API_BODY_MAX
     cl = request.headers.get("content-length")
     if cl is not None:
         try:
-            if int(cl) > _API_BODY_MAX:
-                return _body_too_large()
+            if int(cl) > limit:
+                return _body_too_large(limit)
         except ValueError:
             pass
         return await call_next(request)
     body = bytearray()
     async for chunk in request.stream():
         body += chunk
-        if len(body) > _API_BODY_MAX:
-            return _body_too_large()
+        if len(body) > limit:
+            return _body_too_large(limit)
     request._body = bytes(body)
     return await call_next(request)
 
 
-def _body_too_large() -> JSONResponse:
+def _body_too_large(limit: int = _API_BODY_MAX) -> JSONResponse:
     return JSONResponse(
         status_code=413,
-        content={"detail": error_detail("file", f"请求体过大（上限 {_API_BODY_MAX // 1024 // 1024} MB）")},
+        content={"detail": error_detail("file", f"请求体过大（上限 {limit // 1024 // 1024} MB）")},
     )
 
 

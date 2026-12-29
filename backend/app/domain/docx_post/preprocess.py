@@ -100,6 +100,51 @@ _ZIHAO_TO_HALF_PT = {
 }
 
 
+_PROTECT_VERB_RE = re.compile(
+    r"\\begin\{(verbatim\*?|lstlisting|minted|Verbatim)\}[\s\S]*?\\end\{\1\}"
+)
+
+
+def _mask_comments_and_verbatim(text: str) -> tuple[str, list[str]]:
+    """临时屏蔽 verbatim/lstlisting 环境与非转义 % 注释，防止预处理误激活被注释掉的排版命令。"""
+    saved: list[str] = []
+
+    def _stash(raw: str) -> str:
+        tok = f"__PS_MASK_{len(saved)}__"
+        saved.append(raw)
+        return tok
+
+    masked = _PROTECT_VERB_RE.sub(lambda m: _stash(m.group(0)), text)
+    out_lines: list[str] = []
+    for line in masked.splitlines(keepends=True):
+        bs = 0
+        c_idx: int | None = None
+        for idx, ch in enumerate(line):
+            if ch == "\\":
+                bs += 1
+            elif ch == "%":
+                if bs % 2 == 0:
+                    c_idx = idx
+                    break
+                bs = 0
+            else:
+                bs = 0
+        if c_idx is not None:
+            eol = "\r\n" if line.endswith("\r\n") else ("\n" if line.endswith("\n") else "")
+            comment_body = line[c_idx : len(line) - len(eol)] if eol else line[c_idx:]
+            out_lines.append(line[:c_idx] + _stash(comment_body) + eol)
+        else:
+            out_lines.append(line)
+    return "".join(out_lines), saved
+
+
+def _unmask_comments_and_verbatim(text: str, saved: list[str]) -> str:
+    out = text
+    for idx in range(len(saved) - 1, -1, -1):
+        out = out.replace(f"__PS_MASK_{idx}__", saved[idx])
+    return out
+
+
 def preprocess_tex_for_pandoc(
     src_dir: str,
     split_multiline: bool = False,
@@ -128,7 +173,7 @@ def preprocess_tex_for_pandoc(
             except OSError:
                 continue
 
-            new_text = text
+            new_text, masked_blocks = _mask_comments_and_verbatim(text)
             if preserve_layout_markers:
                 new_text = _CMIDRULE_RE.sub("", new_text)
                 empty_macros = set(_EMPTY_NEWCMD_RE.findall(new_text))
@@ -220,6 +265,7 @@ def preprocess_tex_for_pandoc(
                 return f"{head}{inner}\\label{{__auto_eq_{counter}__}}{tail}"
 
             new_text = _EQ_BLOCK_RE.sub(_repl, new_text)
+            new_text = _unmask_comments_and_verbatim(new_text, masked_blocks)
             if new_text != text:
                 with open(path, "w", encoding="utf-8", newline="\n") as f:
                     f.write(new_text)

@@ -13,7 +13,7 @@ import time
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app import auth, config
 from app.auth import CurrentUser, forbidden, my_role, role_at_least
@@ -56,6 +56,13 @@ class CommentIn(BaseModel):
 class CommentPatch(BaseModel):
     body: str | None = Field(default=None, max_length=4000)
     anchor: AnchorIn | None = None
+
+    @field_validator("body")
+    @classmethod
+    def _body_non_empty(cls, v: str | None) -> str | None:
+        if v is not None and not v.strip():
+            raise ValueError("批注正文不能为空")
+        return v
 
 
 class ReplyIn(BaseModel):
@@ -102,6 +109,10 @@ def _validate_latex_anchor(request: Request, pid: str, anchor: AnchorIn) -> None
             409,
             {"kind": "stale", "message": "文件已在批注创建后被修改（版本不一致）。请刷新文件后重新定位创建。"},
         )
+    if not (anchor.quote or "").strip():
+        src_lines = text.splitlines()
+        if 1 <= lo <= len(src_lines):
+            anchor.quote = src_lines[lo - 1].strip()[:200]
 
 
 def _load(request: Request, pid: str) -> tuple[str, list[Comment]]:
@@ -150,7 +161,14 @@ def emit_mentions_for(pid: str, user, data: dict) -> None:
     events.emit("comment.mention", pid=pid, actor=events.actor_of(user), data=data)
 
 
-async def emit_mentions(pid: str, user, c: Comment, body_mentions: list[str], reply_id: str | None = None) -> list[str]:
+async def emit_mentions(
+    pid: str,
+    user,
+    c: Comment,
+    body_mentions: list[str],
+    reply_id: str | None = None,
+    snippet: str = "",
+) -> list[str]:
     ids = await mentioned_user_ids(pid, body_mentions)
     if ids:
         # cid 是 notify 契约键（notify docstring comment.mention {cid,...}）；comment_id 保留做台账/调试可读
@@ -165,20 +183,57 @@ async def emit_mentions(pid: str, user, c: Comment, body_mentions: list[str], re
                 "user_ids": ids,
                 "block_id": c.anchor.block_id,
                 "file": c.anchor.file,
+                "snippet": (snippet or c.body or "")[:120],
             },
         )
     return ids
+
+
+def _reanchor_latex_line(lines: list[str], quote: str, orig_line: int) -> int | None:
+    """在更新后的 LaTeX 源码中按 quote 寻找最靠近原行号的新行号（1-based）；未命中返回 None。"""
+    q = quote.strip()
+    if not q:
+        return None
+    exact = [i for i, ln in enumerate(lines, 1) if ln.strip() == q]
+    cands = exact or [i for i, ln in enumerate(lines, 1) if q in ln]
+    if not cands:
+        return None
+    return min(cands, key=lambda ln: (abs(ln - orig_line), ln))
 
 
 def load_reanchored(store, pid: str) -> list[Comment]:
     project = store.get(pid)
     comments = store_mod.load(project.dir)
     if project.settings.get("source_format") == "latex":
+        sha_cache: dict[str, str | None] = {}
+        lines_cache: dict[str, list[str] | None] = {}
         for c in comments:
             a = c.anchor
             if a.sha is not None and a.file:
-                cur = latex_build.source_file_sha(project, a.file)
-                a.stale = cur != a.sha
+                if a.file not in sha_cache:
+                    sha_cache[a.file] = latex_build.source_file_sha(project, a.file)
+                cur = sha_cache[a.file]
+                if cur == a.sha:
+                    a.stale = False
+                else:
+                    if a.file not in lines_cache:
+                        try:
+                            lines_cache[a.file] = latex_build.read_source_file(project, a.file).splitlines()
+                        except Exception:  # noqa: BLE001
+                            lines_cache[a.file] = None
+                    src_lines = lines_cache[a.file]
+                    orig_line = a.line_start or a.line or 1
+                    new_line = _reanchor_latex_line(src_lines, a.quote, orig_line) if src_lines is not None else None
+                    if new_line is not None:
+                        delta = new_line - orig_line
+                        a.line = new_line
+                        if a.line_start is not None:
+                            a.line_start = new_line
+                        if a.line_end is not None:
+                            a.line_end = max(new_line, a.line_end + delta)
+                        a.stale = False
+                    else:
+                        a.stale = True
     return comments
 
 
@@ -191,7 +246,7 @@ async def list_comments(
     source: Literal["human", "ai", "client"] | None = None,
     mention: str | None = None,
 ):
-    comments = load_reanchored(request.app.state.store, pid)
+    comments = await asyncio.to_thread(load_reanchored, request.app.state.store, pid)
     return [
         c.to_dict() for c in store_mod.select(comments, author=author, status=status, source=source, mention=mention)
     ]
@@ -213,7 +268,7 @@ async def create_comment(pid: str, body: CommentIn, request: Request, user: Curr
 
     async with store_mod.ledger_lock(d):
         c = await asyncio.to_thread(_write)
-    mentioned = await emit_mentions(pid, user, c, c.mentions)
+    mentioned = await emit_mentions(pid, user, c, c.mentions, snippet=body.body)
     events.emit(
         "comment.created",
         pid=pid,
@@ -243,7 +298,7 @@ async def update_comment(pid: str, cid: str, body: CommentPatch, request: Reques
                 return item
 
         c = await asyncio.to_thread(_write)
-    await emit_mentions(pid, user, c, [m for m in c.mentions if m not in before])
+    await emit_mentions(pid, user, c, [m for m in c.mentions if m not in before], snippet=body.body)
     return c.to_dict()
 
 
@@ -280,12 +335,19 @@ async def reply_comment(pid: str, cid: str, body: ReplyIn, request: Request, use
     async with store_mod.ledger_lock(d):
         c = await asyncio.to_thread(_write)
     r = c.replies[-1]
-    mentioned = await emit_mentions(pid, user, c, r.mentions, reply_id=r.id)
+    mentioned = await emit_mentions(pid, user, c, r.mentions, reply_id=r.id, snippet=body.body)
     events.emit(
         "comment.created",
         pid=pid,
         actor=events.actor_of(user),
-        data={"cid": c.id, "reply_id": r.id, "is_reply": True, "snippet": body.body[:120], "mentioned_ids": mentioned},
+        data={
+            "cid": c.id,
+            "reply_id": r.id,
+            "is_reply": True,
+            "parent_author_id": c.author.id,
+            "snippet": body.body[:120],
+            "mentioned_ids": mentioned,
+        },
     )
     return c.to_dict()
 
@@ -337,23 +399,22 @@ async def promote_comment_to_issue(pid: str, cid: str, request: Request, user: C
     if project.settings.get("source_format") != "latex":
         raise HTTPException(400, error_detail("project", "仅 LaTeX 工程支持将批注转为编译 Issue"))
     d = project.dir
-    async with store_mod.ledger_lock(d):
-        comments = store_mod.load(d)
-        c = _get(comments, cid)
-        if c.linked_issue_id:
-            return {"comment": c.to_dict(), "issue_id": c.linked_issue_id, "already_linked": True}
-        msg = f"[{c.author.name}] {c.body}".strip()[:400]
-        line = c.anchor.line_start or c.anchor.line
+    def _promote_issue() -> dict:
         with store_mod.file_lock(d):
             comments = store_mod.load(d)
             c = _get(comments, cid)
             if c.linked_issue_id:
                 return {"comment": c.to_dict(), "issue_id": c.linked_issue_id, "already_linked": True}
+            msg = f"[{c.author.name}] {c.body}".strip()[:400]
+            line = c.anchor.line_start or c.anchor.line
             issue = latex_issues.add_issue(project, msg, file=c.anchor.file, line=line)
             c.linked_issue_id = issue["id"]
             c.updated_at = time.time()
             store_mod.save(d, comments)
-    return {"comment": c.to_dict(), "issue": issue, "issue_id": issue["id"], "already_linked": False}
+            return {"comment": c.to_dict(), "issue": issue, "issue_id": issue["id"], "already_linked": False}
+
+    async with store_mod.ledger_lock(d):
+        return await asyncio.to_thread(_promote_issue)
 
 
 @router.post("/comments/{cid}/promote-to-rebuttal")
@@ -363,25 +424,22 @@ async def promote_comment_to_rebuttal(pid: str, cid: str, request: Request, user
     if project.settings.get("document_type") != "paper":
         raise HTTPException(400, error_detail("project", "审稿回复信仅支持论文（paper）项目"))
     d = project.dir
-    async with store_mod.ledger_lock(d):
-        comments = store_mod.load(d)
-        c = _get(comments, cid)
-        if c.linked_rebuttal_id:
-            return {"comment": c.to_dict(), "item_id": c.linked_rebuttal_id, "already_linked": True}
-        line = c.anchor.line_start or c.anchor.line
-        loc = None
-        if c.anchor.file:
-            loc = {"file": c.anchor.file}
-            if isinstance(line, int) and 0 < line <= 10**6:
-                loc["line"] = line
-        elif c.anchor.block_id.startswith("pdf:page-") and isinstance(c.anchor.line, int) and c.anchor.line > 0:
-            loc = {"label": f"PDF 第 {c.anchor.line} 页"}
-        reviewer = f"外部导师·{c.author.name}" if c.source == "client" else (c.author.name or "审阅批注")
+
+    def _promote_rebuttal() -> dict:
         with store_mod.file_lock(d):
             comments = store_mod.load(d)
             c = _get(comments, cid)
             if c.linked_rebuttal_id:
                 return {"comment": c.to_dict(), "item_id": c.linked_rebuttal_id, "already_linked": True}
+            line = c.anchor.line_start or c.anchor.line
+            loc = None
+            if c.anchor.file:
+                loc = {"file": c.anchor.file}
+                if isinstance(line, int) and 0 < line <= 10**6:
+                    loc["line"] = line
+            elif c.anchor.block_id.startswith("pdf:page-") and isinstance(c.anchor.line, int) and c.anchor.line > 0:
+                loc = {"label": f"PDF 第 {c.anchor.line} 页"}
+            reviewer = f"外部导师·{c.author.name}" if c.source == "client" else (c.author.name or "审阅批注")
             try:
                 item = rebuttal_mod.append_single_item(
                     d,
@@ -396,4 +454,7 @@ async def promote_comment_to_rebuttal(pid: str, cid: str, request: Request, user
             c.linked_rebuttal_id = item["id"]
             c.updated_at = time.time()
             store_mod.save(d, comments)
-    return {"comment": c.to_dict(), "item": item, "item_id": item["id"], "already_linked": False}
+            return {"comment": c.to_dict(), "item": item, "item_id": item["id"], "already_linked": False}
+
+    async with store_mod.ledger_lock(d):
+        return await asyncio.to_thread(_promote_rebuttal)

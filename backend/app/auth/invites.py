@@ -12,7 +12,7 @@ import uuid
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
@@ -29,6 +29,14 @@ router = APIRouter(prefix="/api/projects/{pid}")
 class InviteIn(BaseModel):
     email: str
     role: str
+
+    @field_validator("email")
+    @classmethod
+    def _email_ok(cls, v: str) -> str:
+        s = (v or "").strip()
+        if not s or "@" not in s or not s.split("@", 1)[0] or not s.split("@", 1)[1]:
+            raise ValueError("邮箱格式不合法")
+        return s
 
 
 class InviteRoleIn(BaseModel):

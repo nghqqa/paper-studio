@@ -14,13 +14,31 @@
 .latex-workspace .cm-line { line-height: 1.8; }
 
 /* 行内编译诊断高亮 + 悬停工具提示（仅消费当前作用域 CSS 变量，无硬编码色值） */
-.latex-workspace .cm-latex-diag-line {
+.latex-workspace .cm-latex-diag-line,
+.latex-workspace .cm-latex-diag-line-error {
   text-decoration: underline wavy var(--danger-dot);
   text-underline-offset: 3px;
   background: var(--danger-bg);
 }
-.latex-workspace .cm-latex-diag-line-empty {
+.latex-workspace .cm-latex-diag-line-warning {
+  text-decoration: underline wavy var(--warn-dot);
+  text-underline-offset: 3px;
+  background: var(--warn-bg);
+}
+.latex-workspace .cm-latex-diag-line-badbox {
+  text-decoration: underline dotted var(--info-dot);
+  text-underline-offset: 3px;
+  background: var(--info-bg);
+}
+.latex-workspace .cm-latex-diag-line-empty,
+.latex-workspace .cm-latex-diag-line-empty-error {
   background: var(--danger-bg);
+}
+.latex-workspace .cm-latex-diag-line-empty-warning {
+  background: var(--warn-bg);
+}
+.latex-workspace .cm-latex-diag-line-empty-badbox {
+  background: var(--info-bg);
 }
 .cm-latex-tooltip {
   max-width: 340px;
@@ -33,8 +51,15 @@
   font-size: 12px;
   line-height: 1.45;
 }
-.cm-latex-tooltip-diag {
+.cm-latex-tooltip-diag,
+.cm-latex-tooltip-diag-error {
   border-color: var(--danger-dot);
+}
+.cm-latex-tooltip-diag-warning {
+  border-color: var(--warn-dot);
+}
+.cm-latex-tooltip-diag-badbox {
+  border-color: var(--info-dot);
 }
 .cm-latex-tooltip-title {
   font-weight: 600;

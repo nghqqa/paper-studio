@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button'
 import { latexApi, type LatexDiagnostic, type LatexIssue } from '@/lib/api/latex'
 import { tr as translate, useI18n } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
+import { diagSeverity } from './latexHoverAndDiagnostics'
 
 /**
  * 工程侧栏「Issues」页签（CoCraft 式）：
@@ -215,36 +216,51 @@ export function LatexIssues({ pid, activeFile, diagList, onJump, aiReview, propo
           <>
             {filter !== 'resolved' && diagList.length > 0 && (
               <section className="mb-3" data-testid="latex-issues-diag">
-                <div className="mb-1 px-0.5 text-2xs font-medium text-fg-muted">{tr(`编译错误（${diagList.length}）`, `Build Errors (${diagList.length})`)}</div>
+                <div className="mb-1 px-0.5 text-2xs font-medium text-fg-muted">
+                  {diagList.some((d) => diagSeverity(d) === 'error')
+                    ? tr(`编译诊断（${diagList.length}）`, `Build Diagnostics (${diagList.length})`)
+                    : tr(`编译提示与警告（${diagList.length}）`, `Build Warnings & Notices (${diagList.length})`)}
+                </div>
                 <ul className="space-y-0.5">
-                  {diagList.map((d, i) => (
-                    <li key={`d${i}`} className="group/diag relative">
-                      <button
-                        type="button"
-                        className="w-full rounded-md px-1.5 py-1 text-left leading-4 text-danger transition-colors hover:bg-danger/10"
-                        title={tr(`${d.file}:${d.line ?? '?'} — ${d.message}（点击跳转）`, `${d.file}:${d.line ?? '?'} — ${d.message} (click to jump)`)}
-                        onClick={() => onJump(d.file.replace(/^\.\//, ''), d.line)}
-                        data-testid={`latex-issue-diag-${i}`}
-                      >
-                        <span className="block truncate font-mono text-2xs opacity-80">
-                          {d.file.replace(/^\.\//, '')}{d.line != null ? `:${d.line}` : ''}
-                        </span>
-                        <span className="block break-words">{d.message}</span>
-                      </button>
-                      {proposeFix && (
+                  {diagList.map((d, i) => {
+                    const sev = diagSeverity(d)
+                    const toneCls =
+                      sev === 'error'
+                        ? 'text-danger hover:bg-danger/10'
+                        : sev === 'warning'
+                          ? 'text-warn-fg hover:bg-warn-bg'
+                          : 'text-info-fg hover:bg-info-bg'
+                    const sevBadge =
+                      sev === 'error' ? tr('错误', 'ERR') : sev === 'warning' ? tr('警告', 'WARN') : tr('溢出', 'BOX')
+                    return (
+                      <li key={`d${i}`} className="group/diag relative" data-severity={sev}>
                         <button
                           type="button"
-                          className="absolute right-1 top-1 rounded p-0.5 text-fg-muted opacity-0 transition-opacity hover:bg-hover hover:text-primary group-hover/diag:opacity-100"
-                          title={tr('让 AI 生成修复提案（仅外发该错误行±上下文与错误信息）', 'Ask AI for a fix proposal (sends only error context & message)')}
-                          aria-label={tr('生成修复提案', 'Generate fix proposal')}
-                          onClick={(e) => { e.stopPropagation(); proposeFix(d) }}
-                          data-testid={`latex-issue-proposefix-${i}`}
+                          className={cn('w-full rounded-md px-1.5 py-1 text-left leading-4 transition-colors', toneCls)}
+                          title={tr(`${d.file}:${d.line ?? '?'} — ${d.message}（点击跳转）`, `${d.file}:${d.line ?? '?'} — ${d.message} (click to jump)`)}
+                          onClick={() => onJump(d.file.replace(/^\.\//, ''), d.line)}
+                          data-testid={`latex-issue-diag-${i}`}
                         >
-                          <Sparkles aria-hidden className="size-3" />
+                          <span className="block truncate font-mono text-2xs opacity-80">
+                            [{sevBadge}] {d.file.replace(/^\.\//, '')}{d.line != null ? `:${d.line}` : ''}
+                          </span>
+                          <span className="block break-words">{d.message}</span>
                         </button>
-                      )}
-                    </li>
-                  ))}
+                        {proposeFix && (
+                          <button
+                            type="button"
+                            className="absolute right-1 top-1 rounded p-0.5 text-fg-muted opacity-0 transition-opacity hover:bg-hover hover:text-primary group-hover/diag:opacity-100"
+                            title={tr('让 AI 生成修复提案（仅外发该错误行±上下文与错误信息）', 'Ask AI for a fix proposal (sends only error context & message)')}
+                            aria-label={tr('生成修复提案', 'Generate fix proposal')}
+                            onClick={(e) => { e.stopPropagation(); proposeFix(d) }}
+                            data-testid={`latex-issue-proposefix-${i}`}
+                          >
+                            <Sparkles aria-hidden className="size-3" />
+                          </button>
+                        )}
+                      </li>
+                    )
+                  })}
                 </ul>
               </section>
             )}

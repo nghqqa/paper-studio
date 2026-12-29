@@ -112,6 +112,17 @@ def format_western_person(name: str) -> str:
     return f"{_surname_display(p['family'])} {initials}".strip()
 
 
+def _format_cn_or_mixed_person(name: str) -> str:
+    cleaned, literal = _strip_protective_braces(name)
+    if not cleaned:
+        return ""
+    if count_cjk(cleaned) > 0:
+        if literal:
+            return cleaned
+        return re.sub(r"([\u4e00-\u9fff])\s*,\s*([\u4e00-\u9fff])", r"\1\2", cleaned)
+    return format_western_person(name)
+
+
 def format_authors_gbt(authors: list[str]) -> str:
     """作者列表 → GB/T 7714 作者段（≤3 人全列；>3 人前 3 + 「等」/「et al」按主语言）。"""
     names = [a.strip() for a in authors if a and a.strip()]
@@ -119,7 +130,8 @@ def format_authors_gbt(authors: list[str]) -> str:
         return ""
     cn = authors_mostly_cjk(names)
     if cn:
-        shown = names[:MAX_AUTHORS_SHOWN]
+        shown = [_format_cn_or_mixed_person(n) for n in names[:MAX_AUTHORS_SHOWN]]
+        shown = [s for s in shown if s]
         text = ", ".join(shown)
         return f"{text}, 等" if len(names) > MAX_AUTHORS_SHOWN else text
     shown = [format_western_person(n) for n in names[:MAX_AUTHORS_SHOWN]]
@@ -149,6 +161,8 @@ def _volume_part(entry: LibraryEntry) -> str:
     num = (entry.number or "").strip()
     if vol and num:
         return f"{vol}({num})"
+    if num:
+        return f"({num})"
     return vol
 
 
@@ -195,8 +209,9 @@ def _source_tail(entry: LibraryEntry, marker: str) -> str:
 
 
 def _clean_title(title: str) -> str:
-    t = (title or "").strip()
-    t = t.strip("{}").strip()
+    from app.domain.library import _strip_outer_braces
+
+    t = _strip_outer_braces(title or "")
     # 题名内部不必句点结尾（导入来源常带尾点）
     return t.rstrip(".").strip()
 

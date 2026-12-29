@@ -43,7 +43,87 @@ _REF_CMD_RE = re.compile(r"\\(?:ref|eqref|pageref|autoref|cref|Cref|vref|Vref)\*
 _AUTHOR_RE = re.compile(r"\\author\s*\{([^}]*)\}")
 _THANKS_RE = re.compile(r"\\thanks\s*\{")
 _AFFIL_RE = re.compile(r"\\affil(?:iation)?\s*[\[{]")
-_ACK_RE = re.compile(r"(?i)acknowledg")
+_ACK_RE = re.compile(
+    r"(?i)(?:\\(?:sub)*section\*?|\\paragraph\*?|\\chapter\*?)\s*(?:\[[^\]]*\])?\s*\{[^}]*"
+    r"(?:acknowledg(?:e)?ments?|致\s*谢|鸣\s*谢)[^}]*\}"
+    r"|\\begin\{(?:acknowledg(?:e)?ments?|acks?)\}"
+)
+_BLIND_CMD_RE = re.compile(
+    r"\\(author|thanks|affiliation|affil|institute|icmlauthor|IEEEauthorblockA|email|orcid)\b"
+)
+_HYPERSUP_RE = re.compile(r"\\hypersetup\b")
+_PDFINFO_RE = re.compile(r"\\pdfinfo\b")
+_CODE_REPO_URL_RE = re.compile(
+    r"(?i)(?:https?://)?(?:www\.)?(github|gitlab)\.com/([A-Za-z0-9_.-]+)(?:/([A-Za-z0-9_.-]+))?"
+)
+_BEGIN_COMMENT_ENV_RE = re.compile(r"\\begin\{comment\}")
+_END_COMMENT_ENV_RE = re.compile(r"\\end\{comment\}")
+_ANON_PLACEHOLDER_RE = re.compile(
+    r"(?i)^[\s,;:.#()\[\]0-9/\\\-~*]*"
+    r"(?:anonymous(?:\s+(?:author|authors|submission|reviewer|reviewers|paper|institution|affiliation|university|email|user))?"
+    r"|blind(?:\s+review)?|double[\s-]*blind|paper\s*id|submission\s*id|author\(s\)"
+    r"|匿名(?:作者|单位|投稿|评审)?|审稿编号)"
+    r"(?:[\s,;:.#()\[\]0-9/\\\-~*]+"
+    r"(?:anonymous(?:\s+(?:author|authors|submission|reviewer|reviewers|paper|institution|affiliation|university|email|user))?"
+    r"|blind(?:\s+review)?|double[\s-]*blind|paper\s*id|submission\s*id|author\(s\)"
+    r"|匿名(?:作者|单位|投稿|评审)?|审稿编号))*"
+    r"[\s,;:.#()\[\]0-9/\\\-~*]*$"
+)
+
+
+def _extract_balanced_braces(text: str, pos: int) -> tuple[str, int] | None:
+    """从 pos 起跳过空白及可选 [...]，提取首个配平 {...} 的内部内容与结束下标。"""
+    n = len(text)
+    i = pos
+    while i < n and text[i].isspace():
+        i += 1
+    while i < n and text[i] == "[":
+        b_depth = 0
+        while i < n:
+            if text[i] == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if text[i] == "[":
+                b_depth += 1
+            elif text[i] == "]":
+                b_depth -= 1
+                if b_depth == 0:
+                    i += 1
+                    break
+            i += 1
+        while i < n and text[i].isspace():
+            i += 1
+    if i >= n or text[i] != "{":
+        return None
+    depth = 0
+    start = i + 1
+    while i < n:
+        ch = text[i]
+        if ch == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start:i], i + 1
+        i += 1
+    return text[start:], n
+
+
+def _is_anonymous_placeholder(raw: str) -> bool:
+    """判断作者/单位字段内容是否为空或常见匿名占位（如 Anonymous Author(s) / 匿名作者）。"""
+    s = re.sub(
+        r"\\(?:textbf|textit|emph|text|textrm|mathrm|scshape|Large|large|small|normalsize|centering|and|thanks|affil|inst|orcidlink)\b\*?",
+        " ",
+        raw or "",
+    )
+    s = re.sub(r"\\\\|[{}~]", " ", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    if not s:
+        return True
+    return bool(_ANON_PLACEHOLDER_RE.fullmatch(s))
 
 _SRC_GENERAL_RESIDUE = "通用投稿规范（模板未明示）：定稿源码不应残留 TODO/FIXME/\\hl/?? 等待办与未解析标记"
 _SRC_GENERAL_REFS = "通用投稿规范（模板未明示）：\\cite/\\ref 键应在工程源码（\\label/\\bibitem/bib 条目）中有定义——单行扫描，跨行键列表不在覆盖范围"
@@ -58,10 +138,13 @@ _LATEX_GENERAL_RULE_IDS = (
     "latex-acronym-consistency",
     "latex-glossary-consistency",
 )
-_LATEX_BLIND_RULE_IDS = ("blind-author-block", "blind-author-terms", "blind-funding-terms")
+_LATEX_BLIND_RULE_IDS = ("blind-author-block", "blind-author-terms", "blind-funding-terms", "blind-pdf-metadata")
 _SUBMISSION_READINESS_RULE_IDS = (
     "sub-pdf-pages",
+    "sub-venue-requirements",
     "sub-bbl-ready",
+    "sub-build-log-health",
+    "sub-citation-verify",
     "sub-unused-figures",
     "sub-figure-table-crossref",
     "sub-ethics-statements",
@@ -71,6 +154,96 @@ _SUBMISSION_READINESS_RULE_IDS = (
     "sub-acronym-consistency",
     "sub-glossary-consistency",
 )
+
+VENUE_PRESETS: dict[str, dict] = {
+    "neurips": {
+        "label": "NeurIPS（9 页正文）",
+        "max_main_pages": 9,
+        "abstract_en_min": 80,
+        "abstract_en_max": 350,
+        "aliases": ("neurips", "nips"),
+        "required_sections": [
+            ("Limitations / Broader Impact", r"(?i)\b(?:limitations?|broader\s+impact|societal\s+impact)\b"),
+            ("NeurIPS Paper Checklist", r"(?i)neurips\s+paper\s+checklist|\\section\*?\{[^}]*checklist[^}]*\}"),
+        ],
+    },
+    "iclr": {
+        "label": "ICLR（10 页正文）",
+        "max_main_pages": 10,
+        "abstract_en_min": 80,
+        "abstract_en_max": 350,
+        "aliases": ("iclr",),
+        "required_sections": [
+            ("Ethics / Reproducibility Statement", r"(?i)\b(?:ethic(?:s|al)\s+statement|reproducibility\s+statement)\b"),
+        ],
+    },
+    "cvpr": {
+        "label": "CVPR（8 页正文）",
+        "max_main_pages": 8,
+        "abstract_en_min": 80,
+        "abstract_en_max": 350,
+        "aliases": ("cvpr", "iccv", "eccv"),
+        "required_sections": [],
+    },
+    "acl_short": {
+        "label": "ACL 短文（4 页正文）",
+        "max_main_pages": 4,
+        "abstract_en_min": 60,
+        "abstract_en_max": 250,
+        "aliases": ("acl_short", "acl short", "emnlp short", "naacl short"),
+        "required_sections": [
+            ("Limitations", r"(?i)\blimitations?\b"),
+        ],
+    },
+    "acl_long": {
+        "label": "ACL 长文（8 页正文）",
+        "max_main_pages": 8,
+        "abstract_en_min": 80,
+        "abstract_en_max": 300,
+        "aliases": ("acl_long", "acl long", "acl", "emnlp", "naacl"),
+        "required_sections": [
+            ("Limitations", r"(?i)\blimitations?\b"),
+        ],
+    },
+    "ieee_conf": {
+        "label": "IEEE 会议（6 页正文）",
+        "max_main_pages": 6,
+        "abstract_en_min": 80,
+        "abstract_en_max": 250,
+        "aliases": ("ieee_conf", "ieee conf", "icassp", "icme", "infocom", "globecom"),
+        "required_sections": [],
+    },
+    "ieee_trans": {
+        "label": "IEEE 期刊（12 页正文）",
+        "max_main_pages": 12,
+        "abstract_en_min": 100,
+        "abstract_en_max": 300,
+        "aliases": ("ieee_trans", "ieee trans", "tpami", "tkde", "tip", "tnnls", "ieee"),
+        "required_sections": [],
+    },
+    "jcip": {
+        "label": "中文信息学报 JCIP（10 页正文）",
+        "max_main_pages": 10,
+        "abstract_cn_min": 150,
+        "abstract_cn_max": 450,
+        "abstract_en_min": 100,
+        "abstract_en_max": 350,
+        "aliases": ("jcip", "中文信息学报"),
+        "required_sections": [
+            ("中文摘要与关键词", r"关键词|关\s*键\s*词|\\zhkeywords|\\keywords"),
+        ],
+    },
+}
+
+_PDF_REF_HEADING_RE = re.compile(
+    r"(?im)^\s*(?:\d+\.?\s*)?(?:references|bibliography|参考文献)\s*$"
+)
+_OVERFULL_HBOX_PT_RE = re.compile(r"Overfull \\hbox \(([\d.]+)pt too wide\)")
+_MULT_LABEL_RE = re.compile(r"LaTeX Warning:\s*Label [`']([^`']+)[`'] multiply defined")
+_SRC_PDF_META = "双盲 PDF 文件元数据实检（pypdf.PdfReader）"
+_SRC_VENUE_PRESET = "主流顶会/期刊投稿预设（正文页数上限与必备声明）"
+_SRC_BUILD_LOG = "最新编译日志健康度（严重 Overfull \\hbox 与重复标签）"
+_SRC_CITE_VERIFY = "参考文献核验缓存（.studio/citation-verify.json）与 arXiv 升级提示"
 
 RULESETS: dict[str, dict] = {
     "latex-general": {
@@ -151,9 +324,10 @@ _COMMON_ACRONYMS = frozenset({
 })
 _STRIP_CMD_ARG_RE = re.compile(
     r"\\(?:documentclass|usepackage|bibliographystyle|bibliography|addbibresource|"
-    r"label|ref|eqref|autoref|cref|Cref|pageref|nameref|figref|tabref|"
+    r"label|ref|eqref|autoref|cref|Cref|pageref|nameref|vref|Vref|figref|tabref|"
     r"[a-zA-Z]*cite[a-zA-Z]*|nocite|includegraphics|includesvg|overpic|"
-    r"input|include|begin|end|url|href|newcommand|renewcommand|newacronym|acro)"
+    r"input|include|begin|end|url|href|newcommand|renewcommand|newacronym|acro|"
+    r"section|subsection|subsubsection|paragraph|chapter|title|textbf|textit|texttt|emph|color|textcolor)"
     r"\*?(?:\s*\[[^\]]*\])*(?:\s*\{[^{}]*\})+"
 )
 _INLINE_MATH_RE = re.compile(r"\$\$[\s\S]*?\$\$|\$[^$]*\$|\\\[[\s\S]*?\\\]|\\\([^)]*\\\)")
@@ -549,7 +723,7 @@ def _check_unused_figures(project, lines: dict[str, list[tuple[int, str]]], rule
 
     float_labels: dict[str, tuple[str, int]] = {}
     referenced_labels: set[str] = set()
-    ref_re = re.compile(r"\\(?:[Cc]?ref|eqref|autoref|pageref|nameref|figref|tabref)\s*\{([^}]+)\}")
+    ref_re = re.compile(r"\\(?:[Cc]?ref|eqref|autoref|pageref|nameref|vref|Vref|figref|tabref)\*?\s*\{([^}]+)\}")
     lbl_re = re.compile(r"\\label\s*\{((?:fig|figure|tab|table):[^}]+)\}")
     for rel, rows in lines.items():
         if not rel.lower().endswith(".tex"):
@@ -790,7 +964,32 @@ def _scan_files(project, exts: tuple[str, ...]) -> tuple[dict[str, str], dict[st
         except UnicodeDecodeError:
             text = raw.decode("utf-8", "replace")
             error = error or f"文件 {rel} 不是合法 UTF-8（按替换字符扫描）"
-        lines[rel] = [(i, strip_comment(ln)) for i, ln in enumerate(text.splitlines(), 1)]
+        is_tex = rel.lower().endswith(".tex")
+        parsed_rows: list[tuple[int, str]] = []
+        in_comment_env = False
+        for i, ln in enumerate(text.splitlines(), 1):
+            code = strip_comment(ln)
+            if is_tex:
+                if in_comment_env:
+                    m_end = _END_COMMENT_ENV_RE.search(code)
+                    if not m_end:
+                        parsed_rows.append((i, ""))
+                        continue
+                    in_comment_env = False
+                    code = code[m_end.end() :]
+                while True:
+                    m_cb = _BEGIN_COMMENT_ENV_RE.search(code)
+                    if not m_cb:
+                        break
+                    m_ce = _END_COMMENT_ENV_RE.search(code, m_cb.end())
+                    if m_ce:
+                        code = code[: m_cb.start()] + code[m_ce.end() :]
+                    else:
+                        code = code[: m_cb.start()]
+                        in_comment_env = True
+                        break
+            parsed_rows.append((i, code))
+        lines[rel] = parsed_rows
     return digest, lines, error
 
 
@@ -803,6 +1002,27 @@ def digest_fingerprint(digest: dict[str, str]) -> str:
         h.update(digest[path].encode("ascii"))
         h.update(b"\n")
     return h.hexdigest()
+
+
+def _attach_glossary_digest(project, ruleset_id: str, digest: dict[str, str]) -> dict[str, str]:
+    """对启用术语一致性检查的规则集统一纳入 `.studio/glossary.json` 哈希，保证报告与过期校验同口径。"""
+    if ruleset_id in ("latex-general", "submission-readiness"):
+        gl_path = os.path.join(project.dir, ".studio", "glossary.json")
+        if os.path.isfile(gl_path):
+            try:
+                with open(gl_path, "rb") as f:
+                    digest[".studio/glossary.json"] = hashlib.sha256(f.read()).hexdigest()
+            except OSError:
+                pass
+    return digest
+
+
+def current_fingerprint(project, ruleset_id: str) -> str:
+    """当前源码+规则集依赖文件指纹（报告生成与路由过期校验共用唯一口径）。"""
+    scope = RULESETS[ruleset_id]["scope"]
+    digest, _lines, _error = _scan_files(project, scope)
+    _attach_glossary_digest(project, ruleset_id, digest)
+    return digest_fingerprint(digest)
 
 
 def _unknown_items(rule_ids, source: str, parse_error: str) -> list[dict]:
@@ -818,11 +1038,295 @@ def _body(digest: dict[str, str], items: list[dict], parse_error: str | None) ->
     return out
 
 
-def run_checks(project, ruleset_id: str | None = None, blind_terms=()) -> dict:
+def resolve_venue_preset(project, explicit: str | None = None) -> tuple[str | None, dict | None]:
+    """解析目标顶会/期刊预设：显式参数 > project.settings.submission.venue 模糊匹配。"""
+    raw = (explicit or "").strip()
+    if raw:
+        low = raw.lower()
+        if low in ("none", "off", "auto"):
+            if low != "auto":
+                return None, None
+        elif low in VENUE_PRESETS:
+            return low, VENUE_PRESETS[low]
+        else:
+            for pid_key, spec in VENUE_PRESETS.items():
+                if any(al in low for al in spec["aliases"]):
+                    return pid_key, spec
+            raise ValueError(f"未知会议/期刊预设：{explicit}（允许：{'、'.join(VENUE_PRESETS)}）")
+
+    settings = getattr(project, "settings", None)
+    if not isinstance(settings, dict):
+        return None, None
+    sub = settings.get("submission")
+    venue_txt = str(sub.get("venue") or "").strip() if isinstance(sub, dict) else ""
+    if not venue_txt:
+        pf = settings.get("preflight")
+        venue_txt = str(pf.get("venue_preset") or "").strip() if isinstance(pf, dict) else ""
+    if not venue_txt:
+        return None, None
+    low = venue_txt.lower()
+    if low in VENUE_PRESETS:
+        return low, VENUE_PRESETS[low]
+    for pid_key, spec in VENUE_PRESETS.items():
+        if any(al in low for al in spec["aliases"]):
+            return pid_key, spec
+    return None, None
+
+
+def _estimate_main_body_pages(pdf_path: str) -> tuple[int | None, int | None, int | None]:
+    """用 pypdf 统计 (总页数, 正文估算页数, References 起始页)。"""
+    from pypdf import PdfReader
+
+    try:
+        reader = PdfReader(pdf_path)
+    except Exception:  # noqa: BLE001
+        return None, None, None
+    total = len(reader.pages)
+    if total == 0:
+        return 0, 0, None
+    ref_page: int | None = None
+    main_pages = total
+    for idx, page in enumerate(reader.pages, 1):
+        try:
+            txt = page.extract_text() or ""
+        except Exception:  # noqa: BLE001
+            txt = ""
+        m = _PDF_REF_HEADING_RE.search(txt)
+        if m:
+            ref_page = idx
+            prefix_non_ws = re.sub(r"\s+", "", txt[: m.start()])
+            # 参考文献标题若位于页首，则正文止于上一页；否则本页仍含正文
+            main_pages = max(1, idx - 1) if len(prefix_non_ws) < 80 and idx > 1 else idx
+            break
+    return total, main_pages, ref_page
+
+
+def _latest_ok_pdf_path(project, latest: dict | None) -> str | None:
+    """定位最新成功构建的 PDF：优先 _build_artifact_pair(<stem>.pdf)，回退构建目录 out.pdf。"""
+    if not latest:
+        return None
+    bdir = os.path.join(latex_build.builds_dir(project), latest["build_id"])
+    pdf_path, _gz = latex_build._build_artifact_pair(bdir, latest.get("main") or "main.tex")
+    if pdf_path and os.path.isfile(pdf_path):
+        return pdf_path
+    fallback = os.path.join(bdir, "out.pdf")
+    return fallback if os.path.isfile(fallback) else None
+
+
+def _check_pdf_blind_metadata(project, terms: list[str], default_tex: str) -> dict:
+    """双盲 PDF 元数据实检：检查最新成功编译 PDF 的 /Author /Title /Subject /Keywords /Creator。"""
+    from pypdf import PdfReader
+
+    latest = latex_build.latest_build(project, ok_only=True)
+    if not latest:
+        return {
+            "rule_id": "blind-pdf-metadata",
+            "status": "unknown",
+            "evidence": "尚未有成功编译的 PDF，无法核查 PDF 元数据（编译后重跑可自动检测 /Author 与 /Creator 泄露）",
+            "source": _SRC_PDF_META,
+        }
+    pdf_path = _latest_ok_pdf_path(project, latest)
+    if not pdf_path:
+        return {
+            "rule_id": "blind-pdf-metadata",
+            "status": "unknown",
+            "evidence": "最近一次成功构建缺少 PDF 产物，无法读取 PDF 元数据",
+            "source": _SRC_PDF_META,
+        }
+    try:
+        meta = PdfReader(pdf_path).metadata or {}
+    except Exception as exc:  # noqa: BLE001
+        return {
+            "rule_id": "blind-pdf-metadata",
+            "status": "unknown",
+            "evidence": f"PDF 元数据读取失败：{exc}",
+            "source": _SRC_PDF_META,
+        }
+
+    leaks: list[str] = []
+    for key in ("/Author", "/Title", "/Subject", "/Keywords", "/Creator"):
+        raw_val = meta.get(key)
+        val = str(raw_val or "").strip()
+        if not val:
+            continue
+        if key == "/Author" and not _is_anonymous_placeholder(val):
+            leaks.append(f"/Author={val[:40]}")
+            continue
+        if terms:
+            low = val.lower()
+            matched_terms = [t for t in terms if t.lower() in low]
+            if matched_terms:
+                leaks.append(f"{key} 命中屏蔽词「{matched_terms[0]}」({val[:36]})")
+    if leaks:
+        return {
+            "rule_id": "blind-pdf-metadata",
+            "status": "warn",
+            "evidence": (
+                "最新编译 PDF 元数据疑似泄露作者/屏蔽词："
+                + "；".join(leaks[:4])
+                + "。建议在导言区添加 \\hypersetup{pdfauthor={}, pdfcreator={}} 后重新编译"
+            ),
+            "source": _SRC_PDF_META,
+            "locations": [{"file": default_tex, "line": 1, "label": "PDF 元数据"}],
+            "fix_hint": make_fix_hint(
+                default_tex,
+                1,
+                "custom",
+                "在导言区配置 \\hypersetup{pdfauthor={}, pdfsubject={}, pdfkeywords={}} 清除 PDF 匿名元数据泄露",
+            ),
+        }
+    return {
+        "rule_id": "blind-pdf-metadata",
+        "status": "pass",
+        "evidence": "最新编译 PDF 的 /Author、/Title、/Subject、/Keywords、/Creator 均未检出身份或屏蔽词泄露",
+        "source": _SRC_PDF_META,
+    }
+
+
+def _check_build_log_health(project, latest: dict | None) -> dict:
+    """解析最新编译日志：报告严重 Overfull \\hbox (>10pt) 与重复标签。"""
+    if not latest:
+        return {
+            "rule_id": "sub-build-log-health",
+            "status": "unknown",
+            "evidence": "尚无成功编译日志，跳过严重版心溢出与重复标签检查",
+            "source": _SRC_BUILD_LOG,
+        }
+    bdir = os.path.join(latex_build.builds_dir(project), latest["build_id"])
+    main_stem = os.path.splitext(os.path.basename(latest.get("main") or "main.tex"))[0]
+    candidates = [
+        os.path.join(bdir, f"{main_stem}.log"),
+        os.path.join(bdir, "build.log"),
+    ]
+    log_parts: list[str] = []
+    for p in candidates:
+        if os.path.isfile(p):
+            try:
+                with open(p, encoding="utf-8", errors="replace") as f:
+                    log_parts.append(f.read())
+            except OSError:
+                pass
+    if not log_parts:
+        return {
+            "rule_id": "sub-build-log-health",
+            "status": "unknown",
+            "evidence": "最近一次构建目录缺少编译日志文件",
+            "source": _SRC_BUILD_LOG,
+        }
+    log_text = "\n".join(log_parts)
+    severe_pts = [float(m.group(1)) for m in _OVERFULL_HBOX_PT_RE.finditer(log_text) if float(m.group(1)) > 10.0]
+    dup_labels = sorted(set(_MULT_LABEL_RE.findall(log_text)))
+    notes: list[str] = []
+    if severe_pts:
+        notes.append(f"严重 Overfull \\hbox（>10pt）共 {len(severe_pts)} 处（最大 {max(severe_pts):.1f}pt）")
+    if dup_labels:
+        notes.append(f"重复 \\label 共 {len(dup_labels)} 个（{'、'.join(dup_labels[:4])}）")
+    if notes:
+        return {
+            "rule_id": "sub-build-log-health",
+            "status": "warn",
+            "evidence": "最新编译日志检出排版隐患：" + "；".join(notes),
+            "source": _SRC_BUILD_LOG,
+        }
+    return {
+        "rule_id": "sub-build-log-health",
+        "status": "pass",
+        "evidence": "最新编译日志未检出 >10pt 的严重 Overfull \\hbox 或重复标签",
+        "source": _SRC_BUILD_LOG,
+    }
+
+
+def _check_citation_verify_health(project) -> dict:
+    """读取文献库与 citation-verify.json 缓存，提示未核验/偏差/撤稿/可升级正式版条目。"""
+    from app.domain import citation_verify, library
+
+    idx = library.load_index(project.dir)
+    if not idx.entries:
+        return {
+            "rule_id": "sub-citation-verify",
+            "status": "pass",
+            "evidence": "当前文献库为空，无需核验引用真实性",
+            "source": _SRC_CITE_VERIFY,
+        }
+    cached = citation_verify.load_cached(project.dir)
+    items = cached.get("items") or []
+    if not items:
+        return {
+            "rule_id": "sub-citation-verify",
+            "status": "unknown",
+            "evidence": f"文献库共 {len(idx.entries)} 条，尚未执行参考文献真实性核验（建议在文献面板点击「核验」）",
+            "source": _SRC_CITE_VERIFY,
+        }
+    retracted = [it for it in items if it.get("status") == "retracted"]
+    mismatch = [it for it in items if it.get("status") == "mismatch"]
+    unverified = [it for it in items if it.get("status") == "unverified"]
+    upgradable = [it for it in items if it.get("published_upgrade")]
+    notes: list[str] = []
+    if retracted:
+        notes.append(f"撤稿 {len(retracted)} 条")
+    if mismatch:
+        notes.append(f"字段偏差 {len(mismatch)} 条")
+    if unverified:
+        notes.append(f"未检出/待人工核实 {len(unverified)} 条")
+    if upgradable:
+        keys = [str(it.get("citation_key") or "") for it in upgradable[:3] if it.get("citation_key")]
+        hint = f"（如 {'、'.join(keys)}）" if keys else ""
+        notes.append(f"arXiv 预印本已有正式发表版本可升级 {len(upgradable)} 条{hint}")
+    if notes:
+        return {
+            "rule_id": "sub-citation-verify",
+            "status": "warn",
+            "evidence": "参考文献核验提示：" + "；".join(notes),
+            "source": _SRC_CITE_VERIFY,
+        }
+    return {
+        "rule_id": "sub-citation-verify",
+        "status": "pass",
+        "evidence": f"已核验 {len(items)}/{len(idx.entries)} 条文献，无撤稿、字段偏差、未检出或待升级 arXiv 预印本",
+        "source": _SRC_CITE_VERIFY,
+    }
+
+
+def _check_venue_requirements(tex_full: str, preset_id: str, preset: dict, default_tex: str) -> dict:
+    """检查顶会/期刊预设必备声明与章节。"""
+    reqs = preset.get("required_sections") or []
+    if not reqs:
+        return {
+            "rule_id": "sub-venue-requirements",
+            "status": "pass",
+            "evidence": f"已应用 {preset['label']} 预设，无额外强制声明项",
+            "source": _SRC_VENUE_PRESET,
+        }
+    missing = [name for name, pat in reqs if not re.search(pat, tex_full)]
+    if missing:
+        return {
+            "rule_id": "sub-venue-requirements",
+            "status": "warn",
+            "evidence": f"{preset['label']} 预设缺少必备章节/声明：" + "、".join(missing),
+            "source": _SRC_VENUE_PRESET,
+            "locations": [{"file": default_tex, "line": None, "label": preset_id}],
+            "fix_hint": make_fix_hint(
+                default_tex,
+                None,
+                "writing",
+                f"按 {preset['label']} 投稿要求补写必备声明或章节：{'、'.join(missing)}",
+            ),
+        }
+    return {
+        "rule_id": "sub-venue-requirements",
+        "status": "pass",
+        "evidence": f"{preset['label']} 预设必备章节/声明检查全部通过",
+        "source": _SRC_VENUE_PRESET,
+    }
+
+
+def run_checks(project, ruleset_id: str | None = None, blind_terms=(), venue_preset: str | None = None) -> dict:
     """按规则集执行只读检查。返回报告体（digest/digest_sha/items[/parse_error]）。
     检查函数按**模块属性名**解析——与 word_preflight 同款，测试 monkeypatch 不被绕过。"""
     rid, entry = resolve_ruleset(ruleset_id)
     fn = globals()[entry["run"]]
+    if rid == "submission-readiness" and venue_preset is not None:
+        return fn(project, tuple(blind_terms), venue_preset=venue_preset)
     return fn(project, tuple(blind_terms))
 
 
@@ -834,6 +1338,7 @@ def run_latex_general(project, blind_terms=()) -> dict:
         parse_error = error or "工程内没有可扫描的 .tex/.bib 文件"
         return _body({}, _unknown_items(_LATEX_GENERAL_RULE_IDS, "latex-general/1", parse_error),
                      parse_error)
+    _attach_glossary_digest(project, "latex-general", digest)
     items: list[dict] = []
 
     # --- 待办/高亮残留（非注释行） ---
@@ -857,33 +1362,41 @@ def run_latex_general(project, blind_terms=()) -> dict:
         todo_item["locations"] = _dedup_locations(todo_locs)
     items.append(todo_item)
 
-    # --- 未定义 \cite/\ref（工程源码索引对账） ---
+    # --- 未定义 \cite/\ref（工程源码索引对账：跨行去注释全文扫描，与 submission-readiness 同口径） ---
     try:
         defined: set[str] = set()
         used_cite: list[tuple[str, int, str]] = []
         used_ref: list[tuple[str, int, str]] = []
         for rel, rows in lines.items():
             is_bib = rel.lower().endswith(".bib")
-            for lineno, code in rows:
-                if not code.strip():
-                    continue
-                for m in _LABEL_RE.finditer(code):
-                    defined.add(m.group(1).strip())
-                for m in _BIBITEM_RE.finditer(code):
-                    defined.add(m.group(1).strip())
-                if is_bib:
-                    for m in _BIB_ENTRY_RE.finditer(code):
-                        defined.add(m.group(2).strip())
-                for m in _CITE_CMD_RE.finditer(code):
-                    for key in m.group(1).split(","):
-                        key = key.strip()
-                        if key and key != "*":  # \nocite{*} 是"全引"，不参与对账
-                            used_cite.append((rel, lineno, key))
-                for m in _REF_CMD_RE.finditer(code):
-                    for key in m.group(1).split(","):
-                        key = key.strip()
-                        if key:
-                            used_ref.append((rel, lineno, key))
+            full_text = "\n".join(code for _ln, code in rows)
+
+            def _ln_of(pos: int, _ft: str = full_text, _rows: list[tuple[int, str]] = rows) -> int:
+                idx = _ft.count("\n", 0, pos)
+                return _rows[idx][0] if idx < len(_rows) else (_rows[-1][0] if _rows else 1)
+
+            if is_bib:
+                for m in _BIB_ENTRY_KEY_RE.finditer(full_text):
+                    k = m.group(1).strip()
+                    if k:
+                        defined.add(k)
+                continue
+            for m in _LABEL_RE.finditer(full_text):
+                defined.add(m.group(1).strip())
+            for m in _BIBITEM_RE.finditer(full_text):
+                defined.add(m.group(1).strip())
+            for m in _ANY_CITE_KEYS_RE.finditer(full_text):
+                ln = _ln_of(m.start())
+                for key in m.group(1).split(","):
+                    key = key.strip()
+                    if key and key != "*":  # \nocite{*} 是"全引"，不参与对账
+                        used_cite.append((rel, ln, key))
+            for m in _REF_CMD_RE.finditer(full_text):
+                ln = _ln_of(m.start())
+                for key in m.group(1).split(","):
+                    key = key.strip()
+                    if key:
+                        used_ref.append((rel, ln, key))
         missing = []
         ref_locs: list[dict] = []
         seen: set[str] = set()
@@ -956,29 +1469,77 @@ def run_latex_double_blind(project, blind_terms=()) -> dict:
                      parse_error)
     items: list[dict] = []
 
-    # --- 作者块结构标记（\author 非空内容 / \thanks / \affiliation / Acknowledgments） ---
+    # --- 作者块结构标记（括号配平扫描多行/嵌套作者块、PDF 元数据、非匿名代码库链接与致谢标题） ---
     hits = []
     block_locs: list[dict] = []
     for rel, rows in lines.items():
-        for lineno, code in rows:
-            m = _AUTHOR_RE.search(code)
-            if m and m.group(1).strip():
-                hits.append(f"{rel}:{lineno} \\author{{…{m.group(1).strip()[:24]}…}}")
-                block_locs.append({"file": rel, "line": lineno, "label": "\\author"})
-            if _THANKS_RE.search(code):
-                hits.append(f"{rel}:{lineno} \\thanks{{…}}")
-                block_locs.append({"file": rel, "line": lineno, "label": "\\thanks"})
-            if _AFFIL_RE.search(code):
-                hits.append(f"{rel}:{lineno} \\affil/\\affiliation")
-                block_locs.append({"file": rel, "line": lineno, "label": "\\affiliation"})
-            if _ACK_RE.search(code):
-                hits.append(f"{rel}:{lineno} Acknowledgments（致谢）")
-                block_locs.append({"file": rel, "line": lineno, "label": "Acknowledgments"})
+        full_text = "\n".join(code for _lineno, code in rows)
+
+        def _lineno_at(pos: int, _ft: str = full_text, _rows: list[tuple[int, str]] = rows) -> int:
+            idx = _ft.count("\n", 0, pos)
+            return _rows[idx][0] if idx < len(_rows) else (_rows[-1][0] if _rows else 1)
+
+        # 1. 作者/单位/致谢/邮箱/ORCID 命令（括号配平支持跨行与嵌套花括号）
+        for m in _BLIND_CMD_RE.finditer(full_text):
+            cmd = m.group(1)
+            extracted = _extract_balanced_braces(full_text, m.end())
+            if extracted is None:
+                continue
+            body, _end = extracted
+            if _is_anonymous_placeholder(body):
+                continue
+            ln = _lineno_at(m.start())
+            snippet = re.sub(r"\s+", " ", body).strip()[:28]
+            hits.append(f"{rel}:{ln} \\{cmd}{{…{snippet}…}}")
+            block_locs.append({"file": rel, "line": ln, "label": f"\\{cmd}"})
+
+        # 2. \hypersetup{pdfauthor=...}
+        for m in _HYPERSUP_RE.finditer(full_text):
+            extracted = _extract_balanced_braces(full_text, m.end())
+            if extracted is None:
+                continue
+            body, _end = extracted
+            mp = re.search(r"(?i)\bpdfauthor\s*=\s*(?:\{([^}]*)\}|([^,\n}]+))", body)
+            if mp:
+                val = (mp.group(1) if mp.group(1) is not None else mp.group(2) or "").strip()
+                if not _is_anonymous_placeholder(val):
+                    ln = _lineno_at(m.start())
+                    hits.append(f"{rel}:{ln} \\hypersetup{{pdfauthor={val[:24]}}}")
+                    block_locs.append({"file": rel, "line": ln, "label": "pdfauthor"})
+
+        # 3. \pdfinfo{ /Author (...) }
+        for m in _PDFINFO_RE.finditer(full_text):
+            extracted = _extract_balanced_braces(full_text, m.end())
+            if extracted is None:
+                continue
+            body, _end = extracted
+            mp = re.search(r"/Author\s*\(([^)]*)\)", body)
+            if mp and not _is_anonymous_placeholder(mp.group(1)):
+                ln = _lineno_at(m.start())
+                hits.append(f"{rel}:{ln} \\pdfinfo{{/Author ({mp.group(1).strip()[:24]})}}")
+                block_locs.append({"file": rel, "line": ln, "label": "\\pdfinfo"})
+
+        # 4. 非匿名 GitHub/GitLab 仓库链接
+        for m in _CODE_REPO_URL_RE.finditer(full_text):
+            org = (m.group(2) or "").lower()
+            repo = (m.group(3) or "").lower()
+            if any(tok in org or tok in repo for tok in ("anon", "anonymous", "blind")):
+                continue
+            ln = _lineno_at(m.start())
+            hits.append(f"{rel}:{ln} 非匿名代码仓库链接 {m.group(0)[:40]}")
+            block_locs.append({"file": rel, "line": ln, "label": m.group(1).lower()})
+
+        # 5. 致谢章节标题或环境（避免正文动词 acknowledge 误报；兼容中文致谢/鸣谢）
+        for m in _ACK_RE.finditer(full_text):
+            ln = _lineno_at(m.start())
+            hits.append(f"{rel}:{ln} Acknowledgments（致谢）")
+            block_locs.append({"file": rel, "line": ln, "label": "Acknowledgments"})
+
     block_item: dict = {
         "rule_id": "blind-author-block",
         "status": "warn" if hits else "pass",
         "evidence": ("命中作者块/致谢结构标记：" + "；".join(hits[:4])) if hits
-        else "非注释行未发现 \\author/\\thanks/\\affiliation/Acknowledgments 标记",
+        else "非注释行未发现 \\author/\\thanks/\\affiliation/PDF元数据/非匿名仓库/致谢标记",
         "source": _SRC_BLIND,
     }
     if block_locs:
@@ -1035,21 +1596,23 @@ def run_latex_double_blind(project, blind_terms=()) -> dict:
     items.append(fund_item)
     cfg = _preflight_cfg(project)
     default_tex = next((r for r in sorted(lines) if r.lower().endswith(".tex")), "main.tex")
+    items.append(_check_pdf_blind_metadata(project, terms, default_tex))
     items = _attach_latex_fix_hints(items, default_tex)
     items = filter_disabled_items(items, _disabled_rules(cfg))
     return _body(digest, items, error)
 
 
-def run_submission_readiness(project, blind_terms=()) -> dict:
-    """submission-readiness/1：PDF 页数、.bbl 就绪度、未使用图片、未引用文献与术语一致性。"""
+def run_submission_readiness(project, blind_terms=(), *, venue_preset: str | None = None) -> dict:
+    """submission-readiness/1：PDF 页数、顶会预设、编译日志、文献核验、.bbl、未使用图片、未引用文献与术语一致性。"""
     del blind_terms
-    from pypdf import PdfReader
-
     from app.domain import latex_submission
+
+    preset_id, preset = resolve_venue_preset(project, venue_preset)
 
     digest, lines, error = _scan_files(project, RULESETS["submission-readiness"]["scope"])
     if error is not None:
         return _body({}, _unknown_items(_SUBMISSION_READINESS_RULE_IDS, "submission-readiness/1", error), error)
+    _attach_glossary_digest(project, "submission-readiness", digest)
 
     items: list[dict] = []
     latest = latex_build.latest_build(project, ok_only=True)
@@ -1061,9 +1624,8 @@ def run_submission_readiness(project, blind_terms=()) -> dict:
             "source": _SRC_SUBMISSION,
         })
     else:
-        bdir = os.path.join(latex_build.builds_dir(project), latest["build_id"])
-        pdf_path, _gz = latex_build._build_artifact_pair(bdir, latest["main"])
-        if not pdf_path or not os.path.isfile(pdf_path):
+        pdf_path = _latest_ok_pdf_path(project, latest)
+        if not pdf_path:
             items.append({
                 "rule_id": "sub-pdf-pages",
                 "status": "warn",
@@ -1071,30 +1633,49 @@ def run_submission_readiness(project, blind_terms=()) -> dict:
                 "source": _SRC_SUBMISSION,
             })
         else:
-            try:
-                pages = len(PdfReader(pdf_path).pages)
-            except Exception:  # noqa: BLE001
-                pages = None
+            pages, main_pages, ref_page = _estimate_main_body_pages(pdf_path)
             cur_digest = latex_build.digest_source(project)
             stale = bool(latest.get("digest")) and cur_digest != latest.get("digest")
             page_txt = f"{pages} 页" if pages is not None else "页数未知"
-            if stale:
+            main_txt = (
+                f"（正文约 {main_pages} 页，References 始于第 {ref_page} 页）"
+                if main_pages is not None and ref_page is not None
+                else (f"（正文约 {main_pages} 页）" if main_pages is not None and preset else "")
+            )
+            over_limit = bool(preset and main_pages is not None and main_pages > int(preset["max_main_pages"]))
+            if over_limit and preset is not None:
                 items.append({
                     "rule_id": "sub-pdf-pages",
                     "status": "warn",
-                    "evidence": f"最近编译 PDF 共 {page_txt}，但源码在编译后发生过修改（建议重新编译）",
+                    "evidence": (
+                        f"最新编译 PDF 共 {page_txt}{main_txt}，超出 {preset['label']} "
+                        f"正文上限（{preset['max_main_pages']} 页）"
+                        + ("，且源码在编译后有修改" if stale else "")
+                    ),
+                    "source": _SRC_VENUE_PRESET,
+                })
+            elif stale:
+                items.append({
+                    "rule_id": "sub-pdf-pages",
+                    "status": "warn",
+                    "evidence": f"最近编译 PDF 共 {page_txt}{main_txt}，但源码在编译后发生过修改（建议重新编译）",
                     "source": _SRC_SUBMISSION,
                 })
             else:
+                preset_note = f"，符合 {preset['label']} 页数上限" if preset and main_pages is not None else ""
                 items.append({
                     "rule_id": "sub-pdf-pages",
                     "status": "pass",
-                    "evidence": f"最新编译 PDF 共 {page_txt}，与当前源码完全一致",
-                    "source": _SRC_SUBMISSION,
+                    "evidence": f"最新编译 PDF 共 {page_txt}{main_txt}{preset_note}，与当前源码完全一致",
+                    "source": _SRC_VENUE_PRESET if preset else _SRC_SUBMISSION,
                 })
 
     bbl = latex_submission.latest_build_bbl(project)
     tex_full = "\n".join("\n".join(c for _l, c in rows) for rel, rows in lines.items() if rel.lower().endswith(".tex"))
+    default_tex = next((r for r in sorted(lines) if r.lower().endswith(".tex")), "main.tex")
+    if preset_id and preset:
+        items.append(_check_venue_requirements(tex_full, preset_id, preset, default_tex))
+
     needs_bbl = bool(re.search(r"\\(?:bibliography|addbibresource)\b|\\(?:[a-zA-Z]*cite[a-zA-Z]*)\b", tex_full))
     if bbl is not None:
         items.append({
@@ -1118,12 +1699,18 @@ def run_submission_readiness(project, blind_terms=()) -> dict:
             "source": _SRC_SUBMISSION,
         })
 
+    items.append(_check_build_log_health(project, latest))
+    items.append(_check_citation_verify_health(project))
     items.append(_check_unused_figures(project, lines, "sub-unused-figures"))
     items.append(_check_figure_table_crossref_latex(lines, "sub-figure-table-crossref"))
     cfg = _preflight_cfg(project)
-    default_tex = next((r for r in sorted(lines) if r.lower().endswith(".tex")), "main.tex")
+    eff_cfg = dict(cfg)
+    if preset:
+        for k in ("abstract_cn_min", "abstract_cn_max", "abstract_en_min", "abstract_en_max"):
+            if k in preset and k not in eff_cfg:
+                eff_cfg[k] = preset[k]
     items.append(check_ethics_statements_text(tex_full, rule_id="sub-ethics-statements", target_file=default_tex))
-    items.append(_check_abstract_keywords_latex(lines, cfg, "sub-abstract-keywords"))
+    items.append(_check_abstract_keywords_latex(lines, eff_cfg, "sub-abstract-keywords"))
     ref_entries, ref_target = _collect_latex_ref_entries(project, lines)
     items.append(check_reference_health_entries(ref_entries, cfg, rule_id="sub-reference-health", target_file=ref_target))
 
@@ -1184,4 +1771,8 @@ def run_submission_readiness(project, blind_terms=()) -> dict:
     items.append(_check_glossary_consistency(project, lines, "sub-glossary-consistency"))
     items = _attach_latex_fix_hints(items, default_tex)
     items = filter_disabled_items(items, _disabled_rules(cfg))
-    return _body(digest, items, error)
+    out = _body(digest, items, error)
+    out["venue_preset"] = preset_id
+    if preset:
+        out["venue_preset_label"] = preset["label"]
+    return out

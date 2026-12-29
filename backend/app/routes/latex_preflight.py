@@ -33,6 +33,7 @@ class PreflightIn(BaseModel):
     """可选请求体：空 body / 不传 = 默认 latex-general。"""
     ruleset: str | None = None
     blind_terms: list[str] | None = None
+    venue_preset: str | None = None
 
 
 def _project(request: Request, pid: str):
@@ -53,21 +54,8 @@ def _sanitize_terms(raw) -> list[str]:
 
 
 def _current_fingerprint(project, ruleset_id: str) -> str:
-    """当前源码指纹——必须与报告绑定同一范围口径（规则集 scope），
-    否则 double-blind（只扫 .tex）的报告会被 .bib 变化误判为恒过期。"""
-    import hashlib
-
-    scope = latex_preflight.RULESETS[ruleset_id]["scope"]
-    digest, _lines, _error = latex_preflight._scan_files(project, scope)
-    if ruleset_id in ("latex-general", "submission-readiness"):
-        gl_path = os.path.join(project.dir, ".studio", "glossary.json")
-        if os.path.isfile(gl_path):
-            try:
-                with open(gl_path, "rb") as f:
-                    digest[".studio/glossary.json"] = hashlib.sha256(f.read()).hexdigest()
-            except OSError:
-                pass
-    return latex_preflight.digest_fingerprint(digest)
+    """当前源码指纹——与报告生成共用领域层同一口径。"""
+    return latex_preflight.current_fingerprint(project, ruleset_id)
 
 
 def _read_report(project_dir: str, ruleset_id: str) -> dict | None:
@@ -83,6 +71,9 @@ async def run_latex_preflight(pid: str, request: Request, body: PreflightIn | No
                               user: auth.CurrentUser = None):
     await auth.check_access(request, user, pid, "editor")
     project = _project(request, pid)
+    from app.domain import latex_collab
+
+    await latex_collab.flush_project_rooms(pid)
     try:
         ruleset_id, entry = latex_preflight.resolve_ruleset(
             body.ruleset if body is not None else None)
@@ -96,8 +87,14 @@ async def run_latex_preflight(pid: str, request: Request, body: PreflightIn | No
     # ---- 锁外执行检查（纯读源文件，不持锁跨 await；latex 源文件无 word 级 flock） ----
     # 按模块属性名解析检查函数：测试 monkeypatch 模块属性时不被绕过
     check_fn = getattr(latex_preflight, entry["run"])
+    venue_preset = (body.venue_preset or "").strip() if body is not None else ""
     try:
-        result = await asyncio.to_thread(check_fn, project, tuple(terms))
+        if ruleset_id == "submission-readiness" and venue_preset:
+            result = await asyncio.to_thread(
+                lambda: check_fn(project, tuple(terms), venue_preset=venue_preset),
+            )
+        else:
+            result = await asyncio.to_thread(check_fn, project, tuple(terms))
     except ValueError as e:
         raise HTTPException(422, {"kind": "content", "message": str(e)})
     report = {
@@ -130,6 +127,9 @@ async def get_latex_preflight(pid: str, request: Request, ruleset: str | None = 
                               user: auth.CurrentUser = None):
     await auth.check_access(request, user, pid, "editor")
     project = _project(request, pid)
+    from app.domain import latex_collab
+
+    await latex_collab.flush_project_rooms(pid)
     try:
         ruleset_id, _entry = latex_preflight.resolve_ruleset(ruleset)
     except ValueError as e:

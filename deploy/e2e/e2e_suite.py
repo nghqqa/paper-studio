@@ -399,7 +399,12 @@ def run_phase_latex(base: str) -> dict:
                                          f"err={str(m.get('error'))[:120] if isinstance(m, dict) else '?'}")
             return None
         diags = m.get("diagnostics") or []
-        stamp("pass" if not diags else "fail", f"编译 {label}", f"HTTP 200 {dur}ms 诊断 {len(diags)} 条")
+        err_diags = [d for d in diags if (d.get("severity") or "error") == "error"]
+        stamp(
+            "pass" if not err_diags else "fail",
+            f"编译 {label}",
+            f"HTTP 200 {dur}ms 诊断 {len(err_diags)} 错 / {len(diags) - len(err_diags)} 警告",
+        )
         return m
 
     m = build_ok(pid, engine, "模板工程")

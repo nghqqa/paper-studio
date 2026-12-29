@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Download, Loader2, Sparkles } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useI18n } from '@/lib/i18n'
@@ -9,6 +9,21 @@ import { RebuttalItemDetail } from './RebuttalItemDetail'
 import { RebuttalSimulateView } from './RebuttalSimulateView'
 import { EXPORTS } from './rebuttalHelpers'
 import { useRebuttalState } from './useRebuttalState'
+
+type BudgetPresetId = 'none' | 'openreview' | 'neurips' | 'cvpr'
+
+const BUDGET_PRESETS: Record<BudgetPresetId, { chars: number; labelZh: string; labelEn: string }> = {
+  none: { chars: 0, labelZh: '无预算限制', labelEn: 'No limit' },
+  openreview: { chars: 5000, labelZh: 'OpenReview (5000 字符)', labelEn: 'OpenReview (5,000 chars)' },
+  neurips: { chars: 6000, labelZh: 'NeurIPS / ICLR (6000 字符)', labelEn: 'NeurIPS / ICLR (6,000 chars)' },
+  cvpr: { chars: 4500, labelZh: 'CVPR 1 页 (≈4500 字符)', labelEn: 'CVPR 1-Page (~4,500 chars)' },
+}
+
+function countWords(text: string): number {
+  const cjk = (text.match(/[\u4e00-\u9fff]/g) ?? []).length
+  const latin = (text.match(/[A-Za-z0-9]+/g) ?? []).length
+  return cjk + latin
+}
 
 export function RebuttalPanel({
   pid,
@@ -29,6 +44,25 @@ export function RebuttalPanel({
   const { tr } = useI18n()
   const rb = useRebuttalState({ pid, canEdit, activeFile, cursorLine })
   const [simulateOpen, setSimulateOpen] = useState(false)
+  const [budgetPreset, setBudgetPreset] = useState<BudgetPresetId>('none')
+
+  const budgetStats = useMemo(() => {
+    let totalChars = 0
+    let totalWords = 0
+    const byReviewer = new Map<string, number>()
+    for (const it of rb.items) {
+      const resp = rb.selected && rb.form && it.id === rb.selected.id ? rb.form.response : it.response
+      const len = (resp ?? '').trim().length
+      totalChars += len
+      totalWords += countWords(resp ?? '')
+      byReviewer.set(it.reviewer, (byReviewer.get(it.reviewer) ?? 0) + len)
+    }
+    return { totalChars, totalWords, byReviewer: [...byReviewer.entries()] }
+  }, [rb.items, rb.selected, rb.form])
+
+  const budgetLimit = BUDGET_PRESETS[budgetPreset].chars
+  const overBudget = budgetLimit > 0 && budgetStats.totalChars > budgetLimit
+  const budgetRatio = budgetLimit > 0 ? Math.min(100, Math.round((budgetStats.totalChars / budgetLimit) * 100)) : 0
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-panel" data-testid="rebuttal-panel">
@@ -89,6 +123,71 @@ export function RebuttalPanel({
           </p>
         )}
 
+        {rb.items.length > 0 && (
+          <div className="mb-2 space-y-1.5 rounded-md border border-line bg-sunken/70 p-2 text-2xs" data-testid="rebuttal-budget-bar">
+            <div className="flex flex-wrap items-center gap-2">
+              <label htmlFor="rebuttal-budget-select" className="text-fg-muted">
+                {tr('篇幅预算', 'Length Budget')}
+              </label>
+              <select
+                id="rebuttal-budget-select"
+                value={budgetPreset}
+                onChange={(e) => setBudgetPreset(e.target.value as BudgetPresetId)}
+                className="rounded border border-line bg-panel px-1.5 py-0.5 text-2xs text-fg"
+                data-testid="rebuttal-budget-preset"
+              >
+                {(Object.keys(BUDGET_PRESETS) as BudgetPresetId[]).map((k) => (
+                  <option key={k} value={k}>
+                    {tr(BUDGET_PRESETS[k].labelZh, BUDGET_PRESETS[k].labelEn)}
+                  </option>
+                ))}
+              </select>
+              <span
+                className={cn('ml-auto tabular-nums font-medium', overBudget ? 'text-danger' : 'text-fg')}
+                data-testid="rebuttal-budget-summary"
+              >
+                {budgetLimit > 0
+                  ? tr(
+                      `${budgetStats.totalChars} / ${budgetLimit} 字符（${budgetStats.totalWords} 词）`,
+                      `${budgetStats.totalChars} / ${budgetLimit} chars (${budgetStats.totalWords} words)`,
+                    )
+                  : tr(
+                      `共 ${budgetStats.totalChars} 字符 · ${budgetStats.totalWords} 词`,
+                      `${budgetStats.totalChars} chars · ${budgetStats.totalWords} words`,
+                    )}
+              </span>
+            </div>
+            {budgetLimit > 0 && (
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-panel">
+                <div
+                  className={cn(
+                    'h-full transition-all',
+                    overBudget ? 'bg-danger' : budgetRatio >= 85 ? 'bg-warning' : 'bg-primary',
+                  )}
+                  style={{ width: `${budgetRatio}%` }}
+                />
+              </div>
+            )}
+            {overBudget && (
+              <p className="text-danger" role="status" data-testid="rebuttal-budget-over">
+                {tr(
+                  `已超出预算 ${budgetStats.totalChars - budgetLimit} 字符，建议精简表述`,
+                  `Over budget by ${budgetStats.totalChars - budgetLimit} chars; consider tightening replies`,
+                )}
+              </p>
+            )}
+            {budgetStats.byReviewer.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 text-fg-muted" data-testid="rebuttal-budget-reviewers">
+                {budgetStats.byReviewer.map(([rev, chars]) => (
+                  <span key={rev} className="rounded bg-panel px-1.5 py-0.5 tabular-nums">
+                    {rev}: {chars}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
         {(rb.rounds.length > 0 || rb.viewRound !== 'current') && (
           <div className="mb-2 flex flex-wrap items-center gap-1" data-testid="rebuttal-rounds">
             <button
@@ -139,6 +238,11 @@ export function RebuttalPanel({
             aiEnabled={rb.aiEnabled}
             aiBusy={rb.aiBusy && rb.draftItemId === rb.selected.id}
             streamingDraft={rb.draftItemId === rb.selected.id ? rb.streamingDraft : null}
+            useSnapshotDiff={rb.useSnapshotDiff}
+            onToggleSnapshotDiff={rb.setUseSnapshotDiff}
+            snapshotDiffPreview={rb.snapshotDiffPreview?.itemId === rb.selected.id ? rb.snapshotDiffPreview : null}
+            diffLoading={rb.diffLoading}
+            onPullSnapshotDiff={() => void rb.pullSnapshotDiff()}
             dirty={rb.dirty}
             saving={rb.saving}
             onBack={() => rb.setActiveId(null)}

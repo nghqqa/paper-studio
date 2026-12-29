@@ -96,10 +96,9 @@ async def zotero_preview(pid: str, body: ZoteroPreviewIn, request: Request, user
     if body.library_type not in ("group", "user"):
         raise kind_error("validation", "library_type 须为 group 或 user", detail=body.library_type)
     key = _zotero_key(user, body.library_type)
-    if body.library_type == "user":
-        body.zotero_user_id = zotero.parse_user_id(body.zotero_user_id or "")
     try:
         if body.library_type == "user":
+            body.zotero_user_id = zotero.parse_user_id(body.zotero_user_id or "")
             uid = body.zotero_user_id
             if not key:
                 raise kind_error("validation", "个人库需要先配置 Zotero API Key（文献面板「私有库授权」）")
@@ -154,11 +153,10 @@ async def zotero_refresh_preview(
     if body.library_type not in ("group", "user"):
         raise kind_error("validation", "library_type 须为 group 或 user", detail=body.library_type)
     key = _zotero_key(user, body.library_type)
-    if body.library_type == "user":
-        body.zotero_user_id = zotero.parse_user_id(body.zotero_user_id or "")
     try:
         library_sources._cache_clear("zotero:")
         if body.library_type == "user":
+            body.zotero_user_id = zotero.parse_user_id(body.zotero_user_id or "")
             uid = body.zotero_user_id
             if not key:
                 raise kind_error("validation", "个人库刷新需要先配置 Zotero API Key（文献面板「私有库授权」）")

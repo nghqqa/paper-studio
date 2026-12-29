@@ -104,7 +104,7 @@ export function RebuttalSimulateView({
     setError('')
     setNotice('')
     try {
-      const lines = ['Reviewer 1']
+      const lines = ['Simulated Reviewer']
       picked.forEach((it, idx) => {
         const tag = it.severity === 'major' ? 'Major' : 'Minor'
         const fixLine = it.fix ? `\n建议修改方向：${it.fix}` : ''

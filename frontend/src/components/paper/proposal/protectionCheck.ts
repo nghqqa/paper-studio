@@ -6,13 +6,14 @@ import type { PaperProposal } from '@/lib/api/paperProposals'
  * 覆盖普通采纳、编辑后采纳与批量采纳。
  */
 
-const NUM_RE = /\d+(?:\.\d+)?%?/g
+const NUM_RE = /(?<![A-Za-z0-9_])[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?%?/g
 const UNIT_RE =
-  /\d+(?:\.\d+)?\s?(?:km|m|cm|mm|μm|um|kg|g|mg|s|ms|μs|us|min|h|Hz|kHz|MHz|GHz|GB|MB|KB|bps|%|°C|K\b)/g
-const MATH_RE = /\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|\$[^$\n]+\$/g
+  /[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\s?(?:km|m|cm|mm|μm|um|kg|g|mg|s|ms|μs|us|min|h|Hz|kHz|MHz|GHz|GB|MB|KB|bps|%|°C|K\b)/g
+const MATH_RE =
+  /\\begin\{(equation|align|gather|multline|eqnarray)\*?\}[\s\S]*?\\end\{\1\*?\}|\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|\$[^$\n]+\$/g
 const CITE_RE =
   /\\(?:[a-zA-Z]*[cC]ite[a-zA-Z]{0,6}|autocite|parencite|textcite|footcite)\*?(?:\[[^\]]*\]){0,2}\{([^{}]*)\}/g
-const REF_RE = /\\(?:ref|eqref|label|autoref|cref|Cref)\{([^{}]*)\}/g
+const REF_RE = /\\(?:ref|eqref|label|autoref|cref|Cref|vref|Vref)\*?\{([^{}]*)\}/g
 
 function multisetDiff(a: string[], b: string[]): boolean {
   if (a.length !== b.length) return true
@@ -59,7 +60,10 @@ function refLabelKeys(text: string): string[] {
   const copy = new RegExp(REF_RE.source, REF_RE.flags)
   let m: RegExpExecArray | null
   while ((m = copy.exec(text)) !== null) {
-    keys.push(m[1].trim())
+    for (const part of m[1].split(',')) {
+      const k = part.trim()
+      if (k) keys.push(k)
+    }
   }
   return keys
 }
@@ -94,5 +98,20 @@ export function effectiveProtectionFlags(p: PaperProposal, candidateText: string
   if (candidateText === p.suggested_text && (p.protection_flags?.length ?? 0) > 0) {
     return Array.from(new Set([...(p.protection_flags ?? []), ...computed]))
   }
+  const unknown = p.unknown_citations ?? []
+  if (unknown.length > 0) {
+    const present = new Set(citeKeys(candidateText))
+    if (unknown.some((k) => present.has(k))) {
+      return Array.from(new Set([...computed, 'unknown_citations']))
+    }
+  }
   return computed
+}
+
+export function activeUnknownCitations(p: PaperProposal, candidateText: string): string[] {
+  const unknown = p.unknown_citations ?? []
+  if (unknown.length === 0) return []
+  if (candidateText === p.suggested_text) return unknown
+  const present = new Set(citeKeys(candidateText))
+  return unknown.filter((k) => present.has(k))
 }

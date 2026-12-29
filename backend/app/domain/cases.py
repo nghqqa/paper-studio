@@ -354,11 +354,11 @@ def add_related(case: Case, pid: str, kind: RelatedKind, note: str = "") -> bool
     return True
 
 
-def claim_owner(project_dir: str, user_id: str | None) -> Case:
-    """新建 / 导入 / 一键转专利建案后统一落盘 case.json；owner 空且有登录用户时填为责任人。"""
+def claim_owner(project_dir: str, user_id: str | None, *, force: bool = False) -> Case:
+    """新建 / 导入 / 一键转专利建案后统一落盘 case.json；owner 空（或 force=True）且有登录用户时填为责任人。"""
     with atomic.studio_lock(project_dir, "case"):
         case = load_case(project_dir)
-        if user_id is not None and case.owner_user_id is None:
+        if user_id is not None and (force or case.owner_user_id is None):
             case = case.model_copy(update={"owner_user_id": user_id})
         return save_case(project_dir, case)
 
@@ -473,10 +473,12 @@ def summary(case: Case, today: date | None = None) -> dict:
 
 def collaborators_of(pid: str, members: list[dict], seen: dict[str, str]) -> list[dict]:
     """collaborators 的纯数据版：members/seen 由调用方批量预取（members_map_for_pids / last_seen_for_pids）。
-    online = 协同房间当前连着（collab.rooms.online_user_ids）；auth=off ⇒ []。"""
+    online = 协同房间当前连着（presence.online_user_ids）；auth=off ⇒ []。"""
     if not config.AUTH_ON:
         return []
-    online: set[str] = set()
+    from app.routes import presence
+
+    online = presence.online_user_ids(pid)
     return [{**m, "online": m["user_id"] in online, "last_seen": seen.get(m["user_id"])} for m in members]
 
 

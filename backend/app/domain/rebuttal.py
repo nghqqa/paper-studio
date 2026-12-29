@@ -12,6 +12,7 @@ export_letter 按 docx / md / tex 导出 Response Letter。
 拆条只认文字层 PDF（pypdf，无 OCR——扫描件如实报 NoTextLayer，不做假识别）。
 """
 
+import difflib
 import io
 import json
 import os
@@ -235,21 +236,30 @@ def parse_review_comments(text: str) -> tuple[list[dict], list[str]]:
     cleaned = [_clean(ln) for ln in lines]
     rev_starts = [i for i, ln in enumerate(cleaned) if _reviewer_match(ln)]
 
-    def _chunks(seg: list[str], seg_clean: list[str]) -> list[str]:
+    def _chunks(seg: list[str], seg_clean: list[str]) -> list[tuple[str, bool]]:
         starts = _item_starts_in(seg_clean)
         if starts:
-            return ["\n".join(seg[a:b]).strip() for a, b in zip(starts, starts[1:] + [len(seg)])]
+            out: list[tuple[str, bool]] = []
+            lead = "\n".join(seg[: starts[0]]).strip()
+            if lead:
+                out.append((lead, True))
+            for a, b in zip(starts, starts[1:] + [len(seg)]):
+                body = "\n".join(seg[a:b]).strip()
+                if body:
+                    out.append((body, False))
+            return out
         whole = "\n".join(seg).strip()
-        return [whole] if whole else []
+        return [(whole, False)] if whole else []
 
     items: list[dict] = []
     if not rev_starts:
         chunks = _chunks(lines, cleaned)
         if len(chunks) <= 1 and not _item_starts_in(cleaned):
             warnings.append("未识别到审稿人分组或条目编号（Reviewer #/Comment N/1. 等），整篇作为一条导入")
-        for chunk in chunks:
+        for chunk, is_lead in chunks:
             head = chunk.split("\n", 1)[0]
-            items.append({"reviewer": "Reviewer 1", "category": _category_of(head, chunk, "Reviewer 1"), "text": chunk})
+            cat = "general" if is_lead else _category_of(head, chunk, "Reviewer 1")
+            items.append({"reviewer": "Reviewer 1", "category": cat, "text": chunk})
         return items, warnings
 
     # 首位审稿人之前的导语：保留为 Editor 一般条目（不丢内容）
@@ -268,9 +278,10 @@ def parse_review_comments(text: str) -> tuple[list[dict], list[str]]:
             continue
         if len(chunks) == 1 and not _item_starts_in(seg_clean):
             warnings.append(f"「{name}」段内未识别到条目编号（Comment N/1. 等），整段作为一条")
-        for chunk in chunks:
+        for chunk, is_lead in chunks:
             head = chunk.split("\n", 1)[0]
-            items.append({"reviewer": name, "category": _category_of(head, chunk, name), "text": chunk})
+            cat = "general" if is_lead else _category_of(head, chunk, name)
+            items.append({"reviewer": name, "category": cat, "text": chunk})
     return items, warnings
 
 
@@ -613,7 +624,68 @@ _DRAFT_RULES = (
 )
 
 
-def _draft_messages(title: str, snap: dict, context: str | None) -> list[dict]:
+_DIFF_CONTEXT_MAX = 3200
+
+
+def _filter_unified_diff_by_file(raw_diff: str, target_file: str) -> str:
+    """从 git unified diff 中优先提取指定文件的 hunk，若无匹配则返回原 diff。"""
+    norm = (target_file or "").strip().replace("\\", "/").lstrip("./")
+    if not norm or not raw_diff:
+        return raw_diff
+    sections = re.split(r"(?=^diff --git )", raw_diff, flags=re.MULTILINE)
+    matched = [s for s in sections if s.startswith("diff --git ") and (f" a/{norm} " in s or f" b/{norm}\n" in s or s.splitlines()[0].endswith(f" b/{norm}"))]
+    return "".join(matched) if matched else raw_diff
+
+
+def extract_snapshot_diff_context(project, item: dict, *, max_chars: int = _DIFF_CONTEXT_MAX) -> tuple[str, bool]:
+    """根据条目绑定的 snapshot 提取快照与当前稿件的精简 diff，返回 (diff_text, truncated)。"""
+    snap = item.get("snapshot")
+    if not isinstance(snap, dict):
+        return "", False
+    stype = str(snap.get("type") or "").strip()
+    loc = item.get("location") if isinstance(item.get("location"), dict) else {}
+    target_file = str(loc.get("file") or snap.get("file") or "").strip()
+    cap = max(400, min(int(max_chars or _DIFF_CONTEXT_MAX), 8000))
+
+    raw_diff = ""
+    if stype == "latex-history":
+        sha = str(snap.get("sha") or "").strip()
+        if not sha:
+            return "", False
+        from app.domain import latex_history
+
+        try:
+            full_diff = latex_history.diff(project.dir, sha, latex_history.WORK)
+        except Exception:  # noqa: BLE001
+            return "", False
+        raw_diff = _filter_unified_diff_by_file(full_diff, target_file).strip()
+    elif stype == "word-version":
+        vid = str(snap.get("vid") or "").strip()
+        if not vid or not re.match(r"^[A-Za-z0-9._-]+$", vid):
+            return "", False
+        old_path = os.path.join(project.dir, ".studio", "word", "versions", f"{vid}.docx")
+        cur_path = os.path.join(project.dir, "document.docx")
+        if not os.path.isfile(old_path) or not os.path.isfile(cur_path):
+            return "", False
+        try:
+            from docx import Document as _Doc
+
+            old_lines = [p.text for p in _Doc(old_path).paragraphs if p.text.strip()]
+            cur_lines = [p.text for p in _Doc(cur_path).paragraphs if p.text.strip()]
+            raw_diff = "\n".join(
+                difflib.unified_diff(old_lines, cur_lines, fromfile=f"snapshot:{vid}", tofile="current.docx", n=1, lineterm="")
+            ).strip()
+        except Exception:  # noqa: BLE001
+            return "", False
+
+    if not raw_diff:
+        return "", False
+    if len(raw_diff) > cap:
+        return raw_diff[:cap] + "\n... [diff truncated]", True
+    return raw_diff, False
+
+
+def _draft_messages(title: str, snap: dict, context: str | None, diff_context: str | None = None) -> list[dict]:
     loc = snap.get("location") or {}
     loc_bits = "；".join(f"{k}={loc[k]}" for k in LOCATION_KEYS if loc.get(k) is not None)
     user = (
@@ -626,6 +698,12 @@ def _draft_messages(title: str, snap: dict, context: str | None) -> list[dict]:
         user += f"\n\n作者标注的修改位置：{loc_bits}"
     if context and context.strip():
         user += f"\n\n作者补充的上下文 / 已做修改说明：\n{context.strip()[: _CLIP['context']]}"
+    if diff_context and diff_context.strip():
+        user += (
+            "\n\n稿件真实修订 Diff（快照 → 当前版本，请严格基于以下真实改动总结 edits_summary，"
+            "切勿编造未在 Diff 中出现的修改）：\n"
+            f"```diff\n{diff_context.strip()[: _DIFF_CONTEXT_MAX]}\n```"
+        )
     user += "\n\n请起草这条意见的作者回复。"
     # system 首行 [patent-studio:<kind>] 供 mock 供应商与用量记录识别场景（kind 不入 prompts.KINDS）
     return [
@@ -650,7 +728,12 @@ def _parse_draft_response(raw_text: str) -> tuple[str, str, list[str]]:
 
 
 def prepare_draft_context_with_round(
-    store, pid: str, item_id: str, context: str | None = None
+    store,
+    pid: str,
+    item_id: str,
+    context: str | None = None,
+    *,
+    include_snapshot_diff: bool = False,
 ) -> tuple[str, list[dict], int]:
     project = store.get(pid)
     d = project.dir
@@ -663,12 +746,20 @@ def prepare_draft_context_with_round(
             "category": it["category"],
             "text": it["text"],
             "location": it.get("location"),
+            "snapshot": it.get("snapshot"),
         }
-    return d, _draft_messages(project.title, snap, context), expected_round
+    diff_ctx = ""
+    if include_snapshot_diff and snap.get("snapshot"):
+        diff_ctx, _trunc = extract_snapshot_diff_context(project, snap)
+    return d, _draft_messages(project.title, snap, context, diff_context=diff_ctx), expected_round
 
 
-def prepare_draft_context(store, pid: str, item_id: str, context: str | None = None) -> tuple[str, list[dict]]:
-    d, messages, _round = prepare_draft_context_with_round(store, pid, item_id, context)
+def prepare_draft_context(
+    store, pid: str, item_id: str, context: str | None = None, *, include_snapshot_diff: bool = False
+) -> tuple[str, list[dict]]:
+    d, messages, _round = prepare_draft_context_with_round(
+        store, pid, item_id, context, include_snapshot_diff=include_snapshot_diff
+    )
     return d, messages
 
 
@@ -692,7 +783,14 @@ def save_draft_result(
 
 
 async def generate_draft(
-    store, pid: str, ai, item_id: str, context: str | None = None, *, user: str | None = None
+    store,
+    pid: str,
+    ai,
+    item_id: str,
+    context: str | None = None,
+    *,
+    user: str | None = None,
+    include_snapshot_diff: bool = False,
 ) -> tuple[dict, list[str]]:
     """AI 起草单条回复建议 → (条目, warnings)。
 
@@ -701,7 +799,9 @@ async def generate_draft(
     只写 ai_draft——用户手写的 response / edits_summary 一律不动，稿件文件零接触。
     user=调用者标识，随用量行落盘（.studio/ai-usage.jsonl）。
     AiError → RebuttalError(kind="ai_<kind>", status=e.status)，路由层统一翻译。"""
-    d, messages, expected_round = prepare_draft_context_with_round(store, pid, item_id, context)
+    d, messages, expected_round = prepare_draft_context_with_round(
+        store, pid, item_id, context, include_snapshot_diff=include_snapshot_diff
+    )
     try:
         r = await ai.chat(messages, "interactive", project_dir=d, user=user)
         resp, summ, warnings = _parse_draft_response(r.text)
@@ -766,8 +866,43 @@ def _expand_latex_excerpt(project, max_chars: int) -> tuple[str, int]:
     expanded = _read_recursive(main_rel)
     if not expanded.strip():
         return "", 0
-    total = len(expanded)
-    return expanded[:max_chars], total
+    # 剥离 \begin{document} 前的导言区（避免宏包定义吃满摘录预算），并去除 \end{document} 之后内容
+    m_begin = re.search(r"\\begin\{document\}", expanded)
+    body = expanded[m_begin.end() :] if m_begin else expanded
+    m_end = re.search(r"\\end\{document\}", body)
+    if m_end:
+        body = body[: m_end.start()]
+    body = body.strip()
+    total = len(body)
+    if total <= max_chars:
+        return body, total
+    # 超长稿件按章节边界预算抽样，确保摘要、方法、实验与结论均有代表片段
+    sec_splits = [
+        m.start()
+        for m in re.finditer(r"(?m)^[ \t]*(?:\\(?:section|chapter)\*?\{|\\begin\{abstract\})", body)
+    ]
+    if len(sec_splits) < 2:
+        return body[:max_chars], total
+    chunks: list[str] = []
+    if sec_splits[0] > 0 and body[: sec_splits[0]].strip():
+        chunks.append(body[: sec_splits[0]].strip())
+    for i, st in enumerate(sec_splits):
+        en = sec_splits[i + 1] if i + 1 < len(sec_splits) else len(body)
+        seg = body[st:en].strip()
+        if seg:
+            chunks.append(seg)
+    sep = "\n\n[...]\n\n"
+    avail = max(400, max_chars - len(sep) * max(0, len(chunks) - 1))
+    per_budget = max(200, avail // len(chunks))
+    sampled: list[str] = []
+    used = 0
+    for idx_c, seg in enumerate(chunks):
+        rem_chunks = len(chunks) - idx_c
+        budget = min(len(seg), max(per_budget, (avail - used) // rem_chunks))
+        piece = seg[:budget]
+        sampled.append(piece)
+        used += len(piece)
+    return sep.join(sampled)[:max_chars], total
 
 
 def _extract_word_excerpt(project, max_chars: int) -> tuple[str, int]:
@@ -909,6 +1044,7 @@ async def simulate_review(
     venue_clean = (venue or "").strip()[:160] or "Top International Conference / Journal"
 
     system_prompt = (
+        "[patent-studio:rebuttal_simulate_review]\n"
         f"你是 {venue_clean} 的资深同行评审专家。请基于给定的论文节选与投稿体检摘要，"
         "开展严格但建设性的投稿前模拟审稿（预演，非正式审稿意见）。"
         "严禁编造论文中不存在的实验数字或文献。只输出一个 JSON 对象，禁止 Markdown 代码围栏：\n"
@@ -922,7 +1058,7 @@ async def simulate_review(
     if preflight_summary:
         user_parts.append(f"【最新投稿体检摘要】\n{preflight_summary}")
     if excerpt:
-        trunc_note = "（已截断至字符安全上限）" if meta["truncated"] else ""
+        trunc_note = "（已按章节预算抽样）" if meta["truncated"] else ""
         user_parts.append(f"【论文正文节选{trunc_note}】\n{excerpt}")
     else:
         user_parts.append("【论文正文节选】（当前未检测到可读取的正文内容，请仅围绕标题与结构完整性给出保守预演建议。）")
@@ -933,7 +1069,7 @@ async def simulate_review(
     try:
         res = await ai_cli.chat(
             messages,
-            "interactive",
+            "heavy",
             project_dir=project.dir,
             max_tokens=4096,
             temperature=0.4,

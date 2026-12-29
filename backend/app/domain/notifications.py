@@ -111,13 +111,15 @@ def _dispatch_mail(user_ids: list[uuid.UUID], subject: str, body: str) -> None:
         loop.create_task(_send_all())
 
 
-def _project_recipients(pid: str, *, exclude_ids: set[str] | None = None) -> list[uuid.UUID]:
+def _project_recipients(
+    pid: str, *, exclude_ids: set[str] | None = None, roles: tuple[str, ...] = ("owner", "editor")
+) -> list[uuid.UUID]:
     exclude = exclude_ids or set()
     with Session(sink.engine()) as s:
         acl_rows = s.execute(
             select(ProjectAcl.user_id, ProjectAcl.role).where(
                 ProjectAcl.project_id == pid,
-                ProjectAcl.role.in_(("owner", "editor")),
+                ProjectAcl.role.in_(roles),
             )
         ).all()
         uids = [uid for uid, _role in acl_rows]
@@ -178,6 +180,9 @@ def _on_comment_mention(ev: events.Event) -> None:
     title = _project_title(ev.pid)
     href = f"#/p/{ev.pid}?c={cid}" if cid else f"#/p/{ev.pid}"
     created_at = sink.ts_of(ev.ts)
+    file_str = str(ev.data.get("file") or "").strip()
+    snippet = str(ev.data.get("snippet") or "").strip()
+    mention_body = f"{file_str}：{snippet}" if (file_str and snippet) else (snippet or file_str)
     rows: list[dict] = []
     seen: set[uuid.UUID] = set()
     for raw in raw_ids:
@@ -191,7 +196,7 @@ def _on_comment_mention(ev: events.Event) -> None:
                 "user_id": uid,
                 "kind": "mention",
                 "title": f"{_actor_name(ev)} 在《{title}》中提到了你"[:200],
-                "body": str(ev.data.get("file") or ""),
+                "body": mention_body[:300],
                 "href": href[:300],
                 "project_id": ev.pid,
                 "actor_user_id": actor_uid,
@@ -204,7 +209,7 @@ def _on_comment_mention(ev: events.Event) -> None:
         _dispatch_mail(
             list(seen),
             f"{_actor_name(ev)} 在《{title}》中提到了你"[:200],
-            str(ev.data.get("file") or ""),
+            mention_body[:300],
         )
 
 
@@ -215,7 +220,11 @@ def _on_comment_created(ev: events.Event) -> None:
     exclude = {str(x) for x in (ev.data.get("mentioned_ids") or []) if x}
     if actor_uid is not None:
         exclude.add(str(actor_uid))
-    recipients = _project_recipients(ev.pid, exclude_ids=exclude)
+    roles = ("owner", "editor", "reviewer")
+    recipients = _project_recipients(ev.pid, exclude_ids=exclude, roles=roles)
+    parent_uid = _uuid(ev.data.get("parent_author_id"))
+    if parent_uid is not None and str(parent_uid) not in exclude and parent_uid not in recipients:
+        recipients.append(parent_uid)
     if not recipients:
         return
     cid = ev.data.get("cid") or ""

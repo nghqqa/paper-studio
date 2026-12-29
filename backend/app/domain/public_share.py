@@ -107,7 +107,8 @@ async def create_link(
 
     st = await effective_settings(pid)
     allow_download = allow_download and bool(st["allow_download"])
-    if allow_comment is False or not st["allow_comment"]:
+    # 案级或参数禁批注时仅收紧 comment 权限，不静默降级 confirm 链接的定稿确认能力
+    if (allow_comment is False or not st["allow_comment"]) and scope == "comment":
         scope = "read"
     now = datetime.now(UTC)
     await init_db()
@@ -173,7 +174,8 @@ class Grant:
     def __init__(self, row, settings: dict):
         self.token: str = row.token
         self.pid: str = row.project_id
-        self.scope: str = row.scope if settings["allow_comment"] else "read"
+        self._setting_allow_comment: bool = bool(settings["allow_comment"])
+        self.scope: str = row.scope if (row.scope == "confirm" or self._setting_allow_comment) else "read"
         self.baseline: str = baseline_of(row)
         self.allow_download: bool = bool(row.allow_download) and bool(settings["allow_download"])
         self.allow_copy: bool = bool(settings["allow_copy"])
@@ -181,7 +183,7 @@ class Grant:
 
     @property
     def allow_comment(self) -> bool:
-        return self.scope in ("comment", "confirm")
+        return self._setting_allow_comment and self.scope in ("comment", "confirm")
 
     @property
     def allow_confirm(self) -> bool:
@@ -192,8 +194,16 @@ def _not_found():
     return kind_error("not_found", "审阅链接不存在")
 
 
-async def resolve(token: str, *, path: str, ip: str | None, ua: str | None, store) -> Grant:
-    """校验 token（不存在 404 / 撤销 410 share.revoked / 过期 410 share.expired），记访问，返回 Grant。"""
+async def resolve(
+    token: str,
+    *,
+    path: str,
+    ip: str | None,
+    ua: str | None,
+    store,
+    count_visit: bool | None = None,
+) -> Grant:
+    """校验 token（不存在 404 / 撤销 410 share.revoked / 过期 410 share.expired），仅 /meta 记访问量，返回 Grant。"""
     if not config.AUTH_ON:
         raise _not_found()
     from app.auth.db import SessionLocal, init_db
@@ -201,6 +211,7 @@ async def resolve(token: str, *, path: str, ip: str | None, ua: str | None, stor
 
     await init_db()
     now = datetime.now(UTC)
+    should_count = path.rstrip("/").endswith("/meta") if count_visit is None else bool(count_visit)
     async with SessionLocal() as s:
         row = await s.get(PublicShareLink, token)
         if row is None:
@@ -210,9 +221,10 @@ async def resolve(token: str, *, path: str, ip: str | None, ua: str | None, stor
         exp = row.expires_at
         if exp is not None and (exp if exp.tzinfo else exp.replace(tzinfo=UTC)) <= now:
             raise kind_error("share.expired", "审阅链接已过期")
-        row.visits = (row.visits or 0) + 1
-        row.last_visit_at = now
-        await s.commit()
+        if should_count:
+            row.visits = (row.visits or 0) + 1
+            row.last_visit_at = now
+            await s.commit()
         pid = row.project_id
         grant_row = row
     try:

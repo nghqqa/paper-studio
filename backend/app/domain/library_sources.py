@@ -375,7 +375,7 @@ async def lookup_arxiv(ident: str) -> dict[str, Any]:
         if not entries:
             raise SourceError(404, "arXiv 未返回该标识符的条目", kind="source_not_found")
         entry = entries[0]
-        title = (entry.findtext(f"{_ATOM}title") or "").strip().replace("\n", " ")
+        title = re.sub(r"\s+", " ", entry.findtext(f"{_ATOM}title") or "").strip()
         if not title or title.lower() == "error":
             raise SourceError(404, "arXiv 未找到该标识符（或标识符错误）", kind="source_not_found")
         authors = [
@@ -435,6 +435,34 @@ async def lookup_arxiv(ident: str) -> dict[str, Any]:
 # ---------------------------------------------------------------- 综合 ----
 
 
+async def search_crossref(query: str, limit: int = 5) -> list[dict[str, Any]]:
+    """Crossref query.bibliographic 标题/书目检索（供综合搜索与核验兜底共用）。"""
+    q = (query or "").strip()
+    if len(q) < 2:
+        return []
+    cache_key = f"crossref-search:{q.lower()}:{limit}"
+    hit = _cache_get(cache_key)
+    if hit is not None:
+        return hit
+    r = await _get(
+        "api.crossref.org",
+        f"https://api.crossref.org/works?query.bibliographic={_q(q)}&rows={min(limit, 20)}"
+        + (f"&mailto={config.CROSSREF_MAILTO}" if config.CROSSREF_MAILTO else ""),
+    )
+    items = r.json().get("message", {}).get("items", [])
+    rows: list[dict[str, Any]] = []
+    for item in items:
+        fields = _crossref_work_to_fields(item)
+        if fields.get("title"):
+            rows.append({
+                "source": "crossref", "matched": True, "query": q, "fields": fields,
+                "retraction": _retraction_from_crossref(item)
+                or {"status": "unknown", "source": "crossref", "checked_at": time.time()},
+            })
+    _cache_put(cache_key, rows)
+    return rows
+
+
 async def search(query: str, limit: int = 5) -> list[dict[str, Any]]:
     """标题/关键词搜索：Crossref bibliographic + OpenAlex 交叉混排去重（按 DOI/标题）。"""
     q = (query or "").strip()
@@ -448,20 +476,7 @@ async def search(query: str, limit: int = 5) -> list[dict[str, Any]]:
     if hit is not None:
         return hit
     try:
-        r = await _get(
-            "api.crossref.org",
-            f"https://api.crossref.org/works?query.bibliographic={_q(q)}&rows={min(limit, 20)}"
-            + (f"&mailto={config.CROSSREF_MAILTO}" if config.CROSSREF_MAILTO else ""),
-        )
-        items = r.json().get("message", {}).get("items", [])
-        for item in items:
-            fields = _crossref_work_to_fields(item)
-            if fields.get("title"):
-                crossref_rows.append({
-                    "source": "crossref", "matched": True, "query": q, "fields": fields,
-                    "retraction": _retraction_from_crossref(item)
-                    or {"status": "unknown", "source": "crossref", "checked_at": time.time()},
-                })
+        crossref_rows.extend(await search_crossref(q, limit))
     except SourceError as e:
         errors.append(f"Crossref：{e.message}")
     try:
@@ -474,13 +489,18 @@ async def search(query: str, limit: int = 5) -> list[dict[str, Any]]:
             results.append(cr)
         if oa is not None:
             results.append(oa)
-    # 去重：DOI 优先，其次规范化标题
+    # 去重：DOI 优先，其次规范化标题（保留中文字符，空标题不互相折叠）
     seen: set[str] = set()
     deduped = []
-    for c in results:
+    for idx_i, c in enumerate(results):
         doi = (c["fields"].get("doi") or "").lower()
-        tn = re.sub(r"[^a-z0-9]+", "", (c["fields"].get("title") or "").lower())[:120]
-        key = f"doi:{doi}" if doi else f"t:{tn}"
+        tn = re.sub(r"[^a-z0-9\u4e00-\u9fff]+", "", (c["fields"].get("title") or "").lower())[:120]
+        if doi:
+            key = f"doi:{doi}"
+        elif tn:
+            key = f"t:{tn}"
+        else:
+            key = f"empty:{idx_i}"
         if key in seen:
             continue
         seen.add(key)

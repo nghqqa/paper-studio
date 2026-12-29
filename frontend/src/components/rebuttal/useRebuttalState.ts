@@ -47,6 +47,9 @@ export function useRebuttalState({
   const [aiBusy, setAiBusy] = useState(false)
   const [draftItemId, setDraftItemId] = useState<string | null>(null)
   const [streamingDraft, setStreamingDraft] = useState<string | null>(null)
+  const [useSnapshotDiff, setUseSnapshotDiff] = useState(true)
+  const [snapshotDiffPreview, setSnapshotDiffPreview] = useState<{ itemId: string; diff: string; truncated: boolean } | null>(null)
+  const [diffLoading, setDiffLoading] = useState(false)
   const draftAbortRef = useRef<AbortController | null>(null)
 
   useEffect(() => {
@@ -191,8 +194,10 @@ export function useRebuttalState({
     setStreamingDraft('')
     let raw = ''
     try {
+      const includeSnapshotDiff = Boolean(selected.snapshot && useSnapshotDiff)
       const r = await rebuttalApi.draftStream(pid, targetId, undefined, {
         signal: ac.signal,
+        includeSnapshotDiff,
         onDelta: (chunk) => {
           if (draftAbortRef.current !== ac) return
           raw += chunk
@@ -213,6 +218,23 @@ export function useRebuttalState({
         setStreamingDraft(null)
         setAiBusy(false)
       }
+    }
+  }
+
+  const pullSnapshotDiff = async () => {
+    if (!selected || !selected.snapshot || diffLoading) return
+    setDiffLoading(true)
+    setBanner('')
+    try {
+      const res = await rebuttalApi.snapshotDiff(pid, selected.id)
+      setSnapshotDiffPreview({ itemId: selected.id, diff: res.diff, truncated: res.truncated })
+      if (!res.diff) {
+        setNotice(tr('快照与当前稿件之间暂无文本改动', 'No text diff found between snapshot and current manuscript'))
+      }
+    } catch (e) {
+      setBanner(msgOf(e))
+    } finally {
+      setDiffLoading(false)
     }
   }
 
@@ -262,6 +284,11 @@ export function useRebuttalState({
     aiBusy,
     draftItemId,
     streamingDraft,
+    useSnapshotDiff,
+    setUseSnapshotDiff,
+    snapshotDiffPreview,
+    diffLoading,
+    pullSnapshotDiff,
     exportFmt,
     rounds,
     viewRound,

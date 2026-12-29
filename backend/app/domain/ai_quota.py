@@ -168,21 +168,50 @@ def check(uid: str | None, now: float | None = None) -> None:
 _INFLIGHT_ESTIMATE = 2000  # 在途请求的预留估值：上游 usage 未知前，按典型调用预留一档
 
 
+def _inflight_path() -> str:
+    return os.path.join(config.PROJECTS_DIR, QUOTA_DIR, "_inflight.json")
+
+
+def _proj_key(project_dir: str | None) -> str:
+    if not project_dir:
+        return ""
+    return os.path.realpath(project_dir)
+
+
+def _load_inflight(day: str) -> dict:
+    p = _inflight_path()
+    if os.path.isfile(p):
+        try:
+            with open(p, encoding="utf-8") as f:
+                row = json.load(f)
+            if isinstance(row, dict) and row.get("day") == day:
+                return {
+                    "day": day,
+                    "org": max(0, int(row.get("org") or 0)),
+                    "projects": {str(k): max(0, int(v or 0)) for k, v in (row.get("projects") or {}).items()},
+                }
+        except Exception:  # noqa: BLE001
+            pass
+    return {"day": day, "org": 0, "projects": {}}
+
+
 def reserve(uid: str | None, est: int = _INFLIGHT_ESTIMATE, now: float | None = None,
             project_dir: str | None = None) -> int:
     """请求时预留（check+扣减在同一 flock 内，封住「上游调用在途时排队请求继续放行」的超额窗口）。
-    同步校验：per-user (org.ai_user_daily_tokens)、机构总预算 (org.ai_daily_tokens)、项目级 (settings.ai_daily_tokens)。
-    返回实际预留值（不限额时 0）。落账用 settle(actual, cushion) 多退少补；
-    上游失败未回调 on_record 的极端路径会滞留预留值（≤est，跨日自然归零）。"""
+    同步校验并为 user / org / project 三个维度均记入在途预留，消除并发 TOCTOU。"""
     cap = limit()
     org_cap = org_limit()
     proj_cap = project_limit(project_dir)
     if cap <= 0 and org_cap <= 0 and proj_cap <= 0:
         return 0
     est = max(1, int(est))
+    day = _day_now(now)
+    pkey = _proj_key(project_dir)
     with atomic.studio_lock(config.PROJECTS_DIR, "ai-quota"):
+        inflight = _load_inflight(day)
+        rem_caps: list[int] = []
         if org_cap > 0:
-            org_used = org_used_today(now)
+            org_used = org_used_today(now) + inflight["org"]
             if org_used >= org_cap:
                 raise kind_error(
                     "budget",
@@ -190,8 +219,9 @@ def reserve(uid: str | None, est: int = _INFLIGHT_ESTIMATE, now: float | None = 
                     "自带 API Key（账户 → AI 接入）不受此限，或明日再试／联系管理员调整。",
                     detail={"scope": "org", "used": org_used, "quota": org_cap},
                 )
+            rem_caps.append(max(0, org_cap - org_used))
         if proj_cap > 0 and project_dir:
-            proj_used = project_used_today(project_dir, now)
+            proj_used = project_used_today(project_dir, now) + inflight["projects"].get(pkey, 0)
             if proj_used >= proj_cap:
                 raise kind_error(
                     "budget",
@@ -199,21 +229,38 @@ def reserve(uid: str | None, est: int = _INFLIGHT_ESTIMATE, now: float | None = 
                     "自带 API Key（账户 → AI 接入）不受此限，或明日再试／调整项目预算。",
                     detail={"scope": "project", "used": proj_used, "quota": proj_cap},
                 )
-        if cap <= 0:
+            rem_caps.append(max(0, proj_cap - proj_used))
+        row = None
+        used = 0
+        if cap > 0:
+            row = _load(uid, now)
+            used = int(row.get("used") or 0)
+            if used >= cap:
+                raise kind_error(
+                    "budget",
+                    f"你的今日 AI 用量已达上限（{used}/{cap} tokens）。自带 API Key（账户 → AI 接入）不受此限，"
+                    "或明日再试／联系管理员调整。",
+                    detail={"scope": "user", "used": used, "quota": cap},
+                )
+            rem_caps.append(max(0, cap - used))
+
+        grant = min(est, *rem_caps) if rem_caps else 0
+        if grant <= 0:
             return 0
-        row = _load(uid, now)
-        used = int(row.get("used") or 0)
-        if used >= cap:
-            raise kind_error(
-                "budget",
-                f"你的今日 AI 用量已达上限（{used}/{cap} tokens）。自带 API Key（账户 → AI 接入）不受此限，"
-                "或明日再试／联系管理员调整。",
-                detail={"scope": "user", "used": used, "quota": cap},
-            )
-        grant = min(est, max(0, cap - used))
-        row["used"] = used + grant
-        row["updated_at"] = time.time() if now is None else now
-        atomic.write_json(quota_path(uid), row)
+        ts = time.time() if now is None else now
+        if cap > 0 and row is not None:
+            row["used"] = used + grant
+            row["updated_at"] = ts
+            atomic.write_json(quota_path(uid), row)
+        inflight_dirty = False
+        if org_cap > 0:
+            inflight["org"] += grant
+            inflight_dirty = True
+        if proj_cap > 0 and pkey:
+            inflight["projects"][pkey] = inflight["projects"].get(pkey, 0) + grant
+            inflight_dirty = True
+        if inflight_dirty:
+            atomic.write_json(_inflight_path(), inflight)
         return grant
 
 
@@ -223,20 +270,33 @@ def today(now: float | None = None) -> str:
 
 
 def settle(uid: str | None, actual: int, grant: int, now: float | None = None,
-           day: str | None = None) -> None:
-    """落账结算（净额）：used = used - grant + actual。grant = 当时 reserve 返回的预留值；
-    后续上游尝试以 grant=0 结算（纯累加实际用量）。actual 与 grant 同时为 0 时不动作。
-    day=预留发生日：当前计数日已跨天时静默跳过——旧预留不冲减新一天的用量。"""
+           day: str | None = None, project_dir: str | None = None) -> None:
+    """落账结算（净额）：used = used - grant + actual，并同步释放 org/project 在途预留。"""
     actual, grant = int(actual or 0), int(grant or 0)
     if actual <= 0 and grant <= 0:
         return
+    cur_day = _day_now(now)
+    pkey = _proj_key(project_dir)
     with atomic.studio_lock(config.PROJECTS_DIR, "ai-quota"):
-        row = _load(uid, now)
-        if day is not None and row.get("day") != day:
+        if day is not None and day != cur_day:
             return
-        row["used"] = max(0, int(row.get("used") or 0) - grant + actual)
-        row["updated_at"] = time.time() if now is None else now
-        atomic.write_json(quota_path(uid), row)
+        user_cap = limit()
+        if user_cap > 0 or actual > 0:
+            row = _load(uid, now)
+            user_deduct = grant if user_cap > 0 else 0
+            row["used"] = max(0, int(row.get("used") or 0) - user_deduct + actual)
+            row["updated_at"] = time.time() if now is None else now
+            atomic.write_json(quota_path(uid), row)
+        if grant > 0 and os.path.isfile(_inflight_path()):
+            inflight = _load_inflight(cur_day)
+            inflight["org"] = max(0, inflight["org"] - grant)
+            if pkey and pkey in inflight["projects"]:
+                rem = max(0, inflight["projects"][pkey] - grant)
+                if rem == 0:
+                    inflight["projects"].pop(pkey, None)
+                else:
+                    inflight["projects"][pkey] = rem
+            atomic.write_json(_inflight_path(), inflight)
 
 
 def overview() -> list[dict]:

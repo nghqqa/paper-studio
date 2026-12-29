@@ -3,6 +3,7 @@ import { yCollab } from 'y-codemirror.next'
 import type { Extension } from '@codemirror/state'
 import {
   buildCollabWsUrl,
+  type CollabFallbackReason,
   type CollabStateSnapshot,
   type CollabStatus,
   LatexCollabSession,
@@ -51,7 +52,7 @@ export function useLatexCollab({
   reloadTick: number
   onSynced?: (text: string) => void
   onRemoteUpdate?: (text: string) => void
-  onFallback?: (reason: 'disabled' | 'auth' | 'disconnected') => void
+  onFallback?: (reason: CollabFallbackReason) => void
 }): UseLatexCollabResult {
   const onSyncedRef = useRef(onSynced)
   onSyncedRef.current = onSynced
@@ -73,8 +74,10 @@ export function useLatexCollab({
   const color = useMemo(() => userColor || pickCollabColor(userName), [userColor, userName])
 
   const [activeSession, setActiveSession] = useState<LatexCollabSession | null>(null)
+  const [everSynced, setEverSynced] = useState(false)
 
   useEffect(() => {
+    setEverSynced(false)
     if (!shouldConnect || !active) {
       setActiveSession(null)
       setSnap({
@@ -92,8 +95,14 @@ export function useLatexCollab({
       canWrite,
       // 不预先插入初始正文，避免与服务端 SYNC_STEP2 产生双份文本，由 SYNC_STEP2 权威初始化
       initialContent: '',
-      onState: (next) => setSnap(next),
-      onSynced: (text) => onSyncedRef.current?.(text),
+      onState: (next) => {
+        if (next.synced) setEverSynced(true)
+        setSnap(next)
+      },
+      onSynced: (text) => {
+        setEverSynced(true)
+        onSyncedRef.current?.(text)
+      },
       onRemoteUpdate: (text) => onRemoteUpdateRef.current?.(text),
       onFallback: (reason) => onFallbackRef.current?.(reason),
     })
@@ -101,16 +110,24 @@ export function useLatexCollab({
     session.connect()
     return () => {
       session.destroy()
+      setEverSynced(false)
       setActiveSession((cur) => (cur === session ? null : cur))
     }
   }, [shouldConnect, pid, active, userName, color, canWrite, reloadTick])
 
+  // 首次同步后进入 reconnecting 时保持 yCollab 挂载，离线编辑写入 Y.Doc，重连后自动 CRDT 合并；仅在最终 fallback 或销毁时卸载
+  const keepMounted = Boolean(
+    activeSession &&
+      (snap.synced || everSynced) &&
+      (snap.status === 'connected' || snap.status === 'reconnecting'),
+  )
+
   const extension = useMemo<Extension | null>(() => {
-    if (!activeSession || snap.status !== 'connected' || !snap.synced) return null
+    if (!keepMounted || !activeSession) return null
     return yCollab(activeSession.ytext, activeSession.awareness, {
       undoManager: activeSession.undoManager,
     })
-  }, [activeSession, snap.status, snap.synced])
+  }, [activeSession, keepMounted])
 
   return {
     status: snap.status,
@@ -119,6 +136,6 @@ export function useLatexCollab({
     peers: snap.peers,
     extension,
     session: activeSession,
-    isLive: Boolean(activeSession && snap.status === 'connected' && snap.synced),
+    isLive: keepMounted,
   }
 }

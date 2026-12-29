@@ -103,6 +103,9 @@ async def export_docx(pid: str, request: Request, user: auth.CurrentUser = None)
         raise HTTPException(404, {"kind": "not_found", "message": "DOCX 导出未开启（PATENT_STUDIO_DOCX_EXPORT=on）"})
     store = request.app.state.store
     store.get(pid)
+    from app.domain import latex_collab
+
+    await latex_collab.flush_project_rooms(pid)
     try:
         manifest = await asyncio.to_thread(docx_export.export_docx, store, pid)
     except projects_domain.ProjectError as e:
@@ -125,6 +128,9 @@ async def export_word(
 ):
     store = request.app.state.store
     store.get(pid)
+    from app.domain import latex_collab
+
+    await latex_collab.flush_project_rooms(pid)
     prof = body.profile if body else "academic"
     eq_layout = body.eq_layout if body else "tab"
     try:
@@ -142,7 +148,8 @@ async def list_word_exports(pid: str, request: Request):
 
 
 @router.get("/latex/word-exports/{eid}/artifacts/{name}")
-async def word_export_artifact(pid: str, eid: str, name: str, request: Request):
+async def word_export_artifact(pid: str, eid: str, name: str, request: Request, user: auth.CurrentUser = None):
+    await auth.check_download_allowed(pid, user, request=request)
     store = request.app.state.store
     project = store.get(pid)
     try:
@@ -165,9 +172,10 @@ async def list_docx_exports(pid: str, request: Request):
 
 
 @router.get("/latex/docx-exports/{eid}/artifacts/{name}")
-async def docx_export_artifact(pid: str, eid: str, name: str, request: Request):
+async def docx_export_artifact(pid: str, eid: str, name: str, request: Request, user: auth.CurrentUser = None):
     if not config.DOCX_EXPORT_ON:
         raise HTTPException(404, {"kind": "not_found", "message": "DOCX 导出未开启"})
+    await auth.check_download_allowed(pid, user, request=request)
     store = request.app.state.store
     project = store.get(pid)
     try:
@@ -198,6 +206,9 @@ async def preview_submission_package(
 ):
     """预览干净投稿压缩包文件清单、被裁剪媒体及 arXiv 体积警告（不落盘）。"""
     project = request.app.state.store.get(pid)
+    from app.domain import latex_collab
+
+    await latex_collab.flush_project_rooms(pid)
     opts = body or SubmissionExportIn()
     try:
         res = await asyncio.to_thread(
@@ -219,9 +230,14 @@ async def export_submission_package(
     pid: str,
     request: Request,
     body: SubmissionExportIn | None = None,
+    user: auth.CurrentUser = None,
 ):
     """导出干净投稿 ZIP（去注释 / 附 .bbl / 裁剪未引用图片）。"""
+    await auth.check_download_allowed(pid, user, request=request)
     project = request.app.state.store.get(pid)
+    from app.domain import latex_collab
+
+    await latex_collab.flush_project_rooms(pid)
     opts = body or SubmissionExportIn()
     try:
         res = await asyncio.to_thread(
@@ -242,9 +258,14 @@ async def export_revision_kit(
     pid: str,
     request: Request,
     body: RevisionKitIn | None = None,
+    user: auth.CurrentUser = None,
 ):
     """一键打包大修返修三件套 ZIP（终稿 PDF + 高亮 Diff PDF + 审稿回复信）。"""
+    await auth.check_download_allowed(pid, user, request=request)
     project = request.app.state.store.get(pid)
+    from app.domain import latex_collab
+
+    await latex_collab.flush_project_rooms(pid)
     diff_id = body.diff_id if body else None
     try:
         zip_bytes, encoded_name = await asyncio.to_thread(

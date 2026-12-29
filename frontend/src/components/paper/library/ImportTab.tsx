@@ -29,6 +29,7 @@ export function ImportTab({
   const [targetBib, setTargetBib] = useState('')
   const [newBibName, setNewBibName] = useState('')
   const [renames, setRenames] = useState<Record<number, string>>({})
+  const [previewSeq, setPreviewSeq] = useState(0)
   const [zotOpen, setZotOpen] = useState(false)
   const [zotSource, setZotSource] = useState<ZoteroImportSource | null>(null)
   const [pdfFiles, setPdfFiles] = useState<PdfExtractFileReport[] | null>(null)
@@ -46,6 +47,8 @@ export function ImportTab({
     try {
       const r = await libraryApi.import(pid, payload)
       setPreview(r)
+      setPreviewSeq((n) => n + 1)
+      setRenames({})
       setZotSource(null)
       setPdfFiles(null)
       setTargets(new Set(r.entries.map((_, i) => i)))
@@ -68,6 +71,8 @@ export function ImportTab({
     try {
       const r = await libraryApi.extractPdf(pid, pdfs)
       setPreview(r)
+      setPreviewSeq((n) => n + 1)
+      setRenames({})
       setZotSource(null)
       setPdfFiles(r.files)
       setTargets(new Set(r.entries.map((_, i) => i)))
@@ -120,13 +125,18 @@ export function ImportTab({
         baseSha,
         zotSource ?? undefined,
       )
+      const pdfSuffix = r.attached_pdfs
+        ? tr(`，已自动归档 ${r.attached_pdfs} 份 PDF 原文`, `, auto-attached ${r.attached_pdfs} PDF(s)`)
+        : ''
       await onDone(
         tr(
-          `已导入 ${r.reference_ids.length} 条${zotSource ? `（来自 Zotero「${zotSource.group_name}」）` : ''}到 ${lib?.mode === 'bib' ? targetBib : '项目文献清单'}`,
-          `Imported ${r.reference_ids.length} entr${r.reference_ids.length === 1 ? 'y' : 'ies'}${zotSource ? ` (from Zotero "${zotSource.group_name}")` : ''} into ${lib?.mode === 'bib' ? targetBib : 'project library'}`,
+          `已导入 ${r.reference_ids.length} 条${zotSource ? `（来自 Zotero「${zotSource.group_name}」）` : ''}到 ${lib?.mode === 'bib' ? targetBib : '项目文献清单'}${pdfSuffix}`,
+          `Imported ${r.reference_ids.length} entr${r.reference_ids.length === 1 ? 'y' : 'ies'}${zotSource ? ` (from Zotero "${zotSource.group_name}")` : ''} into ${lib?.mode === 'bib' ? targetBib : 'project library'}${pdfSuffix}`,
         ),
       )
       setPreview(null)
+      setPreviewSeq((n) => n + 1)
+      setRenames({})
       setText('')
       setZotSource(null)
       setPdfFiles(null)
@@ -248,6 +258,8 @@ export function ImportTab({
         onSetZotSource={setZotSource}
         onPreviewEntries={(r, src) => {
           setPreview(r)
+          setPreviewSeq((n) => n + 1)
+          setRenames({})
           setZotSource(src)
           setTargets(new Set(r.entries.map((_, i) => i)))
         }}
@@ -323,7 +335,7 @@ export function ImportTab({
           </div>
           <ul className="space-y-1">
             {preview.entries.map((e, i) => (
-              <li key={i} className="rounded border border-line bg-panel p-1.5">
+              <li key={`${previewSeq}-${e.citation_key}-${i}`} className="rounded border border-line bg-panel p-1.5">
                 <label className="flex items-start gap-1.5">
                   <input
                     type="checkbox"
@@ -343,12 +355,17 @@ export function ImportTab({
                     <span className="flex flex-wrap items-center gap-1 text-fg-muted">
                       <input
                         className="w-40 rounded border border-line bg-app px-1"
-                        defaultValue={e.citation_key}
+                        value={renames[i] ?? e.citation_key}
                         onChange={(ev) => setRenames((p) => ({ ...p, [i]: ev.target.value.trim() }))}
                         title={tr('导入时的 citation key（可改）', 'Citation key on import (editable)')}
                         data-testid={`library-import-key-${i}`}
                       />
                       {e.year && <span>· {e.year}</span>}
+                      {e.staged_pdf_token && (
+                        <span className="rounded bg-info-bg px-1 text-2xs text-info-fg">
+                          {tr('将自动归档 PDF', 'PDF will auto-attach')}
+                        </span>
+                      )}
                       {e.key_conflict && <span className="text-warning">{tr('key 与现有条目冲突', 'Key conflicts with existing entry')}</span>}
                       {e.duplicates.map((d) => (
                         <span key={d.kind} className="rounded bg-warning/10 px-1 text-warning">

@@ -520,12 +520,19 @@ def test_double_blind_ruleset(matrix):
     st = statuses(owner.post(url, json={"ruleset": "double-blind"}).json()["report"])
     assert st["blind-author-terms"] == "warn"
 
-    # 请求 blind_terms 优先于项目设置：换成未命中的词 → pass（张三不再被扫描）
+    # 请求 blind_terms 优先于项目设置：换成未命中的词 → 正文 pass；非空 creator/lastModifiedBy 仍告警
     doc_path(matrix).write_bytes(with_core_props(
         build_doc_bytes(GOOD_DOC), "张三", "李四"))
     r = owner.post(url, json={"ruleset": "double-blind", "blind_terms": ["王五"]})
     st = statuses(r.json()["report"])
     assert st["blind-author-terms"] == "pass"
+    assert st["blind-docprops"] == "warn"
+
+    # 清空文档属性作者后 blind-docprops → pass
+    doc_path(matrix).write_bytes(with_core_props(
+        build_doc_bytes(GOOD_DOC), "", ""))
+    r = owner.post(url, json={"ruleset": "double-blind", "blind_terms": ["王五"]})
+    st = statuses(r.json()["report"])
     assert st["blind-docprops"] == "pass"
 
     # 基金词命中（正文显式资助表述，无需屏蔽词即可给确定结论）
@@ -548,7 +555,8 @@ def test_double_blind_without_terms_unknown(matrix):
     report = r.json()["report"]
     st = statuses(report)
     assert st["blind-author-terms"] == "unknown"
-    assert st["blind-docprops"] == "unknown"
+    # python-docx 默认写入 creator="python-docx"，非空文档属性作者即使未配屏蔽词也应告警
+    assert st["blind-docprops"] == "warn"
     assert st["blind-funding-terms"] == "pass"
     ev = next(it["evidence"] for it in report["items"] if it["rule_id"] == "blind-author-terms")
     assert "未配置" in ev

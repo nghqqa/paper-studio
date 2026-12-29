@@ -149,7 +149,7 @@ async def public_meta(token: str, request: Request):
     g = await _grant(token, request)
     store = request.app.state.store
     project = store.get(g.pid)
-    return public_share.meta(project, g, _org_name(project), "")
+    return await asyncio.to_thread(public_share.meta, project, g, _org_name(project), "")
 
 
 @router.get("/api/public/{token}/pdf")
@@ -170,6 +170,35 @@ async def public_pdf(token: str, request: Request, build_id: str | None = None):
         "X-Review-Version": str(snap["review_version"]),
         "X-Review-Sha": str(snap["review_sha"] or ""),
         "X-Build-Id": str(snap["review_build_id"] or ""),
+    }
+    return Response(data, media_type="application/pdf", headers=headers)
+
+
+@router.get("/api/public/{token}/diff-pdf")
+async def public_diff_pdf(token: str, request: Request, diff_id: str | None = None):
+    """公开审阅页修订对比版（latexdiff）水印 PDF；沿用 public.py 水印与下载权限校验。"""
+    g = await _grant(token, request)
+    store = request.app.state.store
+    project = store.get(g.pid)
+    if str(project.settings.get("source_format") or "") != "latex":
+        raise kind_error("not_found", "当前项目不是 LaTeX 工程，无修订对比 PDF")
+    diffs = await asyncio.to_thread(latex_diff.list_diffs, project)
+    picked = None
+    if diff_id:
+        picked = next((row for row in diffs if (row.get("diff_id") or row.get("id")) == diff_id and row.get("status") == "ok"), None)
+    else:
+        picked = next((row for row in diffs if row.get("status") == "ok"), None)
+    if not picked:
+        raise kind_error("not_found", "尚未生成可用的修订对比 PDF")
+    did = str(picked.get("diff_id") or picked.get("id") or "")
+    path = await asyncio.to_thread(latex_diff.diff_pdf_path, project, did)
+    data, ok = await asyncio.to_thread(public_share.watermarked_pdf, path, token)
+    disposition = "attachment" if g.allow_download else "inline"
+    headers = {
+        "Content-Disposition": f"{disposition}; filename*=UTF-8''{quote(project.title + '-diff.pdf')}",
+        "Cache-Control": "no-store",
+        "X-Watermark": "footer" if ok else "unavailable",
+        "X-Diff-Id": did,
     }
     return Response(data, media_type="application/pdf", headers=headers)
 
@@ -198,11 +227,8 @@ def _sanitize_public_comment(raw: dict) -> dict:
 @router.get("/api/public/{token}/comments")
 async def public_comments(token: str, request: Request):
     g = await _grant(token, request)
-    comments = [
-        _sanitize_public_comment(c.to_dict())
-        for c in load_reanchored(request.app.state.store, g.pid)
-        if c.source == "client"
-    ]
+    loaded = await asyncio.to_thread(load_reanchored, request.app.state.store, g.pid)
+    comments = [_sanitize_public_comment(c.to_dict()) for c in loaded if c.source == "client"]
     return comments
 
 
@@ -212,24 +238,30 @@ async def add_public_comment(token: str, body: PublicCommentIn, request: Request
     if not g.allow_comment:
         raise kind_error("share.scope", "此链接仅可阅读，不能批注")
     d = request.app.state.store.get(g.pid).dir
-    async with comments_mod.ledger_lock(d):
+    guest_name = body.guest()
+
+    def _write_public_comment():
         with comments_mod.file_lock(d):  # R92：跨进程写锁（见 comments.file_lock）
             comments = comments_mod.load(d)
-            c = comments_mod.create(
+            item = comments_mod.create(
                 comments_mod.anchor_from_dict(body.anchor.model_dump()),
                 body.body,
-                comments_mod.Author(id=None, name=body.guest()),
+                comments_mod.Author(id=None, name=guest_name),
                 source="client",
             )
-            comments.append(c)
+            comments.append(item)
             comments_mod.save(d, comments)
+            return item
+
+    async with comments_mod.ledger_lock(d):
+        c = await asyncio.to_thread(_write_public_comment)
     events.emit(
         "share.commented",
         pid=g.pid,
         actor=None,
-        data={"token": g.token, "cid": c.id, "name": body.guest(), "quote": body.body[:QUOTE_MAX]},
+        data={"token": g.token, "cid": c.id, "name": guest_name, "quote": body.body[:QUOTE_MAX]},
     )
-    return c.to_dict()
+    return _sanitize_public_comment(c.to_dict())
 
 
 @router.post("/api/public/{token}/confirm")
@@ -239,7 +271,8 @@ async def public_confirm(token: str, body: PublicConfirmIn, request: Request):
         raise kind_error("share.scope", "此链接不能确认定稿")
     ip, ua = _client(request)
     project = request.app.state.store.get(g.pid)
-    rec = public_share.confirm(
+    rec = await asyncio.to_thread(
+        public_share.confirm,
         project,
         g,
         body.name.strip(),

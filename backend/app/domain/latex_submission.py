@@ -23,35 +23,97 @@ from app.domain.projects import ProjectError
 
 MEDIA_EXTS = frozenset({".png", ".jpg", ".jpeg", ".pdf", ".eps", ".svg"})
 _PRECOMPRESSED_EXTS = frozenset({".png", ".jpg", ".jpeg", ".pdf", ".eps"})
+_BUILD_TEMP_EXTS = frozenset({".aux", ".log", ".out", ".toc", ".fls", ".fdb_latexmk"})
 ARXIV_WARN_BYTES = 50 * 1024 * 1024
 
 _BEGIN_VERBATIM_RE = re.compile(
-    r"\\begin\{(verbatim\*|verbatim|lstlisting|minted|Verbatim|comment)\}"
+    r"\\begin\{(verbatim\*|verbatim|lstlisting|minted|Verbatim)\}"
 )
+_BEGIN_COMMENT_RE = re.compile(r"\\begin\{comment\}")
+_END_COMMENT_RE = re.compile(r"\\end\{comment\}")
+_MAGIC_COMMENT_RE = re.compile(r"^[ \t]*%!\s*(?:TEX|BIB)\b", re.IGNORECASE)
 _GRAPHICS_PATH_RE = re.compile(r"\\graphicspath\s*\{((?:\s*\{[^{}]*\}\s*)+)\}")
 _BRACE_DIR_RE = re.compile(r"\{([^{}]*)\}")
-_INC_GFX_RE = re.compile(r"\\(?:includegraphics|includesvg|overpic)(?:\s*\[[^\]]*\])?\s*\{([^}]+)\}")
+_INC_GFX_RE = re.compile(
+    r"\\(?:includegraphics|includesvg|overpic|includepdf|pgfimage)(?:\s*\[[^\]]*\])?\s*\{([^}]+)\}"
+)
+
+
+def _is_build_temp(rel: str) -> bool:
+    low = rel.lower()
+    if low.endswith(".synctex.gz"):
+        return True
+    return os.path.splitext(low)[1] in _BUILD_TEMP_EXTS
+
+
+def _skip_braced_arg(line: str, start: int) -> int:
+    """从 start（允许前导空白）跳过一个配平的 {...} 参数并返回结束后的下标；无则返回 start。"""
+    n = len(line)
+    i = start
+    while i < n and line[i] in " \t":
+        i += 1
+    if i >= n or line[i] != "{":
+        return start
+    depth = 0
+    while i < n:
+        ch = line[i]
+        if ch == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    return n
 
 
 def _line_comment_start(line: str) -> int | None:
-    """返回首个未转义 % 的下标（考虑偶数个连续反斜杠为换行符 \\\\）；无则返回 None。"""
-    bs = 0
-    for idx, ch in enumerate(line):
+    """返回首个未转义 % 的下标（跳过 \\verb / \\url{...} / \\href{...} 内的 % 及 \\% 转义）；无则返回 None。"""
+    n = len(line)
+    i = 0
+    while i < n:
+        ch = line[i]
         if ch == "\\":
-            bs += 1
-        elif ch == "%":
-            if bs % 2 == 0:
-                return idx
-            bs = 0
-        else:
-            bs = 0
+            # \verb*<delim>...<delim> 或 \verb<delim>...<delim>
+            if line.startswith("\\verb", i) and (i + 5 < n):
+                j = i + 5
+                if j < n and line[j] == "*":
+                    j += 1
+                if j < n and not line[j].isalpha():
+                    delim = line[j]
+                    end = line.find(delim, j + 1)
+                    if end == -1:
+                        return None
+                    i = end + 1
+                    continue
+            # \url{...} 或 \href{...}{...} 首参中的 % 不算注释（如 %20 URL 编码）
+            for cmd in ("\\url", "\\href"):
+                clen = len(cmd)
+                if line.startswith(cmd, i) and (i + clen >= n or not line[i + clen].isalpha()):
+                    after = _skip_braced_arg(line, i + clen)
+                    if after > i + clen:
+                        i = after
+                        break
+            else:
+                # 常规转义字符：\% 跳过 2 字符不触发注释；\\ 跳过 2 字符使紧随的 % 仍被识别
+                i += 2 if i + 1 < n else 1
+                continue
+            continue
+        if ch == "%":
+            return i
+        i += 1
     return None
 
 
 def strip_tex_comments(tex: str) -> str:
-    """剥离 .tex 注释行与行内注释；完整保留 \\% 转义与 verbatim 类环境原文。"""
+    """剥离 .tex 注释行、行内注释与 \\begin{comment}...\\end{comment} 块；
+    保留 \\% 转义、\\verb/\\url/\\href 内 %、%!TEX/%!BIB 魔法注释、行尾续行 % 与 verbatim 类环境原文。"""
     out: list[str] = []
     active_env: str | None = None
+    in_comment_env = False
     for line in tex.splitlines(keepends=True):
         if active_env is not None:
             out.append(line)
@@ -59,13 +121,49 @@ def strip_tex_comments(tex: str) -> str:
                 active_env = None
             continue
 
+        eol = "\r\n" if line.endswith("\r\n") else ("\n" if line.endswith("\n") else "")
+        if in_comment_env:
+            m_end = _END_COMMENT_RE.search(line)
+            if not m_end:
+                continue
+            in_comment_env = False
+            line = line[m_end.end() :]
+            if not line.strip():
+                continue
+
+        if _MAGIC_COMMENT_RE.match(line):
+            out.append(line)
+            continue
+
+        # 剥离非注释区的 \begin{comment}...\end{comment} 块（支持同行与跨行）
+        while True:
+            c_probe = _line_comment_start(line)
+            head = line[:c_probe] if c_probe is not None else line
+            m_cb = _BEGIN_COMMENT_RE.search(head)
+            if not m_cb:
+                break
+            m_ce = _END_COMMENT_RE.search(line, m_cb.end())
+            if m_ce:
+                line = line[: m_cb.start()] + line[m_ce.end() :]
+                continue
+            before = line[: m_cb.start()]
+            in_comment_env = True
+            line = (before.rstrip(" \t") + eol) if before.strip() else ""
+            break
+        if not line:
+            continue
+
         c_idx = _line_comment_start(line)
         if c_idx is not None:
-            eol = "\r\n" if line.endswith("\r\n") else ("\n" if line.endswith("\n") else "")
             code = line[:c_idx]
+            comment_body = line[c_idx + 1 :].rstrip("\r\n")
             if not code.strip():
                 continue
-            kept = code.rstrip(" \t") + eol
+            # 保留行尾续行 %（裸 % 或紧贴代码无前导空白的 %），同时去除注释文本
+            if not comment_body.strip() or not code[-1].isspace():
+                kept = code + "%" + eol
+            else:
+                kept = code.rstrip(" \t") + eol
         else:
             kept = line
 
@@ -125,17 +223,26 @@ def latest_build_bbl(project, *, read_bytes: bool = True) -> tuple[str, bytes, i
     main = build.get("main") or (project.settings.get("latex") or {}).get("main") or "main.tex"
     stem = os.path.splitext(main)[0]
     build_dir = os.path.join(latex_build.builds_dir(project), build["build_id"])
+    cands: list[tuple[float, str, int]] = []
+    seen_paths: set[str] = set()
     for cand_rel in (f"{stem}.bbl", f"{os.path.basename(stem)}.bbl"):
         p = os.path.join(build_dir, *cand_rel.split("/"))
+        rp = os.path.normpath(p)
+        if rp in seen_paths:
+            continue
+        seen_paths.add(rp)
         if os.path.isfile(p):
             size = os.path.getsize(p)
             if size > 0:
-                if not read_bytes:
-                    return f"{stem}.bbl", b"", size
-                with open(p, "rb") as f:
-                    data = f.read()
-                return f"{stem}.bbl", data, len(data)
-    return None
+                cands.append((os.path.getmtime(p), p, size))
+    if not cands:
+        return None
+    _mtime, best_path, best_size = max(cands, key=lambda x: x[0])
+    if not read_bytes:
+        return f"{stem}.bbl", b"", best_size
+    with open(best_path, "rb") as f:
+        data = f.read()
+    return f"{stem}.bbl", data, len(data)
 
 
 def _require_latex(project) -> None:
@@ -160,15 +267,26 @@ def build_submission_package(
     all_rels: set[str] = set()
     sizes_by_rel: dict[str, int] = {}
     tex_raw: dict[str, bytes] = {}
+    style_raw: dict[str, bytes] = {}
     other_files: dict[str, bytes] = {}
     for item in source_entries:
         rel = item["path"]
+        if _is_build_temp(rel):
+            continue
         all_rels.add(rel)
         sizes_by_rel[rel] = int(item.get("size") or 0)
-        if rel.lower().endswith(".tex"):
+        low = rel.lower()
+        if low.endswith(".tex"):
             real = latex_build.resolve_source_path(project, rel)
             with open(real, "rb") as f:
                 tex_raw[rel] = f.read()
+        elif low.endswith((".cls", ".sty")):
+            real = latex_build.resolve_source_path(project, rel)
+            with open(real, "rb") as f:
+                data = f.read()
+            style_raw[rel] = data
+            if create_zip:
+                other_files[rel] = data
         elif create_zip:
             real = latex_build.resolve_source_path(project, rel)
             with open(real, "rb") as f:
@@ -178,8 +296,15 @@ def build_submission_package(
         rel: strip_tex_comments(data.decode("utf-8", errors="replace"))
         for rel, data in tex_raw.items()
     }
+    media_scan_map = {
+        **tex_clean_map,
+        **{
+            rel: strip_tex_comments(data.decode("utf-8", errors="replace"))
+            for rel, data in style_raw.items()
+        },
+    }
     media_rels = {rel for rel in all_rels if os.path.splitext(rel)[1].lower() in MEDIA_EXTS}
-    referenced_media = find_referenced_media_in_texts(tex_clean_map, all_rels) if prune_unused_media else set(media_rels)
+    referenced_media = find_referenced_media_in_texts(media_scan_map, all_rels) if prune_unused_media else set(media_rels)
 
     out_files: dict[str, bytes] = {}
     out_sizes: dict[str, int] = {}

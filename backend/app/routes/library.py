@@ -48,8 +48,11 @@ def _build_library_payload(project, mode: str) -> dict:
     from app.domain.latex_build import list_source_files
 
     files = list_source_files(project) if mode == "bib" else None
+    cite_counts: dict[str, int] = {}
     if mode == "bib":
         cited = library.scan_tex_citations(project, files=files)
+        for ck, rows in (cited.get("usage") or {}).items():
+            cite_counts[ck] = sum(int(r.get("count") or 0) for r in rows)
         digest = library.sources_digest(project, files=files, cited=cited)
         cached = library.load_rebuild_cache(project.dir, digest)
         if cached is not None:
@@ -66,6 +69,10 @@ def _build_library_payload(project, mode: str) -> dict:
         index = load_index(project.dir)
         diag = diagnostics(index, project)
         diag["parse_errors"] = []
+        order_set = set(index.citation_order or [])
+        for e in index.entries:
+            if e.reference_id in order_set:
+                cite_counts[e.citation_key] = 1
     pdfs = library_pdf.attached_map(project.dir)
     entries_out = []
     for e in index.entries:
@@ -78,6 +85,7 @@ def _build_library_payload(project, mode: str) -> dict:
         "schema_version": index.schema_version,
         "entries": entries_out,
         "diagnostics": diag,
+        "cite_counts": cite_counts,
         "bib_files": bib_files(project, files=files) if mode == "bib" else [],
         "cite_style": detect_cite_style(project, files=files) if mode == "bib" else None,
         "source_labels": library.SOURCE_LABELS,
@@ -131,8 +139,12 @@ async def commit_entries(pid: str, body: CommitIn, request: Request, user: auth.
     new_rids: list[str] = []
     new_sha = None
     entries: list[LibraryEntry] = []
+    staged_tokens: list[str | None] = []
     for raw in body.entries:
-        ent = LibraryEntry.model_validate({**raw, "reference_id": library.new_reference_id()})
+        cleaned = dict(raw)
+        tok = cleaned.pop("staged_pdf_token", None)
+        staged_tokens.append(str(tok).strip() if tok else None)
+        ent = LibraryEntry.model_validate({**cleaned, "reference_id": library.new_reference_id()})
         if not KEY_RE.match(ent.citation_key):
             raise kind_error("validation", f"citation key 不合法：{ent.citation_key}", detail=ent.citation_key)
         if not ent.raw_bibtex:
@@ -147,7 +159,7 @@ async def commit_entries(pid: str, body: CommitIn, request: Request, user: auth.
             )
         for ent in entries:
             ent.bib_files = [body.target_bib]
-        await asyncio.to_thread(
+        new_sha = await asyncio.to_thread(
             library.append_entries_to_bib, project, body.target_bib, entries, body.base_sha
         )
         hints = {(body.target_bib, ent.citation_key): ent.reference_id for ent in entries}
@@ -160,11 +172,25 @@ async def commit_entries(pid: str, body: CommitIn, request: Request, user: auth.
             index.entries.append(ent)
         await asyncio.to_thread(library.save_index, project.dir, index)
         new_rids = [e.reference_id for e in entries]
+    attached_pdfs = 0
+    for rid, tok in zip(new_rids, staged_tokens):
+        if tok:
+            try:
+                res = await asyncio.to_thread(library_pdf.consume_staged_pdf, project.dir, tok, rid)
+                if res is not None:
+                    attached_pdfs += 1
+            except ValueError:
+                pass
     if body.source and body.source.provider == "zotero":
         await asyncio.to_thread(
             _record_zotero_import, project.dir, body.source, len(entries), body.target_bib
         )
-    return {"reference_ids": new_rids, "bib_sha": new_sha, "total": len(index.entries)}
+    return {
+        "reference_ids": new_rids,
+        "bib_sha": new_sha,
+        "total": len(index.entries),
+        "attached_pdfs": attached_pdfs,
+    }
 
 
 class BibFileIn(BaseModel):

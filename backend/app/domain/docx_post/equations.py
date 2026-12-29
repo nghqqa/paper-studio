@@ -76,10 +76,27 @@ def apply_eq_layout(docx_path: str, mode: str = "tab", col_w: int | None = None)
             if nxt is None or nxt.tag != W + "p" or not _is_number_para(nxt):
                 continue
             next_p = nxt
-            num_run = nxt.findall(W + "r")[-1]
+            nxt_runs = nxt.findall(W + "r")
+            num_run = nxt_runs[0]
+            if len(nxt_runs) > 1:
+                # 合并拆分为多 run 的独立编号段（如 "(", "1", ")"）避免只取最后一个 run 丢数字
+                full_num = "".join(
+                    (r.find(W + "t").text or "")
+                    for r in nxt_runs
+                    if r.find(W + "t") is not None
+                )
+                first_t = num_run.find(W + "t")
+                if first_t is not None:
+                    first_t.text = full_num
         else:
             trailing = [c for c in list(p)[num_idx + 1:]
                         if c.tag != W + "bookmarkEnd"]
+
+        parent = p.getparent()
+        if parent is None:
+            continue
+        orig_ppr_el = p.find(W + "pPr")
+        orig_ppr = copy.deepcopy(orig_ppr_el) if orig_ppr_el is not None else None
 
         # 0) 若 oMathPara 前面有正文文本 runs（LaTeX 中未空行导致 Pandoc 合并到同一段），
         #    将前导正文留在原段，新建独立公式段落，保证公式始终独占一行居中！
@@ -88,7 +105,7 @@ def apply_eq_layout(docx_path: str, mode: str = "tab", col_w: int | None = None)
         has_leading_text = any(
             (t.text or "").strip() for c in before_om for t in c.iter(W + "t")
         )
-        if has_leading_text and p.getparent() is body:
+        if has_leading_text:
             eq_p = el("p")
             p.remove(omp)
             eq_p.append(omp)
@@ -99,7 +116,7 @@ def apply_eq_layout(docx_path: str, mode: str = "tab", col_w: int | None = None)
                 if tr_el.getparent() is p:
                     p.remove(tr_el)
                     eq_p.append(tr_el)
-            body.insert(list(body).index(p) + 1, eq_p)
+            parent.insert(list(parent).index(p) + 1, eq_p)
             p = eq_p
             idx_om = list(p).index(omp)
 
@@ -166,22 +183,23 @@ def apply_eq_layout(docx_path: str, mode: str = "tab", col_w: int | None = None)
                     el("jc", el("pPr", pc), val=align)
                 if child is not None:
                     pc.append(child)
-            body.replace(p, tbl)
+            parent.replace(p, tbl)
             if trailing:
                 np_ = el("p")
-                body.insert(list(body).index(tbl) + 1, np_)
+                if orig_ppr is not None:
+                    np_.append(copy.deepcopy(orig_ppr))
+                parent.insert(list(parent).index(tbl) + 1, np_)
                 for r in trailing:
                     np_.append(r)
         if mode == "tab" and trailing:
             np_ = el("p")
-            st = p.find(W + "pPr")
-            if st is not None:
-                np_.append(copy.deepcopy(st))
-            body.insert(list(body).index(p) + 1, np_)
+            if orig_ppr is not None:
+                np_.append(copy.deepcopy(orig_ppr))
+            parent.insert(list(parent).index(p) + 1, np_)
             for r in trailing:
                 np_.append(r)
-        if next_p is not None:
-            body.remove(next_p)
+        if next_p is not None and next_p.getparent() is not None:
+            next_p.getparent().remove(next_p)
         count += 1
 
     items["word/document.xml"] = ET.tostring(root, xml_declaration=True,

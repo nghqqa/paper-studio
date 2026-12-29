@@ -1,10 +1,10 @@
 # 研稿个人与课题组自托管指南
 
-适用于公开版 Paper Studio **v1.6.3**。支持个人本机单容器快速上手，也支持高校课题组在实验室服务器 / 校园网内网 / 公网 VPS 独立部署。应用容器自带 TeX Live（`pdflatex` / `xelatex` / `lualatex` / `biber`）、Pandoc、Yjs 实时协同服务和 SQLite，账号、论文源码、已保存的 Word 原稿和编译产物全部留存在部署方自有主机的 `/data` 数据卷中，数据不出课题组。
+适用于公开版 Paper Studio **v1.7.0**。支持个人本机单容器快速上手，也支持高校课题组在实验室服务器 / 校园网内网 / 公网 VPS 独立部署。应用容器自带 TeX Live（`pdflatex` / `xelatex` / `lualatex` / `biber`）、Pandoc、Yjs 实时协同服务和 SQLite，账号、论文源码、已保存的 Word 原稿和编译产物全部留存在部署方自有主机的 `/data` 数据卷中，数据不出课题组。
 
 ## 准备
 
-安装 Git 和带 Compose 的 Docker。Windows 使用 Docker Desktop 的 Linux 容器模式。用 `docker version` 确认能看到 Server，再运行 `docker compose version`。v1.6.3 公开应用镜像提供 `linux/amd64`；本指南在 x86-64 Linux 与 Windows Docker Desktop 上验证。Apple Silicon（M1–M4 Mac）和 ARM 服务器目前没有该版本的原生预构建镜像，amd64 模拟运行内存开销较高且 Word 兼容性尚待验证。
+安装 Git 和带 Compose 的 Docker。Windows 使用 Docker Desktop 的 Linux 容器模式。用 `docker version` 确认能看到 Server，再运行 `docker compose version`。v1.7.0 公开应用镜像提供 `linux/amd64`；本指南在 x86-64 Linux 与 Windows Docker Desktop 上验证。Apple Silicon（M1–M4 Mac）和 ARM 服务器目前没有该版本的原生预构建镜像，amd64 模拟运行内存开销较高且 Word 兼容性尚待验证。
 
 | 使用规模 | 推荐配置 | 建议 `.env` 资源参数 | 说明 |
 | --- | --- | --- | --- |
@@ -17,7 +17,7 @@
 ### 下载指定版本
 
 ```sh
-git clone --branch v1.6.3 --depth 1 https://github.com/nghqqa/paper-studio.git
+git clone --branch v1.7.0 --depth 1 https://github.com/nghqqa/paper-studio.git
 cd paper-studio
 ```
 
@@ -45,7 +45,7 @@ $rng.Dispose()
 
 ### 会话密钥启动校验（v1.4.10）
 
-> 本节的全部校验**从 v1.4.10 开始生效**。v1.4.9 及更早版本不做这些校验，带着示例密钥也能启动；升级到 v1.6.3 之前，请先完成本节末尾的自查。
+> 本节的全部校验**从 v1.4.10 开始生效**。v1.4.9 及更早版本不做这些校验，带着示例密钥也能启动；升级到 v1.7.0 之前，请先完成本节末尾的自查。
 
 启用账号时，应用在**开始提供服务之前**校验账号开关和实际生效的密钥。不合格时容器立即退出、端口不可达，并在日志中给出明确报错（`docker compose logs app`）。应用不会替你生成或替换密钥。
 
@@ -92,7 +92,7 @@ docker compose run --rm --no-deps --entrypoint python app -c "from app import co
 在 `.env` 中**修改已有行**。下面的端口绑定使第一次注册仅对本机开放。这里显式指定浏览器地址，是因为 `PAPER_PORT` 同时含有监听地址和端口。
 
 ```dotenv
-PAPER_STUDIO_IMAGE=ghcr.io/nghqqa/paper-studio:1.6.3
+PAPER_STUDIO_IMAGE=ghcr.io/nghqqa/paper-studio:1.7.0
 PAPER_PORT=127.0.0.1:8000
 PAPER_STUDIO_PUBLIC_ORIGIN=http://127.0.0.1:8000
 ```
@@ -365,8 +365,8 @@ docker compose -p paper-restore-01 --env-file ../paper-backup-01/restore.env -f 
 在一台可访问外网的机器上拉取并打包镜像：
 
 ```sh
-docker pull --platform linux/amd64 ghcr.io/nghqqa/paper-studio:1.6.3
-docker save ghcr.io/nghqqa/paper-studio:1.6.3 | gzip > paper-studio-1.6.3.tar.gz
+docker pull --platform linux/amd64 ghcr.io/nghqqa/paper-studio:1.7.0
+docker save ghcr.io/nghqqa/paper-studio:1.7.0 | gzip > paper-studio-1.7.0.tar.gz
 
 # 如需同时离线部署 Word 编辑器：
 docker pull --platform linux/amd64 onlyoffice/documentserver:10.0.0
@@ -376,11 +376,11 @@ docker save onlyoffice/documentserver:10.0.0 | gzip > onlyoffice-10.0.0.tar.gz
 将 `.tar.gz` 文件和本仓库代码拷贝到实验室服务器后导入并启动（跳过联网拉取）：
 
 ```sh
-docker load -i paper-studio-1.6.3.tar.gz
+docker load -i paper-studio-1.7.0.tar.gz
 # 如需 Word：docker load -i onlyoffice-10.0.0.tar.gz
 docker compose up -d --pull never app
 ```
 
 ### 从源码构建
 
-先在 `.env` 将 `PAPER_STUDIO_IMAGE` 改为本地名称（如 `paper-studio:local-v1.6.3`），在对应版本的仓库根目录执行 `docker compose build app`，再执行 `docker compose up -d --no-build --pull never app`。国内网络可取消 `.env` 中 `APT_MIRROR`、`PYPI_MIRROR`、`NPM_MIRROR` 的注释以显著加速构建，见[环境变量示例](../.env.example)。
+先在 `.env` 将 `PAPER_STUDIO_IMAGE` 改为本地名称（如 `paper-studio:local-v1.7.0`），在对应版本的仓库根目录执行 `docker compose build app`，再执行 `docker compose up -d --no-build --pull never app`。国内网络可取消 `.env` 中 `APT_MIRROR`、`PYPI_MIRROR`、`NPM_MIRROR` 的注释以显著加速构建，见[环境变量示例](../.env.example)。

@@ -504,8 +504,10 @@ def test_on_bulk_checks_each_project(on):
     assert res[1]["ok"] is False and "权限不足" in res[1]["error"]
     assert res[2]["ok"] is False and "不存在" in res[2]["error"]  # 非成员 ∧ pid 不存在 ⇒ 404 not_found（W5）
     assert cases.load_case(str(projects / "system")).status == "drafting"
-    # editor 全部 403
+    # editor：list_state 允许（与单项目 /list-state 同口径），status 仍需 agent ⇒ 403
     r = c["editor"].post("/api/projects/bulk", json={"pids": ["method"], "action": "list_state", "state": "archived"})
+    assert r.json()["results"][0]["ok"] is True
+    r = c["editor"].post("/api/projects/bulk", json={"pids": ["method"], "action": "status", "status": "review"})
     assert r.json()["results"][0]["ok"] is False
     # 超管全过；list_state 落在超管自己的视角
     r = c["boss"].post(

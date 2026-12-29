@@ -9,6 +9,8 @@ from datetime import UTC, datetime
 
 FORMATS = ("docx", "md", "tex")
 _CATEGORY_ZH = {"major": "重大", "minor": "次要", "editorial": "编辑性", "general": "一般"}
+_CATEGORY_EN = {"major": "Major", "minor": "Minor", "editorial": "Editorial", "general": "General"}
+_CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 
 _TEX_ESCAPES = {
     "\\": r"\textbackslash{}",
@@ -23,31 +25,64 @@ _TEX_ESCAPES = {
     "^": r"\textasciicircum{}",
 }
 _TEX_RE = re.compile("|".join(re.escape(k) for k in _TEX_ESCAPES))
+_TEX_RICH_KEEP_RE = re.compile(
+    r"\$\$[\s\S]*?\$\$"
+    r"|\\\[[\s\S]*?\\\]"
+    r"|\\\([\s\S]*?\\\)"
+    r"|(?<!\\)\$[^$\n]+?(?<!\\)\$"
+    r"|\\(?:[a-zA-Z]*[cC]ite[a-zA-Z]{0,6}|autocite|parencite|textcite|footcite)\*?(?:\[[^\]]*\]){0,2}\{[^{}]*\}"
+    r"|\\(?:ref|eqref|autoref|cref|Cref|vref|Vref|pageref)\*?\{[^{}]*\}"
+)
 
 
-def _location_desc(it: dict) -> str:
+def _is_cjk_letter(project: dict, items: list[dict]) -> bool:
+    """按标题与审稿/回复内容判断是否中文语境；纯英文稿件与回复信不得混入中文标签与宋体。"""
+    if _CJK_RE.search(str(project.get("title") or "")):
+        return True
+    for it in items:
+        for key in ("text", "response", "edits_summary"):
+            if _CJK_RE.search(str(it.get(key) or "")):
+                return True
+    return False
+
+
+def _cat_label(cat: str, is_zh: bool) -> str:
+    return _CATEGORY_ZH.get(cat, cat) if is_zh else _CATEGORY_EN.get(cat, cat)
+
+
+def _location_desc(it: dict, is_zh: bool = True) -> str:
     loc = it.get("location") or {}
     bits = []
     if loc.get("file"):
-        bits.append(str(loc["file"]) + (f" 第 {loc['line']} 行" if loc.get("line") else ""))
+        if is_zh:
+            bits.append(str(loc["file"]) + (f" 第 {loc['line']} 行" if loc.get("line") else ""))
+        else:
+            bits.append(str(loc["file"]) + (f" line {loc['line']}" if loc.get("line") else ""))
     if loc.get("section"):
-        bits.append(f"章节「{loc['section']}」")
+        bits.append(f"章节「{loc['section']}」" if is_zh else f"Section \"{loc['section']}\"")
     if loc.get("label"):
-        bits.append(f"标记 {loc['label']}")
-    return "；".join(bits)
+        bits.append(f"标记 {loc['label']}" if is_zh else f"Label {loc['label']}")
+    return ("；" if is_zh else "; ").join(bits)
 
 
-def _anchor_desc(it: dict) -> str:
+def _anchor_desc(it: dict, is_zh: bool = True) -> str:
     """工程锚点摘要行（导出用）：关联批注数 + 版本快照标识；无锚点返回空串。"""
     bits = []
     ids = it.get("comment_ids") or []
     if ids:
-        bits.append(f"关联批注 {len(ids)} 条（{', '.join('#' + c for c in ids[:3])}{'…' if len(ids) > 3 else ''}）")
+        joined = ", ".join("#" + c for c in ids[:3]) + ("…" if len(ids) > 3 else "")
+        if is_zh:
+            bits.append(f"关联批注 {len(ids)} 条（{joined}）")
+        else:
+            bits.append(f"{len(ids)} linked comment(s) ({joined})")
     snap = it.get("snapshot")
     if snap:
         ident = snap.get("vid") or str(snap.get("sha") or "")[:12]
-        bits.append(f"快照 {snap['type']} {ident}")
-    return "；".join(bits)
+        if is_zh:
+            bits.append(f"快照 {snap['type']} {ident}")
+        else:
+            bits.append(f"Snapshot {snap['type']} {ident}")
+    return ("；" if is_zh else "; ").join(bits)
 
 
 def _group_by_reviewer(items: list[dict]) -> list[tuple[str, list[dict]]]:
@@ -77,14 +112,16 @@ def _export_docx(project: dict, items: list[dict], round_no: int = 1) -> bytes:
     from docx.oxml.ns import qn
     from docx.shared import Pt
 
-    font_name = "宋体"
+    is_zh = _is_cjk_letter(project, items)
+    font_name = "宋体" if is_zh else "Times New Roman"
 
     def _font(run, size: float, bold: bool = False, italic: bool = False):
         run.font.name = font_name
         run.font.size = Pt(size)
         run.font.bold = bold
         run.font.italic = italic
-        run._element.rPr.rFonts.set(qn("w:eastAsia"), font_name)
+        if is_zh:
+            run._element.rPr.rFonts.set(qn("w:eastAsia"), font_name)
 
     def _para(doc, text: str, size: float = 12, bold: bool = False, italic: bool = False, align=None):
         p = doc.add_paragraph()
@@ -113,11 +150,14 @@ def _export_docx(project: dict, items: list[dict], round_no: int = 1) -> bytes:
 
     doc = Document()
     doc.styles["Normal"].font.name = font_name
-    doc.styles["Normal"].element.rPr.rFonts.set(qn("w:eastAsia"), font_name)
+    if is_zh:
+        doc.styles["Normal"].element.rPr.rFonts.set(qn("w:eastAsia"), font_name)
 
+    untitled = "（未命名）" if is_zh else "(Untitled)"
+    no_resp = "（尚未回复）" if is_zh else "(No response yet)"
     _para(doc, "Response to Reviewers", 22, True, align=WD_ALIGN_PARAGRAPH.CENTER)
     _para(doc, f"Round {round_no}", 13, True, align=WD_ALIGN_PARAGRAPH.CENTER)
-    _para(doc, f"Manuscript: {project.get('title') or '（未命名）'}", 12)
+    _para(doc, f"Manuscript: {project.get('title') or untitled}", 12)
     _para(doc, f"Date: {datetime.now(UTC).strftime('%Y-%m-%d')}", 12)
     _para(
         doc,
@@ -131,19 +171,21 @@ def _export_docx(project: dict, items: list[dict], round_no: int = 1) -> bytes:
     for reviewer, its in _group_by_reviewer(items):
         _para(doc, reviewer, 14, True)
         for k, it in enumerate(its, 1):
-            _para(doc, f"Comment {k}（{_CATEGORY_ZH.get(it['category'], it['category'])}）", 12, True)
+            cat = _cat_label(it["category"], is_zh)
+            heading = f"Comment {k}（{cat}）" if is_zh else f"Comment {k} ({cat})"
+            _para(doc, heading, 12, True)
             table = doc.add_table(rows=1, cols=1)
             _borders(table)
             _cell(table.rows[0].cells[0], it["text"])
             _para(doc, "", 8)
             _para(doc, "Response:", 12, True)
-            _para(doc, (it.get("response") or "").strip() or "（尚未回复）", 12)
+            _para(doc, (it.get("response") or "").strip() or no_resp, 12)
             if (it.get("edits_summary") or "").strip():
                 _para(doc, "Changes: " + it["edits_summary"].strip(), 12)
-            loc = _location_desc(it)
+            loc = _location_desc(it, is_zh=is_zh)
             if loc:
                 _para(doc, f"Location: {loc}", 12)
-            anc = _anchor_desc(it)
+            anc = _anchor_desc(it, is_zh=is_zh)
             if anc:
                 _para(doc, f"Refs: {anc}", 12)
             _para(doc, "", 10)
@@ -161,14 +203,36 @@ def _tex_escape(text: str) -> str:
     return "\n\n".join(p.replace("\n", r"\\\relax ") for p in paras)
 
 
+def _tex_escape_rich(text: str) -> str:
+    """保留回复正文中的 LaTeX 数学公式（$...$/$$...$$/\\(...\\)/\\[...\\]）与 \\cite/\\ref，仅转义普通文本。"""
+    norm = (text or "").replace("\r\n", "\n").replace("\r", "\n").strip("\n")
+    out: list[str] = []
+    pos = 0
+    for m in _TEX_RICH_KEEP_RE.finditer(norm):
+        if m.start() > pos:
+            plain = norm[pos : m.start()]
+            escaped = _TEX_RE.sub(lambda mm: _TEX_ESCAPES[mm.group(0)], plain)
+            out.append(escaped)
+        out.append(m.group(0))
+        pos = m.end()
+    if pos < len(norm):
+        out.append(_TEX_RE.sub(lambda mm: _TEX_ESCAPES[mm.group(0)], norm[pos:]))
+    joined = "".join(out)
+    paras = re.split(r"\n{2,}", joined)
+    return "\n\n".join(p.replace("\n", r"\\\relax ") for p in paras)
+
+
 def _export_tex(project: dict, items: list[dict], round_no: int = 1) -> str:
+    is_zh = _is_cjk_letter(project, items)
+    untitled = "（未命名）" if is_zh else "(Untitled)"
+    no_resp = "（尚未回复）" if is_zh else "(No response yet)"
     out = [
-        "% Response Letter — 由研稿 rebuttal 工具生成；仅用 LaTeX 通用环境（quote/itemize），无需额外宏包",
+        "% Response Letter — generated by Paper Studio rebuttal tool (standard LaTeX quote/itemize)",
         "\\section*{Response to Reviewers}",
         "",
         f"\\noindent\\textbf{{Round {round_no}}}",
         "",
-        "\\noindent\\textbf{Manuscript:} " + _tex_escape(project.get("title") or "（未命名）"),
+        "\\noindent\\textbf{Manuscript:} " + _tex_escape(project.get("title") or untitled),
         "",
         "\\noindent\\textbf{Date:} " + datetime.now(UTC).strftime("%Y-%m-%d"),
         "",
@@ -181,33 +245,41 @@ def _export_tex(project: dict, items: list[dict], round_no: int = 1) -> str:
         out.append("")
         out.append("\\begin{itemize}")
         for k, it in enumerate(its, 1):
-            cat = _CATEGORY_ZH.get(it["category"], it["category"])
-            out.append("  \\item \\textbf{Comment %d（%s）.}" % (k, _tex_escape(cat)))
+            cat = _cat_label(it["category"], is_zh)
+            heading = (
+                "  \\item \\textbf{Comment %d（%s）.}" % (k, _tex_escape(cat))
+                if is_zh
+                else "  \\item \\textbf{Comment %d (%s).}" % (k, _tex_escape(cat))
+            )
+            out.append(heading)
             out.append("  \\begin{quote}\\itshape")
-            out.append("    " + _tex_escape(it["text"]))
+            out.append("    " + _tex_escape_rich(it["text"]))
             out.append("  \\end{quote}")
-            resp = _tex_escape((it.get("response") or "").strip() or "（尚未回复）")
-            out.append("  \\textbf{Response:} " + resp)
+            resp = _tex_escape_rich((it.get("response") or "").strip() or no_resp)
+            out.append("  \\textbf{Response:} " + resp + "\\par")
             if (it.get("edits_summary") or "").strip():
-                out.append("  \\textbf{Changes:} " + _tex_escape(it["edits_summary"].strip()))
-            loc = _location_desc(it)
+                out.append("  \\textbf{Changes:} " + _tex_escape_rich(it["edits_summary"].strip()) + "\\par")
+            loc = _location_desc(it, is_zh=is_zh)
             if loc:
-                out.append("  \\textit{Location: " + _tex_escape(loc) + "}")
-            anc = _anchor_desc(it)
+                out.append("  \\textit{Location: " + _tex_escape(loc) + "}\\par")
+            anc = _anchor_desc(it, is_zh=is_zh)
             if anc:
-                out.append("  \\textit{Refs: " + _tex_escape(anc) + "}")
+                out.append("  \\textit{Refs: " + _tex_escape(anc) + "}\\par")
         out.append("\\end{itemize}")
         out.append("")
     return "\n".join(out)
 
 
 def _export_md(project: dict, items: list[dict], round_no: int = 1) -> str:
+    is_zh = _is_cjk_letter(project, items)
+    untitled = "（未命名）" if is_zh else "(Untitled)"
+    no_resp = "（尚未回复）" if is_zh else "(No response yet)"
     out = [
         "# Response to Reviewers",
         "",
         f"**Round {round_no}**",
         "",
-        f"**Manuscript:** {project.get('title') or '（未命名）'}",
+        f"**Manuscript:** {project.get('title') or untitled}",
         "",
         f"**Date:** {datetime.now(UTC).strftime('%Y-%m-%d')}",
         "",
@@ -219,22 +291,23 @@ def _export_md(project: dict, items: list[dict], round_no: int = 1) -> str:
         out.append(f"## {reviewer}")
         out.append("")
         for k, it in enumerate(its, 1):
-            cat = _CATEGORY_ZH.get(it["category"], it["category"])
-            out.append(f"### Comment {k}（{cat}）")
+            cat = _cat_label(it["category"], is_zh)
+            out.append(f"### Comment {k}（{cat}）" if is_zh else f"### Comment {k} ({cat})")
             out.append("")
             out.append("> " + it["text"].replace("\n", "\n> "))
             out.append("")
             out.append("**Response:**")
             out.append("")
-            out.append((it.get("response") or "").strip() or "（尚未回复）")
+            out.append((it.get("response") or "").strip() or no_resp)
             out.append("")
             if (it.get("edits_summary") or "").strip():
                 out.append(f"**Changes:** {it['edits_summary'].strip()}")
                 out.append("")
-            loc = _location_desc(it)
+            loc = _location_desc(it, is_zh=is_zh)
             if loc:
                 out.append(f"*Location: {loc}*")
-            anc = _anchor_desc(it)
+                out.append("")
+            anc = _anchor_desc(it, is_zh=is_zh)
             if anc:
                 out.append(f"*Refs: {anc}*")
                 out.append("")

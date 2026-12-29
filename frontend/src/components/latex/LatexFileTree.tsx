@@ -134,9 +134,10 @@ export function LatexFileTree({ files, active, dirty, onOpen, onPreview, onRenam
         )
       }
       const isActive = n.path === active
+      const isMedia = /\.(png|jpe?g|gif|webp|bmp|svg|pdf|eps|tiff?)$/i.test(n.name)
       const previewable = !n.file.editable && !!onPreview && /\.(png|jpe?g|gif|webp|bmp|svg|pdf)$/i.test(n.name)
-      const renamable = n.file.editable && !!onRenameFile
-      const deletable = n.file.editable && !!onDeleteFile
+      const renamable = (n.file.editable || isMedia) && !!onRenameFile
+      const deletable = (n.file.editable || isMedia) && !!onDeleteFile
       return (
         <div key={`f:${n.path}`} className="group/file relative">
           <button

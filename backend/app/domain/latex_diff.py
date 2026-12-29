@@ -222,6 +222,16 @@ def generate_diff_pdf(
 
             if err is None:
                 stem = os.path.splitext(main)[0]
+                # 编译前清理工作目录预置的同名构建产物，防止源树旧 PDF/日志冒充新编译结果
+                for base_stem in {stem, os.path.basename(stem)}:
+                    for ext in (".pdf", ".log", ".bbl", ".synctex.gz"):
+                        stale = os.path.join(work_dir, f"{base_stem}{ext}")
+                        if os.path.isfile(stale):
+                            try:
+                                os.remove(stale)
+                            except OSError:
+                                pass
+                compile_start = time.time() - 0.1
                 main_arg = f"./{main}"
                 compile_log = os.path.join(work_dir, "latexmk.log")
                 cmd = [
@@ -254,12 +264,18 @@ def generate_diff_pdf(
                         with open(compile_log, encoding="utf-8", errors="replace") as src_log:
                             dst_log.write(src_log.read())
 
-                produced = os.path.join(work_dir, f"{stem}.pdf")
-                if not os.path.isfile(produced):
-                    alt = os.path.join(work_dir, f"{os.path.basename(stem)}.pdf")
-                    if os.path.isfile(alt):
-                        produced = alt
-                if os.path.isfile(produced) and os.path.getsize(produced) > 0:
+                pdf_cands: list[str] = []
+                for base_stem in (stem, os.path.basename(stem)):
+                    cand = os.path.join(work_dir, f"{base_stem}.pdf")
+                    if (
+                        cand not in pdf_cands
+                        and os.path.isfile(cand)
+                        and os.path.getsize(cand) > 0
+                        and os.path.getmtime(cand) >= compile_start
+                    ):
+                        pdf_cands.append(cand)
+                produced = max(pdf_cands, key=os.path.getmtime) if pdf_cands else None
+                if produced is not None:
                     shutil.copy2(produced, os.path.join(out_dir, "diff.pdf"))
                     status = "ok"
                     err = None

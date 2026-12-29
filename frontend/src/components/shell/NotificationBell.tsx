@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { AtSign, Bell, Check, CheckCircle2, MessageSquare, UserPlus } from 'lucide-react'
+import { AtSign, Bell, CalendarClock, Check, CheckCircle2, MessageSquare, UserPlus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import {
@@ -17,6 +17,7 @@ function kindIcon(kind: AppNotification['kind']) {
   if (kind === 'invite') return <UserPlus className="size-3.5 text-primary" aria-hidden />
   if (kind === 'mention') return <AtSign className="size-3.5 text-warn-fg" aria-hidden />
   if (kind === 'confirm') return <CheckCircle2 className="size-3.5 text-ok-fg" aria-hidden />
+  if (kind === 'deadline') return <CalendarClock className="size-3.5 text-warn-fg" aria-hidden />
   return <MessageSquare className="size-3.5 text-info-fg" aria-hidden />
 }
 

@@ -22,10 +22,11 @@ export function PublishLatexDialog({ pid, figure, onClose, onPublished }: {
 }) {
   const { tr } = useI18n()
   const isChart = figure.kind !== 'diagram'
+  const canDiagramVector = !isChart && Boolean(figure.has_svg)
   const initial = useMemo(() => sanitizeStem(figure.name, figure.id), [figure])
   const [stem, setStem] = useState(initial)
   const [overwrite, setOverwrite] = useState(false)
-  const [format, setFormat] = useState<'pdf' | 'png'>('pdf')
+  const [format, setFormat] = useState<'pdf' | 'png' | 'svg'>(isChart ? 'pdf' : canDiagramVector ? 'svg' : 'png')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const [snippet, setSnippet] = useState('')
@@ -36,7 +37,7 @@ export function PublishLatexDialog({ pid, figure, onClose, onPublished }: {
     if (busy) return
     setBusy(true); setErr('')
     try {
-      const payload = isChart
+      const payload = isChart || canDiagramVector
         ? { stem: stem.trim(), overwrite, format }
         : { stem: stem.trim(), overwrite }
       const reply = await figuresApi.publishLatex(pid, figure.id, payload)
@@ -78,21 +79,32 @@ export function PublishLatexDialog({ pid, figure, onClose, onPublished }: {
           </div>
         ) : (
           <>
-            {isChart && (
+            {(isChart || canDiagramVector) && (
               <>
                 <label htmlFor="publish-latex-format">{tr('导出格式', 'Export Format')}</label>
                 <select
                   id="publish-latex-format"
                   data-testid="publish-latex-format"
                   value={format}
-                  onChange={(e) => setFormat(e.target.value as 'pdf' | 'png')}
+                  onChange={(e) => setFormat(e.target.value as 'pdf' | 'png' | 'svg')}
                 >
-                  <option value="pdf">{tr('矢量 PDF（推荐，投稿清晰）', 'Vector PDF (recommended for publication)')}</option>
-                  <option value="png">{tr('高清 PNG', 'High-Res PNG')}</option>
+                  {isChart ? (
+                    <>
+                      <option value="pdf">{tr('矢量 PDF（推荐，投稿清晰）', 'Vector PDF (recommended for publication)')}</option>
+                      <option value="svg">{tr('矢量 SVG', 'Vector SVG')}</option>
+                      <option value="png">{tr('高清 PNG', 'High-Res PNG')}</option>
+                    </>
+                  ) : (
+                    <>
+                      <option value="svg">{tr('矢量 SVG（推荐，架构图无损缩放）', 'Vector SVG (recommended, lossless diagram)')}</option>
+                      <option value="pdf">{tr('矢量 PDF（需服务端转换支持）', 'Vector PDF (requires server converter)')}</option>
+                      <option value="png">{tr('高清 PNG', 'High-Res PNG')}</option>
+                    </>
+                  )}
                 </select>
               </>
             )}
-            <label htmlFor="publish-latex-stem">{tr(`目标文件名（figures/<名称>.${isChart ? format : 'png'}）`, `Target filename (figures/<name>.${isChart ? format : 'png'})`)}</label>
+            <label htmlFor="publish-latex-stem">{tr(`目标文件名（figures/<名称>.${isChart || canDiagramVector ? format : 'png'}）`, `Target filename (figures/<name>.${isChart || canDiagramVector ? format : 'png'})`)}</label>
             <input id="publish-latex-stem" data-testid="publish-latex-stem" value={stem}
               onChange={(e) => setStem(e.target.value)} />
             <label>

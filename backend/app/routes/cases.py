@@ -301,7 +301,7 @@ def _bulk_validate(body: cases.BulkIn) -> None:
 
 
 async def _bulk_one(request: Request, body: cases.BulkIn, pid: str, user) -> None:
-    await auth.check_access(request, user, pid, "agent")
+    await auth.check_access(request, user, pid, "editor" if body.action == "list_state" else "agent")
     p = _project(request, pid)
     if body.action == "list_state":
         cases.set_state(cases.user_key(user), pid, body.state)

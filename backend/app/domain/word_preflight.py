@@ -67,13 +67,14 @@ _FUNDING_RE = re.compile(
 _JCIP_RULE_IDS = ("jcip-abstract-cn", "jcip-keywords-cn", "jcip-abstract-en", "jcip-keywords-en",
                   "jcip-sections", "jcip-placeholder", "jcip-revision", "jcip-comment",
                   "jcip-citation-integrity")
-_CN_RULE_IDS = ("cn-placeholder-residue", "cn-revision", "cn-comment", "cn-citation-integrity")
+_CN_RULE_IDS = ("cn-placeholder-residue", "cn-revision", "cn-comment", "cn-citation-integrity", "word-glossary-consistency")
 _BLIND_RULE_IDS = ("blind-author-terms", "blind-funding-terms", "blind-docprops")
 _SUBMISSION_RULE_IDS = (
     "word-ethics-statements",
     "word-figure-table-crossref",
     "word-abstract-keywords",
     "word-reference-health",
+    "word-glossary-consistency",
 )
 
 _WORD_FIG_CAPTION_RE = re.compile(r"^\s*(?:图|Figure|Fig\.)\s*(\d+(?:[-.]\d+)?)\b", re.IGNORECASE)
@@ -457,7 +458,59 @@ def run_checks(docx_bytes: bytes) -> dict:
     return {"items": items}
 
 
-def run_cn_general(docx_bytes: bytes, blind_terms=()) -> dict:
+def _iter_styled_texts(container):
+    """正文段落与表格文本（附带段落样式名，供题注识别与双盲检测使用）。"""
+    for para in container.paragraphs:
+        style_name = str(getattr(getattr(para, "style", None), "name", "") or "")
+        yield para.text, style_name
+    for table in container.tables:
+        for row in table.rows:
+            for cell in row.cells:
+                yield from _iter_styled_texts(cell)
+
+
+def _check_word_glossary_consistency(project_dir: str | None, all_texts: list[str],
+                                     rule_id: str = "word-glossary-consistency") -> dict:
+    from app.domain import glossary
+    from app.domain import latex_preflight as lp
+
+    if not project_dir:
+        return {
+            "rule_id": rule_id,
+            "status": "pass",
+            "evidence": "未配置需强制核对别名的术语条目",
+            "source": "项目术语表（glossary.json）启用条目一致性",
+        }
+    entries = [e for e in glossary.list_entries(project_dir) if e.get("enforce") and e.get("aliases")]
+    if not entries:
+        return {
+            "rule_id": rule_id,
+            "status": "pass",
+            "evidence": "未配置需强制核对别名的术语条目",
+            "source": "项目术语表（glossary.json）启用条目一致性",
+        }
+    hits: list[str] = []
+    for entry in entries:
+        term = str(entry.get("term") or "")
+        for alias in entry.get("aliases") or []:
+            alias = str(alias).strip()
+            if not alias:
+                continue
+            pat = lp._compile_alias_re(alias)
+            for idx, text in enumerate(all_texts, 1):
+                if pat.search(text):
+                    hits.append(f"第 {idx} 段「{alias}」建议统一为「{term}」")
+                    break
+    return {
+        "rule_id": rule_id,
+        "status": "warn" if hits else "pass",
+        "evidence": ("命中术语表弃用别名：" + "；".join(hits[:4])) if hits
+        else f"已核对 {len(entries)} 条术语规范，未命中弃用别名",
+        "source": "项目术语表（glossary.json）启用条目一致性",
+    }
+
+
+def run_cn_general(docx_bytes: bytes, blind_terms=(), *, project_dir: str | None = None) -> dict:
     """cn-general/1 通用中文论文投稿规范：待办/占位残留、未处理修订、未关闭批注、
     正文引用与文献表对账。blind_terms 参数与其它规则集签名统一（本规则集不使用）。"""
     del blind_terms
@@ -519,6 +572,7 @@ def run_cn_general(docx_bytes: bytes, blind_terms=()) -> dict:
     # --- 正文引用与文献表对账（与 jcip 共用实现；待办占位段不参与引用扫描） ---
     items.append(_citation_integrity_item(text_records, lambda t: bool(_CN_RESIDUE_RE.search(t)),
                                           "cn-citation-integrity", _SRC_CN_CITATION))
+    items.append(_check_word_glossary_consistency(project_dir, all_texts, "word-glossary-consistency"))
 
     return {"items": items}
 
@@ -567,12 +621,53 @@ def _core_props(zf) -> tuple[dict | None, str | None]:
     return out, None
 
 
+def _app_company(zf) -> str:
+    """提取 docProps/app.xml 中的 <Company> 字段。"""
+    try:
+        raw = zf.read("docProps/app.xml").decode("utf-8", "replace")
+    except KeyError:
+        return ""
+    try:
+        import xml.etree.ElementTree as ET
+
+        root = ET.fromstring(raw)
+    except ET.ParseError:
+        return ""
+    for el in root.iter():
+        if el.tag.split("}")[-1] == "Company" and el.text and el.text.strip():
+            return el.text.strip()
+    return ""
+
+
+def _xml_authors(xml_str: str, tags: tuple[str, ...]) -> list[str]:
+    """提取指定 XML 标签（如 comment / ins / del）上的非空 w:author 属性（去重保序）。"""
+    if not xml_str:
+        return []
+    try:
+        import xml.etree.ElementTree as ET
+
+        root = ET.fromstring(xml_str)
+    except ET.ParseError:
+        return []
+    seen: set[str] = set()
+    out: list[str] = []
+    for el in root.iter():
+        if el.tag.split("}")[-1] not in tags:
+            continue
+        for ak, av in el.attrib.items():
+            if ak.split("}")[-1] == "author":
+                val = (av or "").strip()
+                if val and val not in seen:
+                    seen.add(val)
+                    out.append(val)
+    return out
+
+
 def run_double_blind(docx_bytes: bytes, blind_terms=()) -> dict:
-    """double-blind/1 双盲匿名审查：按屏蔽词扫描正文段落、表格、页眉页脚与
-    docProps/core.xml（creator/lastModifiedBy）的身份残留；基金/资助表述独立核查。
-    未配置屏蔽词时作者词与文档属性条目如实 unknown（宁可 unknown 绝不假 pass），
-    仅基金词条目可独立给出确定结论。"""
-    zf, doc_xml, _comments_xml = _open_docx(docx_bytes)
+    """double-blind/1 双盲匿名审查：按屏蔽词扫描正文段落、表格、页眉页脚，
+    并核查 docProps/core.xml（creator/lastModifiedBy）、docProps/app.xml（Company）、
+    word/comments.xml 与 w:ins/w:del 的作者元数据泄露；基金/资助表述独立核查。"""
+    zf, doc_xml, comments_xml = _open_docx(docx_bytes)
 
     if _has_revision_markers(doc_xml) is None:
         parse_error = "document.xml 无法按 XML 解析，检查不能完整进行"
@@ -586,6 +681,9 @@ def run_double_blind(docx_bytes: bytes, blind_terms=()) -> dict:
     all_texts = list(_iter_texts(doc))
     hf_texts, hf_err = _hf_part_texts(zf)
     props, props_err = _core_props(zf)
+    company = _app_company(zf)
+    comment_authors = _xml_authors(comments_xml, ("comment",))
+    rev_authors = _xml_authors(doc_xml, ("ins", "del"))
     terms = [str(t).strip() for t in (blind_terms or ()) if str(t).strip()][:50]
     scan_pool = all_texts + hf_texts
     items: list[dict] = []
@@ -630,25 +728,32 @@ def run_double_blind(docx_bytes: bytes, blind_terms=()) -> dict:
             "命中资助/基金表述：" + "；".join(hits[:3]) if hits
             else "正文/表格/页眉页脚未发现基金或资助表述", _SRC_BLIND)
 
-    # --- 文档属性作者字段（creator/lastModifiedBy；无词 → unknown 并如实列出字段值） ---
-    if props_err:
+    # --- 文档属性、批注与修订作者元数据（非空 creator/lastModifiedBy/Company/批注/修订作者均 warn） ---
+    meta_leaks: list[str] = []
+    if props:
+        for k in ("creator", "lastModifiedBy"):
+            v = (props.get(k) or "").strip()
+            if v:
+                matched_terms = [t for t in terms if t.lower() in v.lower()]
+                if matched_terms:
+                    meta_leaks.append(f"{k}=「{v[:40]}」（命中屏蔽词「{matched_terms[0]}」）")
+                else:
+                    meta_leaks.append(f"{k}=「{v[:40]}」")
+    if company:
+        meta_leaks.append(f"app.xml Company=「{company[:40]}」")
+    if comment_authors:
+        meta_leaks.append(f"批注作者（comments.xml）：{'、'.join(a[:30] for a in comment_authors[:3])}")
+    if rev_authors:
+        meta_leaks.append(f"修订作者（w:ins/w:del）：{'、'.join(a[:30] for a in rev_authors[:3])}")
+
+    if meta_leaks:
+        add("blind-docprops", False, "文档属性/批注/修订存在作者元数据泄露：" + "；".join(meta_leaks[:4]), _SRC_BLIND)
+    elif props_err:
         add_unknown("blind-docprops", props_err, _SRC_BLIND)
     elif props is None:
         add_unknown("blind-docprops", "DOCX 无 docProps/core.xml 部件，无法核查文档属性作者字段", _SRC_BLIND)
-    elif not terms:
-        shown = "；".join(f"{k}=「{v[:40]}」" for k, v in props.items() if v) or "creator/lastModifiedBy 均为空"
-        add_unknown("blind-docprops",
-                    f"未配置屏蔽词，无法判断文档属性是否泄露作者身份（{shown}）", _SRC_BLIND)
     else:
-        hits = []
-        for k in ("creator", "lastModifiedBy"):
-            v = props.get(k) or ""
-            for term in terms:
-                if term.lower() in v.lower():
-                    hits.append(f"{k} 命中屏蔽词「{term}」")
-        add("blind-docprops", not hits,
-            "文档属性泄露：" + "；".join(hits[:3]) if hits
-            else "creator/lastModifiedBy 未命中屏蔽词", _SRC_BLIND)
+        add("blind-docprops", True, "文档属性（creator/lastModifiedBy/Company）、批注与修订均无作者元数据泄露", _SRC_BLIND)
 
     return {"items": items}
 
@@ -686,7 +791,8 @@ def run_submission_readiness(docx_bytes: bytes, *, project_dir: str | None = Non
         return {"items": _unknown_items(_SUBMISSION_RULE_IDS, "submission-readiness/1", parse_error), "parse_error": parse_error}
 
     cfg = (settings or {}).get("preflight") if isinstance((settings or {}).get("preflight"), dict) else {}
-    all_texts = [t.strip() for t in _iter_texts(doc) if (t or "").strip()]
+    styled_texts = [(t.strip(), s) for t, s in _iter_styled_texts(doc) if (t or "").strip()]
+    all_texts = [t for t, _s in styled_texts]
     full_text = "\n".join(all_texts)
     items: list[dict] = []
 
@@ -700,11 +806,13 @@ def run_submission_readiness(docx_bytes: bytes, *, project_dir: str | None = Non
     tab_caps: set[str] = set()
     fig_refs: set[str] = set()
     tab_refs: set[str] = set()
-    for t in all_texts:
+    for t, style_name in styled_texts:
+        s_low = style_name.lower()
+        is_cap_style = ("caption" in s_low) or ("题注" in s_low)
         fm = _WORD_FIG_CAPTION_RE.match(t)
         tm = _WORD_TAB_CAPTION_RE.match(t)
-        is_fig_cap = bool(fm and len(t) <= 120)
-        is_tab_cap = bool(tm and len(t) <= 120)
+        is_fig_cap = bool(fm and (is_cap_style or len(t) <= 400))
+        is_tab_cap = bool(tm and (is_cap_style or len(t) <= 400))
         if is_fig_cap and fm:
             fig_caps.add(fm.group(1))
         if is_tab_cap and tm:
@@ -717,8 +825,8 @@ def run_submission_readiness(docx_bytes: bytes, *, project_dir: str | None = Non
                 tab_refs.add(rm.group(1))
     orphan_figs = sorted(f"图{n}" for n in fig_caps if n not in fig_refs)
     orphan_tabs = sorted(f"表{n}" for n in tab_caps if n not in tab_refs)
-    dangling_figs = sorted(f"图{n}" for n in fig_refs if n not in fig_caps) if fig_caps else []
-    dangling_tabs = sorted(f"表{n}" for n in tab_refs if n not in tab_caps) if tab_caps else []
+    dangling_figs = sorted(f"图{n}" for n in fig_refs if n not in fig_caps)
+    dangling_tabs = sorted(f"表{n}" for n in tab_refs if n not in tab_caps)
     xparts: list[str] = []
     if orphan_figs or orphan_tabs:
         xparts.append("孤立图表（正文未引用）：" + "、".join((orphan_figs + orphan_tabs)[:6]))
@@ -810,6 +918,9 @@ def run_submission_readiness(docx_bytes: bytes, *, project_dir: str | None = Non
     items.append(lp.check_reference_health_entries(
         ref_entries, cfg, rule_id="word-reference-health", target_file="document.docx"
     ))
+
+    # 5. 术语表一致性
+    items.append(_check_word_glossary_consistency(project_dir, all_texts, "word-glossary-consistency"))
 
     items = _attach_word_fix_hints(items)
     items = lp.filter_disabled_items(items, lp._disabled_rules(cfg))

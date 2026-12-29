@@ -6,7 +6,7 @@ import { useI18n } from '@/lib/i18n'
 import { hasRecordedInsertAnchor, isInsertAnchor } from '../proposalApply'
 import { computeDiff } from '../proposalDiff'
 import { truncate } from './anchorUtils'
-import { effectiveProtectionFlags } from './protectionCheck'
+import { activeUnknownCitations, effectiveProtectionFlags } from './protectionCheck'
 
 const REFINE_CHIPS: ReadonlyArray<{ zh: string; en: string }> = [
   { zh: '更简洁', en: 'More concise' },
@@ -71,6 +71,8 @@ export function ProposalCard({
   const candidateText = editing ? editedText : p.suggested_text
   const parts = useMemo(() => computeDiff(p.anchor.original_text, candidateText), [p.anchor.original_text, candidateText])
   const activeFlags = useMemo(() => effectiveProtectionFlags(p, candidateText), [p, candidateText])
+  const unknownCites = useMemo(() => activeUnknownCitations(p, candidateText), [p, candidateText])
+  const hasUnknownCites = unknownCites.length > 0 || activeFlags.includes('unknown_citations')
   const hasProtection = activeFlags.length > 0
   const acked = hasProtection && ackedText === candidateText
   const isInsert = isInsertAnchor({
@@ -131,7 +133,14 @@ export function ProposalCard({
               {isOtherFile ? tr('（非当前文件）', ' (other file)') : ''}
             </span>
             {hasProtection && (
-              <span className="inline-flex items-center gap-0.5 rounded bg-warning-soft px-1 text-warning-foreground" data-testid={`proposal-flags-${p.proposal_id}`}>
+              <span
+                className={
+                  hasUnknownCites
+                    ? 'inline-flex items-center gap-0.5 rounded bg-danger-bg px-1 font-medium text-danger-fg'
+                    : 'inline-flex items-center gap-0.5 rounded bg-warning-soft px-1 text-warning-foreground'
+                }
+                data-testid={`proposal-flags-${p.proposal_id}`}
+              >
                 <FileWarning aria-hidden className="size-3" />
                 {activeFlags.map((f) => protectionLabel(f, locale)).join(tr('、', ', '))}
               </span>
@@ -182,6 +191,21 @@ export function ProposalCard({
                   {tr('在当前光标处插入', 'Insert at Cursor')}
                 </Button>
               )}
+            </div>
+          )}
+          {hasUnknownCites && (
+            <div
+              className="mt-1.5 rounded-md border border-danger-dot/40 bg-danger-bg px-2 py-1.5 text-2xs text-danger-fg"
+              role="alert"
+              data-testid={`proposal-unknown-cites-${p.proposal_id}`}
+            >
+              <span className="font-semibold">
+                {tr('疑似未入库/幻觉引文：', 'Suspected unverified/hallucinated citations: ')}
+              </span>
+              <span className="font-mono">{unknownCites.length > 0 ? unknownCites.join(', ') : tr('存在未知 \\cite 键', 'unknown \\cite key')}</span>
+              <span className="ml-1 opacity-90">
+                {tr('（项目文献库/.bib 中未找到，请先核实或导入再采纳）', '(not found in project .bib/library; verify or import before applying)')}
+              </span>
             </div>
           )}
           {hasProtection && (

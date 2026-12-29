@@ -18,6 +18,14 @@ function monthKey(y: number, m: number, d: number): string {
   return `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`
 }
 
+type MilestoneEvent = {
+  project: ProjectSummary
+  kind: 'abstract' | 'submission' | 'rebuttal' | 'camera_ready'
+  date: string
+  tagZh: string
+  tagEn: string
+}
+
 export function DeadlineCalendar({ projects }: { projects: ProjectSummary[] }) {
   const { locale, tr } = useI18n()
   const now = useMemo(() => new Date(), [])
@@ -26,17 +34,30 @@ export function DeadlineCalendar({ projects }: { projects: ProjectSummary[] }) {
   const [exporting, setExporting] = useState(false)
 
   const scheduled = useMemo(() => {
-    const byDay = new Map<string, ProjectSummary[]>()
+    const byDay = new Map<string, MilestoneEvent[]>()
     const unscheduled: ProjectSummary[] = []
+    const addEvent = (ev: MilestoneEvent) => {
+      const list = byDay.get(ev.date) ?? []
+      list.push(ev)
+      byDay.set(ev.date, list)
+    }
     for (const p of projects) {
-      const dl = (p.submission?.deadline || '').trim().slice(0, 10)
-      if (/^\d{4}-\d{2}-\d{2}$/.test(dl)) {
-        const list = byDay.get(dl) ?? []
-        list.push(p)
-        byDay.set(dl, list)
-      } else {
-        unscheduled.push(p)
+      const sub = p.submission
+      const entries: Array<{ kind: MilestoneEvent['kind']; raw?: string; tagZh: string; tagEn: string }> = [
+        { kind: 'abstract', raw: sub?.abstract_deadline, tagZh: '摘要', tagEn: 'Abstract' },
+        { kind: 'submission', raw: sub?.deadline, tagZh: '全文', tagEn: 'Paper' },
+        { kind: 'rebuttal', raw: sub?.rebuttal_deadline, tagZh: 'Rebuttal', tagEn: 'Rebuttal' },
+        { kind: 'camera_ready', raw: sub?.camera_ready_deadline, tagZh: '终稿', tagEn: 'Camera' },
+      ]
+      let hasAny = false
+      for (const e of entries) {
+        const dl = (e.raw || '').trim().slice(0, 10)
+        if (/^\d{4}-\d{2}-\d{2}$/.test(dl)) {
+          addEvent({ project: p, kind: e.kind, date: dl, tagZh: e.tagZh, tagEn: e.tagEn })
+          hasAny = true
+        }
       }
+      if (!hasAny) unscheduled.push(p)
     }
     return { byDay, unscheduled }
   }, [projects])
@@ -176,24 +197,32 @@ export function DeadlineCalendar({ projects }: { projects: ProjectSummary[] }) {
                       {isToday && <span>{tr('今天', 'Today')}</span>}
                     </div>
                     <div className="space-y-1">
-                      {list.map((p) => {
-                        const left = deadlineDays(p.submission?.deadline)
-                        const toneClass =
-                          left !== null && left < 0
+                      {list.map((ev) => {
+                        const p = ev.project
+                        const left = deadlineDays(ev.date)
+                        const rawStage = String(p.submission?.stage ?? '')
+                        const isFinished = rawStage === 'accepted' || rawStage === 'published'
+                        const toneClass = isFinished
+                          ? 'border-ok/40 bg-ok/10 text-ok'
+                          : left !== null && left < 0
                             ? 'border-danger/40 bg-danger/10 text-danger-fg'
                             : left !== null && left <= 7
                               ? 'border-warning/40 bg-warning/10 text-warning'
                               : 'border-primary/30 bg-primary/10 text-primary'
+                        const stagePrefix = ev.kind === 'submission' ? '' : `${tr(ev.tagZh, ev.tagEn)} · `
+                        const aoeTag = p.submission?.aoe ? ' (AoE)' : ''
                         return (
                           <a
-                            key={p.id}
+                            key={`${p.id}:${ev.kind}`}
                             href={`#${projectHash(p.id)}`}
                             className={cn('block truncate rounded border px-1 py-0.5 text-2xs hover:underline', toneClass)}
-                            title={`${p.title || p.id}${p.submission?.venue ? ` · ${p.submission.venue}` : ''}${locale === 'en' ? ` (${stageLabel(paperStage(p), locale)})` : `（${stageLabel(paperStage(p), locale)}）`}`}
-                            data-testid={`deadline-pill-${p.id}`}
+                            title={`${p.title || p.id}${p.submission?.venue ? ` · ${p.submission.venue}` : ''} · ${tr(ev.tagZh, ev.tagEn)}${aoeTag}${locale === 'en' ? ` (${stageLabel(paperStage(p), locale)})` : `（${stageLabel(paperStage(p), locale)}）`}`}
+                            data-testid={ev.kind === 'submission' ? `deadline-pill-${p.id}` : `deadline-pill-${p.id}-${ev.kind}`}
                           >
+                            {stagePrefix}
                             {p.submission?.venue ? `[${p.submission.venue}] ` : ''}
                             {p.title || p.id}
+                            {aoeTag}
                           </a>
                         )
                       })}

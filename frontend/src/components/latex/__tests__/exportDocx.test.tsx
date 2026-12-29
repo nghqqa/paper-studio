@@ -17,6 +17,11 @@ declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean
 }
 
+if (typeof Range !== 'undefined') {
+  Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList
+  Range.prototype.getBoundingClientRect ??= () => new DOMRect(0, 0, 0, 0)
+}
+
 vi.mock('@/lib/api/latex', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api/latex')>()
   return {

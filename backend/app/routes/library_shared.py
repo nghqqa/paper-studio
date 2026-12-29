@@ -58,7 +58,12 @@ async def _current_index(project) -> library.LibraryIndex:
 
 
 async def _persist_entry(
-    project, index: library.LibraryIndex, ent: LibraryEntry, mode: str, base_sha: str | None = None
+    project,
+    index: library.LibraryIndex,
+    ent: LibraryEntry,
+    mode: str,
+    base_sha: str | None = None,
+    old_key: str | None = None,
 ) -> dict:
     """把（已修改的）条目写回事实源并返回 {entry, bib_sha}。"""
     if mode == "bib":
@@ -70,16 +75,18 @@ async def _persist_entry(
 
         cur = await asyncio.to_thread(read_source_file, project, rel)
         library._check_base(cur, base_sha, rel)
+        search_key = old_key or ent.citation_key
         target = None
         for blk, _line, _t in library.split_bib_blocks(cur):
-            if re.search(r"@\w+\s*\{\s*" + re.escape(ent.citation_key) + r"\s*,", blk):
+            if re.search(r"@\w+\s*[({]\s*" + re.escape(search_key) + r"\s*,", blk):
                 target = blk
                 break
         if target is None:
             raise kind_error("stale", "在 .bib 中未找到该条目（可能已被直接编辑），请刷新后重试")
         new_content = cur.replace(target, new_raw, 1)
         sha = await asyncio.to_thread(library._write_bib, project, rel, new_content)
-        index2, _ = await asyncio.to_thread(library.rebuild_from_bib, project)
+        hints = {(rel, ent.citation_key): ent.reference_id}
+        index2, _ = await asyncio.to_thread(library.rebuild_from_bib, project, hints)
         out = next((e for e in index2.entries if e.reference_id == ent.reference_id), None)
         if out is not None:
             # rebuild 的对账从「写盘前的旧索引」取库外元数据，会把本次内存中的
@@ -90,6 +97,8 @@ async def _persist_entry(
             out.retraction = ent.retraction
             out.suggested = ent.suggested
             out.suggested_model = ent.suggested_model
+            out.tags = list(ent.tags)
+            out.notes = ent.notes
             cur_index = await asyncio.to_thread(load_index, project.dir)
             cur_index.entries = [
                 out if e.reference_id == out.reference_id else e for e in cur_index.entries

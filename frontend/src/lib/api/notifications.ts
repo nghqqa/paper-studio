@@ -1,4 +1,4 @@
-export type NotificationKind = 'invite' | 'mention' | 'comment' | 'confirm' | (string & {})
+export type NotificationKind = 'invite' | 'mention' | 'comment' | 'confirm' | 'deadline' | (string & {})
 
 export interface AppNotification {
   id: string

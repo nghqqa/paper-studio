@@ -14,10 +14,13 @@ export interface LatexFileRead {
   sha: string
 }
 
+export type LatexDiagnosticSeverity = 'error' | 'warning' | 'badbox'
+
 export interface LatexDiagnostic {
   file: string
   line: number | null
   message: string
+  severity?: LatexDiagnosticSeverity
 }
 
 export interface LatexBuildInfo {
@@ -225,6 +228,18 @@ export interface LatexPreflightItem {
   fix_hint?: LatexPreflightFixHint
 }
 
+export type LatexVenuePreset =
+  | 'auto'
+  | 'none'
+  | 'neurips'
+  | 'iclr'
+  | 'cvpr'
+  | 'acl_long'
+  | 'acl_short'
+  | 'ieee_conf'
+  | 'ieee_trans'
+  | 'jcip'
+
 export interface LatexPreflightReport {
   schema: string
   project_id: string
@@ -236,6 +251,8 @@ export interface LatexPreflightReport {
   digest_sha: string
   items: LatexPreflightItem[]
   parse_error?: string
+  venue_preset?: string | null
+  venue_preset_label?: string | null
 }
 
 export interface LatexPreflightPost {
@@ -439,15 +456,29 @@ export const latexApi = {
       `/api/projects/${enc(pid)}/latex/builds/${encodeURIComponent(buildId)}/synctex/edit`,
       { method: 'POST', body: JSON.stringify({ page, x, y }) },
     ),
-  /** 重命名/移动源文件（主文件自动同步编译设置） */
-  renameFile: (pid: string, rel: string, newPath: string) =>
-    req<{ ok: true; path: string; main_updated: boolean }>(
-      `/api/projects/${enc(pid)}/latex/files/${encPath(rel)}/rename`,
-      { method: 'POST', body: JSON.stringify({ new_path: newPath }) },
+  /** 查询引用某图片/媒体文件的 \includegraphics 等位置 */
+  fileReferences: (pid: string, rel: string) =>
+    req<{ path: string; references: { file: string; line: number; match: string }[] }>(
+      `/api/projects/${enc(pid)}/latex/files/${encPath(rel)}/references`,
     ),
-  /** 删除源文件（主文件会被 409 拒绝） */
+  /** 重命名/移动源文件（主文件自动同步编译设置；图片可选同步更新 \includegraphics 引用） */
+  renameFile: (pid: string, rel: string, newPath: string, opts?: { updateReferences?: boolean }) =>
+    req<{ ok: true; path: string; main_updated: boolean; updated_references?: string[] }>(
+      `/api/projects/${enc(pid)}/latex/files/${encPath(rel)}/rename`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          new_path: newPath,
+          ...(opts?.updateReferences ? { update_references: true } : {}),
+        }),
+      },
+    ),
+  /** 删除源文件（支持文本与图片/媒体；主文件会被 409 拒绝） */
   deleteFile: (pid: string, rel: string) =>
-    req<{ ok: true }>(`/api/projects/${enc(pid)}/latex/files/${encPath(rel)}`, { method: 'DELETE' }),
+    req<{ ok: true; affected_references?: { file: string; line: number; match: string }[] }>(
+      `/api/projects/${enc(pid)}/latex/files/${encPath(rel)}`,
+      { method: 'DELETE' },
+    ),
   /** AI 审稿当前文件全文（前端须先弹窗确认外发范围）→ 问题清单逐条落为 Issue */
   aiReview: (pid: string, file: string, content: string) =>
     req<{ added: number; issues: LatexIssue[] }>(`/api/projects/${enc(pid)}/latex/ai-review`,
@@ -465,7 +496,7 @@ export const latexApi = {
   },
 
   /* ---- 投稿前检查（只读体检；ruleset 缺省 = latex-general） ---- */
-  runPreflight: (pid: string, opts?: { ruleset?: LatexPreflightRuleset; blind_terms?: string[] }) =>
+  runPreflight: (pid: string, opts?: { ruleset?: LatexPreflightRuleset; blind_terms?: string[]; venue_preset?: LatexVenuePreset }) =>
     req<LatexPreflightPost>(`/api/projects/${enc(pid)}/latex/preflight`,
       { method: 'POST', body: JSON.stringify(opts ?? {}) }),
   getPreflight: (pid: string, ruleset?: LatexPreflightRuleset) =>

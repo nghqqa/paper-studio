@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { FileDown, Package, RefreshCw } from 'lucide-react'
 import type { SyncTexTarget } from '@/components/pdf/LatexPdfViewer'
 import { SubmissionExportDialog } from '../SubmissionExportDialog'
@@ -7,12 +7,14 @@ import {
   type LatexBuildInfo,
   type LatexBuildOutcome,
   type LatexDiagnostic,
+  type LatexDiagnosticSeverity,
   type WordExportManifest,
   type WordExportProfile,
 } from '@/lib/api/latex'
 import { useI18n } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 import { shortId } from '../hooks/useLatexSession'
+import { diagSeverity } from '../latexHoverAndDiagnostics'
 
 // pdf.js 体积大且依赖 DOMMatrix：随预览栏 lazy 加载，避免拉进测试环境
 const LatexPdfViewer = lazy(() => import('@/components/pdf/LatexPdfViewer'))
@@ -72,6 +74,40 @@ export function LatexPreviewPane({
 }) {
   const { tr } = useI18n()
   const [submissionOpen, setSubmissionOpen] = useState(false)
+  const diagCounts = useMemo(() => {
+    let error = 0
+    let warning = 0
+    let badbox = 0
+    for (const d of diagList) {
+      const sev = diagSeverity(d)
+      if (sev === 'error') error += 1
+      else if (sev === 'warning') warning += 1
+      else badbox += 1
+    }
+    return { error, warning, badbox }
+  }, [diagList])
+  const [diagOpen, setDiagOpen] = useState(false)
+  const [diagFilter, setDiagFilter] = useState<LatexDiagnosticSeverity | 'all'>('all')
+  useEffect(() => {
+    if (diagCounts.error > 0) {
+      setDiagOpen(true)
+      setDiagFilter('all')
+    } else if (diagList.length === 0) {
+      setDiagOpen(false)
+    }
+  }, [diagCounts.error, diagList.length])
+  const visibleDiags = useMemo(
+    () => (diagFilter === 'all' ? diagList : diagList.filter((d) => diagSeverity(d) === diagFilter)),
+    [diagList, diagFilter],
+  )
+  const toggleDiagBadge = (sev: LatexDiagnosticSeverity | 'all') => {
+    if (diagOpen && diagFilter === sev) {
+      setDiagOpen(false)
+      return
+    }
+    setDiagFilter(sev)
+    setDiagOpen(true)
+  }
   return (
     <section aria-label={tr('编译与预览', 'Build & Preview')} className="flex h-full min-h-0 min-w-0 flex-col" data-testid="latex-preview">
       <div
@@ -102,6 +138,40 @@ export function LatexPreviewPane({
             {previewState === 'stale' && <span className="text-warning">{tr('（源码已修改，预览可能过期）', ' (source edited, preview may be stale)')}</span>}
             {previewState === 'last-failed' && <span className="text-danger">{tr('（最近一次编译失败）', ' (latest build failed)')}</span>}
             {outcome && outcome.status === 'canceled' && <span className="text-warning">{tr('（已手动取消）', ' (canceled)')}</span>}
+            {diagList.length > 0 && (
+              <span className="inline-flex items-center gap-1" data-testid="latex-diag-badges">
+                {(diagCounts.error > 0 || diagCounts.warning > 0) && (
+                  <button
+                    type="button"
+                    onClick={() => toggleDiagBadge(diagCounts.error > 0 ? 'all' : 'warning')}
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-2xs font-medium transition-colors',
+                      diagCounts.error > 0
+                        ? 'bg-danger-bg text-danger-fg hover:opacity-90'
+                        : 'bg-warn-bg text-warn-fg hover:opacity-90',
+                    )}
+                    title={tr('点击展开或折叠编译诊断列表', 'Click to toggle build diagnostics')}
+                    data-testid="latex-diag-badge-summary"
+                  >
+                    {tr(
+                      `${diagCounts.error} 错误 · ${diagCounts.warning} 警告`,
+                      `${diagCounts.error} err · ${diagCounts.warning} warn`,
+                    )}
+                  </button>
+                )}
+                {diagCounts.badbox > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => toggleDiagBadge('badbox')}
+                    className="inline-flex items-center rounded-full bg-info-bg px-1.5 py-0.5 text-2xs font-medium text-info-fg transition-colors hover:opacity-90"
+                    title={tr('点击查看版心溢出（Overfull/Underfull）行', 'Click to inspect Overfull/Underfull badbox lines')}
+                    data-testid="latex-diag-badge-badbox"
+                  >
+                    {tr(`${diagCounts.badbox} 溢出`, `${diagCounts.badbox} badbox`)}
+                  </button>
+                )}
+              </span>
+            )}
             <div className="ml-auto flex flex-wrap items-center gap-1">
               {pdfDownloadUrl && (
                 <a
@@ -253,19 +323,38 @@ export function LatexPreviewPane({
         </div>
       )}
 
-      {diagList.length > 0 && (
+      {diagList.length > 0 && (diagOpen || diagCounts.error > 0) && (
         <div className="max-h-36 shrink-0 overflow-auto border-b border-line px-2 py-1" data-testid="latex-diagnostics">
-          <div className="mb-1 text-xs font-medium text-danger">{tr(`诊断（${diagList.length}）`, `Diagnostics (${diagList.length})`)}</div>
+          <div className="mb-1 flex items-center justify-between gap-2 text-xs font-medium">
+            <span className={cn(diagCounts.error > 0 ? 'text-danger' : diagCounts.warning > 0 ? 'text-warn-fg' : 'text-info-fg')}>
+              {tr(`诊断（${visibleDiags.length}）`, `Diagnostics (${visibleDiags.length})`)}
+            </span>
+            {diagFilter !== 'all' && (
+              <button
+                type="button"
+                className="text-2xs text-fg-muted underline hover:text-fg"
+                onClick={() => setDiagFilter('all')}
+              >
+                {tr('显示全部', 'Show all')}
+              </button>
+            )}
+          </div>
           <ul className="space-y-0.5">
-            {diagList.map((d, i) => {
+            {visibleDiags.map((d, i) => {
               const targetFile = d.file.replace(/^\.\//, '')
+              const sev = diagSeverity(d)
+              const sevTone =
+                sev === 'error' ? 'text-danger' : sev === 'warning' ? 'text-warn-fg' : 'text-info-fg'
+              const sevTag =
+                sev === 'error' ? tr('错误', 'ERR') : sev === 'warning' ? tr('警告', 'WARN') : tr('溢出', 'BOX')
               return (
-                <li key={i}>
+                <li key={i} data-severity={sev}>
                   <button
-                    className="w-full truncate text-left text-xs text-danger hover:underline"
+                    className={cn('w-full truncate text-left text-xs hover:underline', sevTone)}
                     onClick={() => onJumpDiag(targetFile, d.line ?? null)}
                     title={targetFile !== active ? tr(`切换到 ${targetFile} 并跳转`, `Switch to ${targetFile} and jump`) : tr('点击跳到源码行', 'Click to jump to line')}
                   >
+                    <span className="mr-1 font-mono text-2xs uppercase opacity-80">[{sevTag}]</span>
                     {d.file}
                     {d.line != null ? `:${d.line}` : ''} — {d.message}
                   </button>

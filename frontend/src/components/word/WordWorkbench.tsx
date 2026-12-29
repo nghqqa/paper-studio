@@ -409,25 +409,36 @@ function WordSession({ pid }: { pid: string }) {
     }
   }
 
-  // 引用编号重排（P1-0-B）：服务端权威 DOCX 确定性 OOXML 重排，与浏览器编辑器状态无关。
-  // 与上传同语义：基于服务器已保存版本执行——未保存修改会被丢弃（轮换 doc_key 后编辑器重开
-  // 加载最新文档），故脏稿先弹确认；409 冲突展示错误并刷新快照，绝不静默重试。
-  const handleRenumberCitations = useCallback(async (style?: WordCitationStyle): Promise<WordRenumberResult | null> => {
+  // 引用编号重排（P1-0-B）：服务端权威 DOCX 确定性 OOXML 重排。
+  // 遇脏态先自动静默保存到服务器，取得最新 sha 后再执行重排（不再丢失未保存修改）；
+  // 可选 pruneUncited 清理文末未在正文引用的文献。
+  const handleRenumberCitations = useCallback(async (style?: WordCitationStyle, opts?: { pruneUncited?: boolean }): Promise<WordRenumberResult | null> => {
     if (operation.current) return null
+    let baseSha = state?.sha
     if (dirty.current || editorPending.current) {
-      const ok = window.confirm(
-        trLive(
-          '重排引用将基于服务器已保存版本执行；当前网页编辑器中尚未保存的修改将被丢弃。建议先点「保存」再重排。是否继续？',
-          'Citation renumbering runs on the latest server-saved version; unsaved edits in the web editor will be discarded. Click Save first if needed. Continue?',
-        ),
-      )
-      if (!ok) return null
+      if (!canSave) {
+        setActionError(trLive('当前存在未保存修改且无保存权限，无法执行重排', 'Cannot renumber with unsaved changes without save permission'))
+        return null
+      }
+      const savedOk = await run('save')
+      if (!savedOk) return null
+      try {
+        const fresh = await wordApi.state(pid)
+        setState(fresh)
+        baseSha = fresh.sha
+      } catch {
+        // 使用已有 state.sha 兜底
+      }
     }
     const controller = new AbortController()
     operation.current = controller
     setRenumberBusy(true); setActionError(''); setNotice('')
     try {
-      const result = await wordApi.renumberCitations(pid, { style, expected_sha: state?.sha })
+      const result = await wordApi.renumberCitations(pid, {
+        style,
+        expected_sha: baseSha,
+        ...(opts?.pruneUncited ? { prune_uncited: true } : {}),
+      })
       controller.signal.throwIfAborted()
       dirty.current = false
       editorPending.current = false
@@ -457,7 +468,7 @@ function WordSession({ pid }: { pid: string }) {
     } finally {
       if (operation.current === controller) { operation.current = null; setRenumberBusy(false) }
     }
-  }, [pid, state?.sha])
+  }, [pid, state?.sha, canSave, run])
 
   return (
     <div className="flex h-dvh min-h-0 flex-col overflow-hidden bg-app text-fg" data-testid="word-workbench">
@@ -558,6 +569,7 @@ function WordSession({ pid }: { pid: string }) {
             stateVersion={state?.version ?? null}
             open={sidePanel}
             onClose={() => setSidePanel(null)}
+            onOpenTab={setSidePanel}
             onRenumberCitations={handleRenumberCitations}
             renumberBusy={renumberBusy}
             highlightCommentId={highlightCommentId}

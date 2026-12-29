@@ -12,6 +12,8 @@
  * deps 注入（照 saveBuild 模式）：list/read 可打桩，纯逻辑测试不碰网络。
  */
 
+import { stripCommentInLine } from './latexMathAndActions'
+
 export interface EditorSearchDeps {
   list: () => Promise<{ files: { path: string; size: number; editable: boolean }[] }>
   read: (path: string) => Promise<{ path: string; content: string }>
@@ -21,7 +23,92 @@ export interface SearchHit {
   path: string
   line: number // 1-based
   col: number // 1-based
+  length?: number
   text: string // 该行内容（过长截断）
+}
+
+export interface SearchOptions {
+  caseSensitive?: boolean
+  wholeWord?: boolean
+  ignoreComments?: boolean
+  liveOverrides?: Record<string, string>
+}
+
+const ASCII_WORD_RE = /[A-Za-z0-9_]/
+
+function isAsciiWordBoundary(line: string, start: number, end: number, query: string): boolean {
+  const first = query[0]
+  const last = query[query.length - 1]
+  if (first && ASCII_WORD_RE.test(first) && start > 0 && ASCII_WORD_RE.test(line[start - 1])) {
+    return false
+  }
+  if (last && ASCII_WORD_RE.test(last) && end < line.length && ASCII_WORD_RE.test(line[end])) {
+    return false
+  }
+  return true
+}
+
+function findLineMatches(
+  rawLine: string,
+  query: string,
+  opts?: { caseSensitive?: boolean; wholeWord?: boolean; ignoreComments?: boolean },
+): Array<{ start: number; end: number }> {
+  if (!query) return []
+  const searchArea = opts?.ignoreComments ? stripCommentInLine(rawLine) : rawLine
+  const hay = opts?.caseSensitive ? searchArea : searchArea.toLowerCase()
+  const needle = opts?.caseSensitive ? query : query.toLowerCase()
+  const out: Array<{ start: number; end: number }> = []
+  let idx = 0
+  while (idx <= hay.length - needle.length) {
+    const pos = hay.indexOf(needle, idx)
+    if (pos === -1) break
+    const end = pos + needle.length
+    if (!opts?.wholeWord || isAsciiWordBoundary(searchArea, pos, end, query)) {
+      out.push({ start: pos, end })
+      idx = Math.max(end, pos + 1)
+    } else {
+      idx = pos + 1
+    }
+  }
+  return out
+}
+
+/** 在纯文本中按查找选项执行单条或整文件安全替换，返回新文本与实际替换次数。 */
+export function replaceMatchesInText(
+  content: string,
+  query: string,
+  replacement: string,
+  opts?: {
+    caseSensitive?: boolean
+    wholeWord?: boolean
+    ignoreComments?: boolean
+    onlyHit?: { line: number; col: number }
+  },
+): { next: string; count: number } {
+  const q = query
+  if (!q) return { next: content, count: 0 }
+  const lines = content.split('\n')
+  let count = 0
+  const nextLines = lines.map((line, i) => {
+    const lineNo = i + 1
+    if (opts?.onlyHit && opts.onlyHit.line !== lineNo) return line
+    const matches = findLineMatches(line, q, opts)
+    if (!matches.length) return line
+    const targetMatches = opts?.onlyHit
+      ? matches.filter((m) => m.start + 1 === opts.onlyHit!.col)
+      : matches
+    if (!targetMatches.length) return line
+    let out = ''
+    let cursor = 0
+    for (const m of targetMatches) {
+      out += line.slice(cursor, m.start) + replacement
+      cursor = m.end
+      count += 1
+    }
+    out += line.slice(cursor)
+    return out
+  })
+  return { next: count > 0 ? nextLines.join('\n') : content, count }
 }
 
 export interface LabelHit {
@@ -120,25 +207,34 @@ export class ProjectContentIndex {
     await Promise.all(Array.from({ length: Math.min(READ_CONCURRENCY, chosen.length) }, worker))
   }
 
-  /** 大小写不敏感的全工程逐行搜索（按文件清单顺序稳定输出）。 */
-  searchAll(query: string): SearchHit[] {
-    const q = query.trim().toLowerCase()
+  /** 全工程逐行搜索：支持单行多命中、大小写、整词、忽略注释与合并当前编辑器实时内容。 */
+  searchAll(query: string, opts?: SearchOptions): SearchHit[] {
+    const q = opts?.caseSensitive ? query.trim() : query.trim()
     const hits: SearchHit[] = []
     if (!q) return hits
-    for (const path of this.order) {
-      const content = this.contents.get(path) ?? ''
+    const overrides = opts?.liveOverrides
+    const paths = [...this.order]
+    if (overrides) {
+      for (const p of Object.keys(overrides)) {
+        if (!this.contents.has(p)) paths.push(p)
+      }
+    }
+    for (const path of paths) {
+      const content = overrides && path in overrides ? overrides[path] : (this.contents.get(path) ?? '')
       const lines = content.split('\n')
       for (let i = 0; i < lines.length; i++) {
-        const col = lines[i].toLowerCase().indexOf(q)
-        if (col === -1) continue
         const raw = lines[i]
-        hits.push({
-          path,
-          line: i + 1,
-          col: col + 1,
-          text: raw.length > MAX_LINE_CHARS ? raw.slice(0, MAX_LINE_CHARS) + '…' : raw,
-        })
-        if (hits.length >= MAX_HITS) return hits
+        const matches = findLineMatches(raw, q, opts)
+        for (const m of matches) {
+          hits.push({
+            path,
+            line: i + 1,
+            col: m.start + 1,
+            length: m.end - m.start,
+            text: raw.length > MAX_LINE_CHARS ? raw.slice(0, MAX_LINE_CHARS) + '…' : raw,
+          })
+          if (hits.length >= MAX_HITS) return hits
+        }
       }
     }
     return hits
@@ -148,19 +244,22 @@ export class ProjectContentIndex {
     return this.contents.get(path)
   }
 
-  /** 全工程 .tex 的 \label{...} 收集（\ref 补全数据源）。 */
+  /** 全工程 .tex/.ltx 的 \label{...} 收集（\ref 补全数据源，忽略注释行）。 */
   collectLabels(): LabelHit[] {
     const out: LabelHit[] = []
     const re = /\\label\{([^}]+)\}/g
     for (const path of this.order) {
-      if (!path.endsWith('.tex')) continue
+      if (!/\.(?:tex|ltx)$/i.test(path)) continue
       const content = this.contents.get(path) ?? ''
-      re.lastIndex = 0
-      let m: RegExpExecArray | null
-      while ((m = re.exec(content)) !== null) {
-        const line = content.slice(0, m.index).split('\n').length
-        out.push({ name: m[1].trim(), file: path, line })
-        if (out.length >= MAX_HITS * 10) return out
+      const lines = content.split('\n')
+      for (let i = 0; i < lines.length; i++) {
+        const clean = stripCommentInLine(lines[i])
+        re.lastIndex = 0
+        let m: RegExpExecArray | null
+        while ((m = re.exec(clean)) !== null) {
+          out.push({ name: m[1].trim(), file: path, line: i + 1 })
+          if (out.length >= MAX_HITS * 10) return out
+        }
       }
     }
     return out
@@ -175,8 +274,31 @@ export class ProjectContentIndex {
     const levels: Record<string, number> = {
       part: 0, chapter: 0, section: 1, subsection: 2, subsubsection: 3, paragraph: 4,
     }
-    const secRe = /\\(part|chapter|section|subsection|subsubsection|paragraph)\*?(?:\[[^\]]*\])?\{([^}]+)\}/
+    const secHeadRe = /\\(part|chapter|section|subsection|subsubsection|paragraph)\*?(?:\s*\[[^\]]*\])?\s*\{/
     const incRe = /\\(?:input|include)\{([^}]+)\}/g
+    const extractBraced = (src: string, openBraceIdx: number): string => {
+      let depth = 0
+      let outText = ''
+      for (let idx = openBraceIdx; idx < src.length; idx++) {
+        const ch = src[idx]
+        if (ch === '\\' && idx + 1 < src.length) {
+          if (depth >= 1) outText += src.slice(idx, idx + 2)
+          idx += 1
+          continue
+        }
+        if (ch === '{') {
+          depth += 1
+          if (depth > 1) outText += ch
+        } else if (ch === '}') {
+          depth -= 1
+          if (depth === 0) return outText.trim()
+          outText += ch
+        } else if (depth >= 1) {
+          outText += ch
+        }
+      }
+      return outText.trim()
+    }
     const getText = (p: string): string | undefined => {
       if (liveOverrides && p in liveOverrides) return liveOverrides[p]
       return this.contents.get(p)
@@ -206,12 +328,15 @@ export class ProjectContentIndex {
       visited.add(path)
       const lines = content.split('\n')
       for (let i = 0; i < lines.length; i++) {
-        const lineText = lines[i]
-        if (/^\s*%/.test(lineText)) continue
-        const noComment = lineText.replace(/(^|[^\\])%.*/, '$1')
-        const sm = noComment.match(secRe)
+        const noComment = stripCommentInLine(lines[i])
+        if (!noComment.trim()) continue
+        const sm = secHeadRe.exec(noComment)
         if (sm) {
-          out.push({ file: path, line: i + 1, level: levels[sm[1]] ?? 1, title: sm[2].trim() })
+          const openIdx = sm.index + sm[0].length - 1
+          const title = extractBraced(noComment, openIdx)
+          if (title) {
+            out.push({ file: path, line: i + 1, level: levels[sm[1]] ?? 1, title })
+          }
         }
         incRe.lastIndex = 0
         let im: RegExpExecArray | null

@@ -3,19 +3,27 @@
 from __future__ import annotations
 
 import re
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import auth, config
+from app.domain import cases
 from app.domain import db_sink as sink
 from app.errors import ProjectError
 
 router = APIRouter(tags=["deadlines"])
 
 _CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_AOE_TZ = timezone(timedelta(hours=-12))
+_MILESTONE_FIELDS: tuple[tuple[str, str, str], ...] = (
+    ("abstract_deadline", "abstract", "摘要截稿"),
+    ("deadline", "submission", "全文截稿"),
+    ("rebuttal_deadline", "rebuttal", "Rebuttal 截稿"),
+    ("camera_ready_deadline", "camera_ready", "终稿截稿"),
+)
 
 
 def _ics_escape(value: str) -> str:
@@ -51,12 +59,36 @@ def _ics_fold(line: str, limit: int = 75) -> str:
     return "\r\n ".join(out)
 
 
+def _parse_milestone_date(raw: object, ref_today: date, is_finished: bool) -> tuple[str, int | None, str]:
+    text = str(raw or "").strip()
+    if not text:
+        return "", None, "unscheduled"
+    try:
+        dl_date = date.fromisoformat(text[:10])
+    except ValueError:
+        return "", None, "unscheduled"
+    days_left = (dl_date - ref_today).days
+    if is_finished:
+        status = "completed"
+    elif days_left < 0:
+        status = "overdue"
+    elif days_left <= 7:
+        status = "soon"
+    else:
+        status = "upcoming"
+    return dl_date.isoformat(), days_left, status
+
+
 async def _collect_deadlines(request: Request, user) -> tuple[list[dict], date]:
     store = request.app.state.store
     pids = await auth.visible_pids(user, store.list_ids())
+    states = cases.list_states(str(user.id)) if user is not None else {}
     today = datetime.now(config.TZ).date()
+    today_aoe = datetime.now(_AOE_TZ).date()
     items: list[dict] = []
     for pid in pids:
+        if user is not None and states.get(pid, "active") != "active":
+            continue
         try:
             p = store.get(pid)
         except ProjectError:
@@ -65,27 +97,31 @@ async def _collect_deadlines(request: Request, user) -> tuple[list[dict], date]:
         sub_dict = sub if isinstance(sub, dict) else {}
         venue = str(sub_dict.get("venue") or "").strip()
         stage = str(sub_dict.get("stage") or "drafting")
-        dl_raw = str(sub_dict.get("deadline") or "").strip()
         notes = str(sub_dict.get("notes") or "").strip()
         url = str(sub_dict.get("url") or "").strip()
-        days_left: int | None = None
-        status = "unscheduled"
-        valid_deadline = ""
-        if dl_raw:
-            try:
-                dl_date = date.fromisoformat(dl_raw[:10])
-                days_left = (dl_date - today).days
-                valid_deadline = dl_date.isoformat()
-                if days_left < 0:
-                    status = "overdue"
-                elif days_left <= 7:
-                    status = "soon"
-                else:
-                    status = "upcoming"
-            except ValueError:
-                valid_deadline = ""
-        if not valid_deadline and not venue:
+        aoe = bool(sub_dict.get("aoe") in (True, "true", "True", "1", 1))
+        ref_today = today_aoe if aoe else today
+        is_finished = stage in ("accepted", "published")
+
+        valid_deadline, days_left, status = _parse_milestone_date(sub_dict.get("deadline"), ref_today, is_finished)
+        milestones: list[dict] = []
+        for field, kind, label in _MILESTONE_FIELDS:
+            m_date, m_days, m_status = _parse_milestone_date(sub_dict.get(field), ref_today, is_finished)
+            if m_date:
+                milestones.append({
+                    "kind": kind,
+                    "label": label,
+                    "date": m_date,
+                    "days_left": m_days,
+                    "status": m_status,
+                })
+        if not valid_deadline and not milestones and not venue:
             continue
+        nearest_days = days_left
+        if nearest_days is None and milestones:
+            active_ms = [m["days_left"] for m in milestones if m["days_left"] is not None]
+            if active_ms:
+                nearest_days = min(active_ms)
         items.append({
             "pid": p.id,
             "title": p.title,
@@ -93,12 +129,20 @@ async def _collect_deadlines(request: Request, user) -> tuple[list[dict], date]:
             "venue": venue,
             "stage": stage,
             "deadline": valid_deadline,
+            "abstract_deadline": str(sub_dict.get("abstract_deadline") or "").strip()[:10],
+            "rebuttal_deadline": str(sub_dict.get("rebuttal_deadline") or "").strip()[:10],
+            "camera_ready_deadline": str(sub_dict.get("camera_ready_deadline") or "").strip()[:10],
+            "aoe": aoe,
             "days_left": days_left,
             "status": status,
+            "milestones": milestones,
             "url": url,
             "notes": notes,
+            "_sort_days": nearest_days,
         })
-    items.sort(key=lambda it: (it["days_left"] is None, it["days_left"] if it["days_left"] is not None else 10**9, it["pid"]))
+    items.sort(key=lambda it: (it["_sort_days"] is None, it["_sort_days"] if it["_sort_days"] is not None else 10**9, it["pid"]))
+    for it in items:
+        it.pop("_sort_days", None)
     return items, today
 
 
@@ -120,39 +164,49 @@ async def export_deadlines_ics(request: Request, user: auth.CurrentUser):
         "METHOD:PUBLISH",
     ]
     for it in items:
-        dl_str = it["deadline"]
-        if not dl_str:
-            continue
-        dl_date = date.fromisoformat(dl_str)
-        dtstart = dl_date.strftime("%Y%m%d")
-        dtend = (dl_date + timedelta(days=1)).strftime("%Y%m%d")
-        summary = f"[{it['venue']}] {it['title']}" if it["venue"] else it["title"]
-        desc_parts = [f"项目: {it['title']} ({it['pid']})", f"阶段: {it['stage']}"]
-        if it["url"]:
-            desc_parts.append(f"投稿链接: {it['url']}")
-        if it["notes"]:
-            desc_parts.append(it["notes"])
-        desc = "\n".join(desc_parts)
-        lines.extend([
-            "BEGIN:VEVENT",
-            f"UID:deadline-{_ics_escape(it['pid'])}@paper-studio.local",
-            f"DTSTAMP:{dtstamp}",
-            f"DTSTART;VALUE=DATE:{dtstart}",
-            f"DTEND;VALUE=DATE:{dtend}",
-            f"SUMMARY:{_ics_escape(summary)}",
-            f"DESCRIPTION:{_ics_escape(desc)}",
-            "BEGIN:VALARM",
-            "ACTION:DISPLAY",
-            "DESCRIPTION:距论文投稿截稿还有 7 天",
-            "TRIGGER:-P7D",
-            "END:VALARM",
-            "BEGIN:VALARM",
-            "ACTION:DISPLAY",
-            "DESCRIPTION:论文投稿将于明日截稿",
-            "TRIGGER:-P1D",
-            "END:VALARM",
-            "END:VEVENT",
-        ])
+        events_list = list(it.get("milestones") or [])
+        if not events_list and it.get("deadline"):
+            events_list = [{"kind": "submission", "label": "全文截稿", "date": it["deadline"]}]
+        for ev in events_list:
+            dl_str = ev["date"]
+            if not dl_str:
+                continue
+            dl_date = date.fromisoformat(dl_str)
+            dtstart = dl_date.strftime("%Y%m%d")
+            dtend = (dl_date + timedelta(days=1)).strftime("%Y%m%d")
+            prefix = f"[{it['venue']}] " if it["venue"] else ""
+            stage_tag = "" if ev["kind"] == "submission" else f" · {ev['label']}"
+            aoe_tag = " (AoE)" if it.get("aoe") else ""
+            summary = f"{prefix}{it['title']}{stage_tag}{aoe_tag}"
+            desc_parts = [f"项目: {it['title']} ({it['pid']})", f"阶段: {it['stage']}", f"里程碑: {ev['label']}"]
+            if it.get("aoe"):
+                desc_parts.append("时区: AoE (UTC-12)")
+            if it["url"]:
+                desc_parts.append(f"投稿链接: {it['url']}")
+            if it["notes"]:
+                desc_parts.append(it["notes"])
+            desc = "\n".join(desc_parts)
+            uid_suffix = "" if ev["kind"] == "submission" else f"-{ev['kind']}"
+            lines.extend([
+                "BEGIN:VEVENT",
+                f"UID:deadline-{_ics_escape(it['pid'])}{uid_suffix}@paper-studio.local",
+                f"DTSTAMP:{dtstamp}",
+                f"DTSTART;VALUE=DATE:{dtstart}",
+                f"DTEND;VALUE=DATE:{dtend}",
+                f"SUMMARY:{_ics_escape(summary)}",
+                f"DESCRIPTION:{_ics_escape(desc)}",
+                "BEGIN:VALARM",
+                "ACTION:DISPLAY",
+                f"DESCRIPTION:距{ev['label']}还有 7 天",
+                "TRIGGER:-P7D",
+                "END:VALARM",
+                "BEGIN:VALARM",
+                "ACTION:DISPLAY",
+                f"DESCRIPTION:{ev['label']}将于明日截止",
+                "TRIGGER:-P1D",
+                "END:VALARM",
+                "END:VEVENT",
+            ])
     lines.append("END:VCALENDAR")
     payload = "\r\n".join(_ics_fold(ln) for ln in lines) + "\r\n"
     return Response(
@@ -165,10 +219,24 @@ async def export_deadlines_ics(request: Request, user: auth.CurrentUser):
 @router.post("/api/deadlines/remind-check", dependencies=[Depends(auth.require_login)])
 async def remind_deadlines(request: Request, user: auth.CurrentUser):
     items, _today = await _collect_deadlines(request, user)
-    due_soon = [
-        it for it in items
-        if it["days_left"] is not None and -7 <= it["days_left"] <= 7
-    ]
+    due_soon: list[dict] = []
+    for it in items:
+        if it["stage"] in ("accepted", "published"):
+            continue
+        ms_list = it.get("milestones") or []
+        if ms_list:
+            matched_ms = [m for m in ms_list if m["days_left"] is not None and -7 <= m["days_left"] <= 7]
+            if matched_ms:
+                nearest = min(matched_ms, key=lambda m: m["days_left"])
+                due_soon.append({
+                    **it,
+                    "milestone_kind": nearest["kind"],
+                    "milestone_label": nearest["label"],
+                    "deadline": nearest["date"],
+                    "days_left": nearest["days_left"],
+                })
+        elif it["days_left"] is not None and -7 <= it["days_left"] <= 7:
+            due_soon.append(it)
     notified = 0
     if config.AUTH_ON and user is not None and due_soon:
         from app.auth.models import Notification

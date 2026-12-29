@@ -40,6 +40,20 @@ _ALLOWED_STUDIO_PREFIXES = (
 )
 
 
+def _sanitize_case_payload(raw_bytes: bytes) -> bytes:
+    """便携归档导出/导入时清洗 case.json 中的租户归属与案间关联字段。"""
+    try:
+        data = json.loads(raw_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return raw_bytes
+    if not isinstance(data, dict):
+        return raw_bytes
+    data["owner_user_id"] = None
+    data["confirmations"] = []
+    data["related"] = []
+    return (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+
+
 def _allowed_rel(rel_posix: str) -> bool:
     if not rel_posix or rel_posix.endswith(".lock"):
         return False
@@ -47,6 +61,8 @@ def _allowed_rel(rel_posix: str) -> bool:
     if any(seg in _FORBIDDEN_SEGMENTS for seg in parts):
         return False
     if rel_posix == ".studio" or rel_posix.startswith(".studio/"):
+        if rel_posix == ".studio/library/staged" or rel_posix.startswith(".studio/library/staged/"):
+            return False
         return rel_posix in _ALLOWED_STUDIO_FILES or rel_posix.startswith(_ALLOWED_STUDIO_PREFIXES)
     return True
 
@@ -81,7 +97,11 @@ def export_project_archive(project) -> tuple[bytes, str]:
                 real_full = os.path.realpath(full)
                 if not real_full.startswith(root + os.sep):
                     continue
-                zf.write(real_full, rel)
+                if rel == "case.json":
+                    with open(real_full, "rb") as cf:
+                        zf.writestr(rel, _sanitize_case_payload(cf.read()))
+                else:
+                    zf.write(real_full, rel)
                 files_written.append(rel)
 
         manifest = {
@@ -253,6 +273,12 @@ def import_project_archive(store, raw_bytes: bytes, *, preferred_id: str | None 
 
             old_pid = str(manifest_data.get("project_id") or "").strip()
             _rebind_proposals_file(dst_root, old_pid, new_pid)
+
+            case_file = os.path.join(dst_root, "case.json")
+            if os.path.isfile(case_file):
+                with open(case_file, "rb") as cf:
+                    cleaned_case = _sanitize_case_payload(cf.read())
+                atomic.write_bytes(case_file, cleaned_case)
 
             if norm.get("source_format") == "docx":
                 docx_path = os.path.join(dst_root, "document.docx")

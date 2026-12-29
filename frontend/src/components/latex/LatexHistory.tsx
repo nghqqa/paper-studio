@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Archive, Bookmark, FileDiff, History, Loader2, RotateCcw, X } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -48,6 +48,7 @@ export function LatexHistory({ pid, canEdit, onRestore }: {
   const [versions, setVersions] = useState<LatexVersion[] | null>(null)
   const [loadErr, setLoadErr] = useState('')
   const [selected, setSelected] = useState<string | null>(null)
+  const [targetRef, setTargetRef] = useState<string>('work')
   const [diff, setDiff] = useState<string | null>(null)
   const [diffErr, setDiffErr] = useState('')
   const [restoring, setRestoring] = useState(false)
@@ -64,6 +65,7 @@ export function LatexHistory({ pid, canEdit, onRestore }: {
   const [latestDiff, setLatestDiff] = useState<LatexDiffItem | null>(null)
   const [kitBusy, setKitBusy] = useState(false)
   const [kitErr, setKitErr] = useState('')
+  const diffReqSeqRef = useRef(0)
 
   const load = useCallback(async () => {
     setLoadErr('')
@@ -89,6 +91,7 @@ export function LatexHistory({ pid, canEdit, onRestore }: {
   useEffect(() => {
     setVersions(null)
     setSelected(null)
+    setTargetRef('work')
     setDiff(null)
     setResult('')
     setLatestDiff(null)
@@ -96,16 +99,43 @@ export function LatexHistory({ pid, canEdit, onRestore }: {
     void load()
   }, [load])
 
+  const loadDiffBetween = useCallback(
+    (baseSha: string, tgt: string) => {
+      const seq = ++diffReqSeqRef.current
+      setDiff(null)
+      setDiffErr('')
+      setDiffPdfErr('')
+      const reqPromise = tgt === 'work' ? latexApi.historyDiff(pid, baseSha) : latexApi.historyDiff(pid, baseSha, tgt)
+      reqPromise
+        .then((r) => {
+          if (diffReqSeqRef.current !== seq) return
+          setDiff(r.diff)
+        })
+        .catch((e: unknown) => {
+          if (diffReqSeqRef.current !== seq) return
+          setDiffErr(e instanceof Error ? e.message : String(e))
+        })
+    },
+    [pid],
+  )
+
   const pick = (sha: string | null) => {
     setSelected(sha)
-    setDiff(null)
-    setDiffErr('')
-    setDiffPdfErr('')
     setResult('')
-    if (!sha) return
-    latexApi.historyDiff(pid, sha)
-      .then((r) => setDiff(r.diff))
-      .catch((e: unknown) => setDiffErr(e instanceof Error ? e.message : String(e)))
+    if (!sha) {
+      diffReqSeqRef.current += 1
+      setDiff(null)
+      setDiffErr('')
+      return
+    }
+    const nextTarget = targetRef === sha ? 'work' : targetRef
+    if (nextTarget !== targetRef) setTargetRef(nextTarget)
+    loadDiffBetween(sha, nextTarget)
+  }
+
+  const onChangeTarget = (nextTarget: string) => {
+    setTargetRef(nextTarget)
+    if (selected) loadDiffBetween(selected, nextTarget)
   }
 
   const restore = async (sha: string) => {
@@ -154,7 +184,7 @@ export function LatexHistory({ pid, canEdit, onRestore }: {
     setDiffPdfBusy(true)
     setDiffPdfErr('')
     try {
-      const item = await latexApi.generateDiffPdf(pid, selected, 'work')
+      const item = await latexApi.generateDiffPdf(pid, selected, targetRef)
       setLatestDiff(item)
       setDiffs((prev) => [item, ...prev.filter((d) => d.diff_id !== item.diff_id)].slice(0, 10))
       if (item.status !== 'ok') {
@@ -190,10 +220,22 @@ export function LatexHistory({ pid, canEdit, onRestore }: {
   }
 
   const selectedVersion = selected ? versions.find((v) => v.sha === selected) : undefined
+  const matchesDiffTarget = (d: LatexDiffItem) =>
+    d.status === 'ok' &&
+    d.base_sha === selected &&
+    (targetRef === 'work' ? !d.target_sha || d.target_sha === 'work' : d.target_sha === targetRef)
   const activeDiffPdf =
-    latestDiff?.status === 'ok' && latestDiff.base_sha === selected
+    latestDiff && matchesDiffTarget(latestDiff)
       ? latestDiff
-      : diffs.find((d) => d.status === 'ok' && d.base_sha === selected)
+      : diffs.find(matchesDiffTarget)
+  const latestVersion = versions[0]
+  const activeDiffStale = Boolean(
+    targetRef === 'work' &&
+      activeDiffPdf &&
+      latestVersion &&
+      ((activeDiffPdf.target_sha && activeDiffPdf.target_sha !== 'work' && activeDiffPdf.target_sha !== latestVersion.sha) ||
+        (latestVersion.at && activeDiffPdf.created_at && latestVersion.at > activeDiffPdf.created_at + 1)),
+  )
 
   return (
     <div className="flex min-h-0 flex-1 flex-col text-sm" data-testid="latex-history">
@@ -331,6 +373,29 @@ export function LatexHistory({ pid, canEdit, onRestore }: {
             </div>
           )}
 
+          <div className="flex items-center gap-1.5 text-2xs">
+            <label htmlFor="latex-history-target" className="shrink-0 text-fg-muted">
+              {tr('对比目标', 'Compare to')}
+            </label>
+            <select
+              id="latex-history-target"
+              value={targetRef}
+              onChange={(e) => onChangeTarget(e.target.value)}
+              className="min-w-0 flex-1 rounded border border-border bg-panel px-1.5 py-0.5 text-2xs text-fg"
+              data-testid="latex-history-target-select"
+            >
+              <option value="work">{tr('当前工作区', 'Current Workspace')}</option>
+              {versions
+                .filter((v) => v.sha !== selected)
+                .map((v) => (
+                  <option key={v.sha} value={v.sha}>
+                    {v.milestones && v.milestones.length > 0 ? `[${v.milestones[0]}] ` : ''}
+                    {v.sha.slice(0, 7)} · {versionLabel(v.message, locale).slice(0, 28)}
+                  </option>
+                ))}
+            </select>
+          </div>
+
           {result && <p role="status" className="text-xs text-fg-muted" data-testid="latex-history-result">{result}</p>}
           {diffErr ? (
             <p className="text-xs text-danger">{tr(`读取差异失败：${diffErr}`, `Failed to load diff: ${diffErr}`)}</p>
@@ -345,17 +410,23 @@ export function LatexHistory({ pid, canEdit, onRestore }: {
               size="sm"
               variant="secondary"
               className="h-sm w-full rounded text-xs"
-              disabled={!diffAvailable || diffPdfBusy}
+              disabled={!canEdit || !diffAvailable || diffPdfBusy}
               onClick={() => void onGenerateDiffPdf()}
               title={
-                diffAvailable
-                  ? tr('使用 latexdiff 对比选中历史版本与当前工作区生成红删蓝增 PDF', 'Generate a marked-up latexdiff PDF comparing this version with workspace')
-                  : tr('当前运行环境未安装 latexdiff', 'latexdiff is not installed in this environment')
+                !canEdit
+                  ? tr('只读访问不可生成高亮 PDF', 'Read-only access cannot generate Diff PDF')
+                  : diffAvailable
+                    ? tr('使用 latexdiff 对比选中历史版本与当前工作区生成红删蓝增 PDF', 'Generate a marked-up latexdiff PDF comparing this version with workspace')
+                    : tr('当前运行环境未安装 latexdiff', 'latexdiff is not installed in this environment')
               }
               data-testid="latex-diff-pdf-btn"
             >
               {diffPdfBusy ? <Loader2 aria-hidden className="size-3.5 animate-spin" /> : <FileDiff aria-hidden className="size-3.5" />}
-              {diffPdfBusy ? tr('正在生成高亮 PDF…', 'Generating Diff PDF…') : tr('生成返修高亮 PDF（对比当前）', 'Generate Diff PDF (vs. Current)')}
+              {diffPdfBusy
+                ? tr('正在生成高亮 PDF…', 'Generating Diff PDF…')
+                : targetRef === 'work'
+                  ? tr('生成返修高亮 PDF（对比当前）', 'Generate Diff PDF (vs. Current)')
+                  : tr(`生成高亮 PDF（对比 ${targetRef.slice(0, 7)}）`, `Generate Diff PDF (vs. ${targetRef.slice(0, 7)})`)}
             </Button>
 
             {diffPdfErr && (
@@ -365,8 +436,15 @@ export function LatexHistory({ pid, canEdit, onRestore }: {
             )}
 
             {activeDiffPdf?.pdf_url && (
-              <div className="flex items-center justify-between rounded border border-border bg-panel px-2 py-1 text-xs">
-                <span className="truncate text-fg-muted">{tr(`对比完成 · ${activeDiffPdf.base_label}`, `Diff ready · ${activeDiffPdf.base_label}`)}</span>
+              <div className="flex items-center justify-between gap-1.5 rounded border border-border bg-panel px-2 py-1 text-xs">
+                <span className="truncate text-fg-muted">
+                  {tr(`对比完成 · ${activeDiffPdf.base_label}`, `Diff ready · ${activeDiffPdf.base_label}`)}
+                  {activeDiffStale && (
+                    <span className="ml-1 rounded bg-warning/15 px-1 py-0.5 text-2xs text-warning" data-testid="latex-diff-stale">
+                      {tr('落后于工作区', 'Outdated')}
+                    </span>
+                  )}
+                </span>
                 <a
                   href={latexApi.diffPdfUrl(pid, activeDiffPdf.diff_id, true)}
                   target="_blank"

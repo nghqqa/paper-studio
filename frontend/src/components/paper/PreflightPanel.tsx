@@ -71,6 +71,7 @@ export interface PreflightPanelProps<TRuleset extends string, TReport extends Pr
   isReportStale?: (report: TReport) => boolean
   onJumpLocation?: (loc: PreflightLocation) => void
   onAskAiFix?: (item: PreflightItemBase) => void
+  onRulesetChange?: (ruleset: TRuleset) => void
 }
 
 /** 投稿前检查公共面板（只读体检）：LaTeX 与 Word 共用乱序请求防护与统一渲染骨架。 */
@@ -93,6 +94,7 @@ export function PreflightPanel<TRuleset extends string, TReport extends Prefligh
   isReportStale,
   onJumpLocation,
   onAskAiFix,
+  onRulesetChange,
 }: PreflightPanelProps<TRuleset, TReport>) {
   const { tr } = useI18n()
   const [ruleset, setRuleset] = useState<TRuleset>(defaultRuleset)
@@ -184,7 +186,11 @@ export function PreflightPanel<TRuleset extends string, TReport extends Prefligh
           id={selectId}
           className="min-w-0 flex-1 rounded border border-line bg-panel px-1.5 py-0.5 text-xs"
           value={ruleset}
-          onChange={(e) => setRuleset(e.target.value as TRuleset)}
+          onChange={(e) => {
+            const next = e.target.value as TRuleset
+            setRuleset(next)
+            onRulesetChange?.(next)
+          }}
           data-testid={selectId}
         >
           {rulesets.map((r) => (

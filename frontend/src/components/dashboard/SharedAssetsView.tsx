@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react'
-import { BookMarked, Code2, Plus, Send, Trash2 } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { BookMarked, CheckSquare, Code2, Plus, Search, Send, Square, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { sharedAssetsApi, type LatexSnippetItem, type SharedLibraryItem } from '@/lib/api/sharedAssets'
 import { useI18n } from '@/lib/i18n'
@@ -18,6 +18,7 @@ export function SharedAssetsView() {
   const [libItems, setLibItems] = useState<SharedLibraryItem[]>([])
   const [snippets, setSnippets] = useState<LatexSnippetItem[]>([])
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
+  const [libQuery, setLibQuery] = useState('')
   const [targetPid, setTargetPid] = useState('')
   const [sourcePid, setSourcePid] = useState('')
   const [bibtex, setBibtex] = useState('')
@@ -73,12 +74,51 @@ export function SharedAssetsView() {
     }
   }
 
+  const filteredLibItems = useMemo(() => {
+    const q = libQuery.trim().toLowerCase()
+    if (!q) return libItems
+    return libItems.filter((it) => {
+      const hay = [
+        it.citation_key,
+        it.title,
+        (it.authors ?? []).join(' '),
+        it.year ?? '',
+        it.venue ?? '',
+        it.source_project ?? '',
+      ]
+        .join(' ')
+        .toLowerCase()
+      return hay.includes(q)
+    })
+  }, [libItems, libQuery])
+
+  const allFilteredSelected =
+    filteredLibItems.length > 0 && filteredLibItems.every((it) => selectedIds.has(it.id))
+
+  const toggleSelectAllFiltered = () => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev)
+      if (allFilteredSelected) {
+        for (const it of filteredLibItems) next.delete(it.id)
+      } else {
+        for (const it of filteredLibItems) next.add(it.id)
+      }
+      return next
+    })
+  }
+
   const pushToProject = async () => {
     if (!targetPid || selectedIds.size === 0 || busy) return
     setBusy(true); setErr(''); setNotice('')
     try {
+      const targetTitle = editableProjects.find((p) => p.id === targetPid)?.title || targetPid
       const r = await sharedAssetsApi.importToProject(targetPid, [...selectedIds])
-      setNotice(tr(`已导入 ${r.imported} 条文献至所选项目`, `Imported ${r.imported} ${r.imported === 1 ? 'reference' : 'references'} into selected paper`))
+      setNotice(
+        tr(
+          `已批量导入 ${r.imported} 条文献至「${targetTitle}」（当前库共 ${r.total} 条，已同步更新 .bib）`,
+          `Imported ${r.imported} ${r.imported === 1 ? 'reference' : 'references'} into "${targetTitle}" (${r.total} total; .bib synced)`,
+        ),
+      )
       setSelectedIds(new Set())
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e))
@@ -204,6 +244,27 @@ export function SharedAssetsView() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-sunken p-2.5 text-xs">
+            <div className="relative min-w-44 flex-1">
+              <Search aria-hidden className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-fg-muted" />
+              <input
+                type="text"
+                value={libQuery}
+                onChange={(e) => setLibQuery(e.target.value)}
+                placeholder={tr('搜索文献（key / 标题 / 作者 / 刊会 / 来源项目）…', 'Search references (key, title, author, venue, source)…')}
+                className="w-full rounded border border-border bg-app py-1 pl-7 pr-2 text-xs text-fg"
+                data-testid="shared-library-search"
+              />
+            </div>
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={filteredLibItems.length === 0}
+              onClick={toggleSelectAllFiltered}
+              data-testid="shared-select-all-btn"
+            >
+              {allFilteredSelected ? <CheckSquare aria-hidden className="size-3" /> : <Square aria-hidden className="size-3" />}
+              {allFilteredSelected ? tr('取消全选', 'Deselect All') : tr(`全选 (${filteredLibItems.length})`, `Select All (${filteredLibItems.length})`)}
+            </Button>
             <span>{tr(`已选 ${selectedIds.size} 条 → 推送至项目：`, `${selectedIds.size} selected → Push to paper:`)}</span>
             <select
               value={targetPid}
@@ -224,9 +285,11 @@ export function SharedAssetsView() {
 
           {libItems.length === 0 ? (
             <p className="text-xs text-fg-muted">{tr('共享文献库为空，请先从现有项目采集或粘贴 BibTeX。', 'Shared library is empty. Collect from an existing paper or paste BibTeX.')}</p>
+          ) : filteredLibItems.length === 0 ? (
+            <p className="text-xs text-fg-muted" data-testid="shared-library-no-match">{tr('没有匹配的共享文献。', 'No matching references in shared library.')}</p>
           ) : (
             <ul className="space-y-2">
-              {libItems.map((it) => (
+              {filteredLibItems.map((it) => (
                 <li key={it.id} className="flex items-start gap-2 rounded-lg border border-border bg-panel p-3 text-xs">
                   <input
                     type="checkbox"

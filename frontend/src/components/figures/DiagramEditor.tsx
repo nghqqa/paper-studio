@@ -62,12 +62,26 @@ export function DiagramEditor({ pid, figure, onClose, onSaved }: {
       const scene = serializeScene(api)
       const { blob } = await exportPng(api)
       const png_data_url = await blobToDataUrl(blob)
+      let svgText: string | undefined
+      try {
+        const svgBlob = await exportSvg(api)
+        const text = await svgBlob.text()
+        if (text && text.includes('<svg')) svgText = text
+      } catch {
+        // 环境不支持矢量导出时静默降级，不阻塞 PNG 主链路保存
+      }
       const reply = figure
         ? await figuresApi.updateDiagram(pid, figure.id, {
             name: name || figure.name, scene, png_data_url,
+            ...(svgText ? { svg: svgText } : {}),
             expected_version: figure.version ?? 1,
           })
-        : await figuresApi.createDiagram(pid, { name: name || tr('未命名方法图', 'Untitled Diagram'), scene, png_data_url })
+        : await figuresApi.createDiagram(pid, {
+            name: name || tr('未命名方法图', 'Untitled Diagram'),
+            scene,
+            png_data_url,
+            ...(svgText ? { svg: svgText } : {}),
+          })
       onSaved(reply.figure)
     } catch (error) {
       setErr(errorText(error))

@@ -96,7 +96,7 @@ def diagram(**changes):
 
 
 def fig_dir(matrix, pid):
-    return matrix["projects"] / pid / "figures"
+    return matrix["projects"] / pid / ".studio" / "figures"
 
 
 def create_diagram(matrix, pid, **changes):

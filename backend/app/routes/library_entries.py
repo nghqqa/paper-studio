@@ -21,6 +21,7 @@ from app.domain.library import (
     BibParseError,
     BibParseResult,
     LibraryEntry,
+    _entry_fields_from_candidate,
     format_bibtex,
     load_index,
     new_reference_id,
@@ -52,11 +53,17 @@ class LookupIn(BaseModel):
 
 class ConfirmIn(BaseModel):
     fields: list[str] = Field(default_factory=list)
+    base_sha: str | None = None
 
 
 class EntryEditIn(BaseModel):
     fields: dict[str, str]
     base_sha: str | None = None
+
+
+class EntryMetaIn(BaseModel):
+    tags: list[str] | None = None
+    notes: str | None = Field(default=None, max_length=4000)
 
 
 class DeleteIn(BaseModel):
@@ -125,8 +132,13 @@ async def confirm_entry(pid: str, rid: str, body: ConfirmIn, request: Request, u
     if ent is None:
         raise kind_error("not_found", "条目不存在", detail=rid)
     now = time.time()
+    bib_dirty = False
     if body.fields:
         for f in body.fields:
+            if f in ent.suggested:
+                val = str(ent.suggested.pop(f))
+                library._set_field(ent, f, val, source="user")
+                bib_dirty = True
             if f in ent.field_provenance:
                 ent.field_provenance[f].confirmed = True
                 ent.field_provenance[f].at = now
@@ -139,7 +151,11 @@ async def confirm_entry(pid: str, rid: str, body: ConfirmIn, request: Request, u
             pv.at = now
         ent.verified = "verified"
         ent.updated_at = now
-    return await _persist_entry(project, index, ent, mode)
+    if bib_dirty:
+        return await _persist_entry(project, index, ent, mode, base_sha=body.base_sha)
+    # 纯确认元数据只写 index.json，不无锁重写 .bib
+    await asyncio.to_thread(library.save_index, project.dir, index)
+    return {"entry": ent.model_dump(mode="json"), "bib_sha": None}
 
 
 @router.patch("/library/entries/{rid}")
@@ -152,11 +168,51 @@ async def edit_entry(pid: str, rid: str, body: EntryEditIn, request: Request, us
     ent = next((e for e in index.entries if e.reference_id == rid), None)
     if ent is None:
         raise kind_error("not_found", "条目不存在", detail=rid)
+    old_key: str | None = None
     for f, v in body.fields.items():
+        if f == "citation_key":
+            new_key = str(v).strip()
+            if not KEY_RE.match(new_key):
+                raise kind_error("validation", f"citation key 不合法：{new_key}", detail=new_key)
+            if new_key != ent.citation_key:
+                if any(o.reference_id != rid and o.citation_key == new_key for o in index.entries):
+                    raise kind_error("conflict", f"citation key 已存在：{new_key}", detail=new_key)
+                old_key = ent.citation_key
+                ent.citation_key = new_key
+            continue
         library._set_field(ent, f, str(v), source="user")
         ent.suggested.pop(f, None)
     ent.updated_at = time.time()
-    return await _persist_entry(project, index, ent, mode, base_sha=body.base_sha)
+    return await _persist_entry(project, index, ent, mode, base_sha=body.base_sha, old_key=old_key)
+
+
+@router.patch("/library/entries/{rid}/meta")
+async def update_entry_meta(pid: str, rid: str, body: EntryMetaIn, request: Request, user: auth.CurrentUser = None):
+    """更新文献库外阅读标签与笔记（只写 index.json，不修改 .bib）。"""
+    if not RID_RE.match(rid):
+        raise kind_error("validation", "reference_id 不合法", detail=rid)
+    project, _store = _project(request, pid)
+    _require_paperish(project)
+    index = await _current_index(project)
+    ent = next((e for e in index.entries if e.reference_id == rid), None)
+    if ent is None:
+        raise kind_error("not_found", "条目不存在", detail=rid)
+    if body.tags is not None:
+        seen: set[str] = set()
+        clean_tags: list[str] = []
+        for raw_t in body.tags:
+            t = str(raw_t).strip()[:32]
+            if t and t.lower() not in seen:
+                seen.add(t.lower())
+                clean_tags.append(t)
+            if len(clean_tags) >= 20:
+                break
+        ent.tags = clean_tags
+    if body.notes is not None:
+        ent.notes = body.notes[:4000]
+    ent.updated_at = time.time()
+    await asyncio.to_thread(library.save_index, project.dir, index)
+    return {"entry": ent.model_dump(mode="json")}
 
 
 @router.delete("/library/entries/{rid}")
@@ -183,6 +239,9 @@ async def delete_entry(pid: str, rid: str, body: DeleteIn, request: Request, use
     index.entries = [e for e in index.entries if e.reference_id != rid]
     if len(index.entries) == before:
         raise kind_error("not_found", "条目不存在", detail=rid)
+    # Word/index 模式同步清理 citation_order 中的悬空 reference_id，防重排报错
+    if index.citation_order:
+        index.citation_order = [r for r in index.citation_order if r != rid]
     await asyncio.to_thread(library.save_index, project.dir, index)
     await asyncio.to_thread(library_pdf.delete_pdf, project.dir, rid)
     return {"ok": True, "files": []}
@@ -282,7 +341,6 @@ async def ai_suggest(pid: str, rid: str, request: Request, user: auth.CurrentUse
     await require_org_ai()
     client, _provider = user_ai.resolve_ai_client(user)
     project, _store = _project(request, pid)
-    mode = _library_mode(project)
     index = await _current_index(project)
     ent = next((e for e in index.entries if e.reference_id == rid), None)
     if ent is None:
@@ -348,7 +406,9 @@ async def ai_suggest(pid: str, rid: str, request: Request, user: auth.CurrentUse
     }
     ent.suggested = suggested
     ent.suggested_model = result.model
-    await _persist_entry(project, index, ent, mode)
+    ent.updated_at = time.time()
+    # AI 补全只落库外建议到 index.json，不无锁重写 .bib
+    await asyncio.to_thread(library.save_index, project.dir, index)
     return {
         "suggested": suggested,
         "model": result.model,
@@ -382,11 +442,22 @@ def _entry_from_fields(fields: dict, fallback_doi: str | None = None, fallback_a
     authors = [str(a).strip() for a in (fields.get("authors") or []) if str(a).strip()]
     doi = normalize_doi(fields.get("doi") or fallback_doi)
     arxiv_id = normalize_arxiv(fields.get("arxiv_id") or fallback_arxiv)
+    entry_type = str(fields.get("entry_type") or "article")
+    title = str(fields.get("title") or "").strip()
+    merged = {
+        **fields,
+        "entry_type": entry_type,
+        "title": title,
+        "authors": authors,
+        "doi": doi,
+        "arxiv_id": arxiv_id,
+    }
+    bib_fields = {k: v for k, v in _entry_fields_from_candidate(merged).items() if v not in (None, "")}
     ent = LibraryEntry(
         reference_id=new_reference_id(),
         citation_key="tmpkey",
-        entry_type=str(fields.get("entry_type") or "article"),
-        title=str(fields.get("title") or "").strip(),
+        entry_type=entry_type,
+        title=title,
         authors=authors,
         year=str(fields["year"]) if fields.get("year") else None,
         venue=str(fields["venue"]) if fields.get("venue") else None,
@@ -398,6 +469,7 @@ def _entry_from_fields(fields: dict, fallback_doi: str | None = None, fallback_a
         arxiv_id=arxiv_id,
         url=str(fields["url"]) if fields.get("url") else None,
         abstract=str(fields["abstract"]) if fields.get("abstract") else None,
+        fields=bib_fields,
     )
     key = suggested_key(ent)
     if not KEY_RE.match(key):
@@ -425,6 +497,7 @@ async def extract_pdf_references(
     parsed_entries: list[LibraryEntry] = []
     parse_errors: list[BibParseError] = []
     file_reports: list[dict] = []
+    staged_by_rid: dict[str, str] = {}
 
     for idx, f in enumerate(files, 1):
         fname = f.filename or f"paper-{idx}.pdf"
@@ -462,6 +535,12 @@ async def extract_pdf_references(
 
         if cand is not None and (cand.get("fields") or {}).get("title"):
             ent = _entry_from_fields(cand["fields"], info.get("doi"), info.get("arxiv_id"))
+            token = None
+            try:
+                token = await asyncio.to_thread(library_pdf.stage_pdf, project.dir, raw, fname)
+                staged_by_rid[ent.reference_id] = token
+            except ValueError:
+                pass
             parsed_entries.append(ent)
             file_reports.append({
                 "filename": fname,
@@ -470,6 +549,7 @@ async def extract_pdf_references(
                 "doi": info.get("doi"),
                 "arxiv_id": info.get("arxiv_id"),
                 "title": ent.title,
+                "staged_pdf_token": token,
             })
         elif info.get("title") or info.get("doi") or info.get("arxiv_id"):
             ent = _entry_from_fields(
@@ -477,6 +557,12 @@ async def extract_pdf_references(
                 info.get("doi"),
                 info.get("arxiv_id"),
             )
+            token = None
+            try:
+                token = await asyncio.to_thread(library_pdf.stage_pdf, project.dir, raw, fname)
+                staged_by_rid[ent.reference_id] = token
+            except ValueError:
+                pass
             parsed_entries.append(ent)
             file_reports.append({
                 "filename": fname,
@@ -485,6 +571,7 @@ async def extract_pdf_references(
                 "arxiv_id": info.get("arxiv_id"),
                 "title": ent.title,
                 "warning": lookup_err or "仅本地提取到基础标识符/标题，建议入库前补充核对",
+                "staged_pdf_token": token,
             })
         else:
             msg = lookup_err or "未从该 PDF 文字层识别出 DOI、arXiv 号或标题（扫描版暂不支持）"
@@ -493,6 +580,10 @@ async def extract_pdf_references(
 
     parsed = BibParseResult(entries=parsed_entries, errors=parse_errors)
     out_entries, errors, total_blocks = library_ops.annotate_import_preview(parsed, index)
+    for row in out_entries:
+        tok = staged_by_rid.get(str(row.get("reference_id") or ""))
+        if tok:
+            row["staged_pdf_token"] = tok
     return {
         "entries": out_entries,
         "errors": errors,

@@ -45,7 +45,7 @@ TAIL_MARKER = "[参考文献-平台生成]（完）"
 
 # 与 refs.js builderCollectRefs v3 同款：纯编号/范围/混合括号
 _CITE_BRACKET_RE = re.compile(r"\[([0-9]{1,4}(?:\s*[,，\-–—−]\s*[0-9]{1,4})*)\]")
-_ENTRY_LABEL_RE = re.compile(r"^\[\d+\]")
+_ENTRY_LABEL_RE = re.compile(r"^\s*(?:\[\d+\]|\d+\s*[.):])")
 _CSL_LABEL_RE = re.compile(r"^\s*(?:\[\d+\]|\d+\s*[.):])\s*")
 # 删除修订占位符：不落入引用括号的字符类，天然断开跨删除区域的编号匹配
 _DEL_SENTINEL = "\x00"
@@ -111,6 +111,7 @@ def renumber_docx(
     citation_order: list[str],
     entries: dict[str, Any],
     style: str = "gb-t-7714-2015",
+    prune_uncited: bool = False,
 ) -> dict:
     """重排 DOCX 正文引用编号。返回 {data, changed_doc, mapping, order, warnings, rebuilt_block}。
 
@@ -127,7 +128,13 @@ def renumber_docx(
     raw_xml = contents["word/document.xml"]
 
     root = ElementTree.fromstring(raw_xml)
-    result = _renumber_tree(root, citation_order=citation_order, entries=entries, style=style)
+    result = _renumber_tree(
+        root,
+        citation_order=citation_order,
+        entries=entries,
+        style=style,
+        prune_uncited=prune_uncited,
+    )
     if not result["changed_doc"]:
         return {**result, "data": data}
 
@@ -158,7 +165,9 @@ def renumber_docx(
     return {**result, "data": new_data}
 
 
-def _renumber_tree(root: ElementTree.Element, *, citation_order, entries, style) -> dict:
+def _renumber_tree(
+    root: ElementTree.Element, *, citation_order, entries, style, prune_uncited: bool = False
+) -> dict:
     body = root.find(_q("body"))
     if body is None:
         raise ProjectError("DOCX 缺少文档主体（w:body），无法重排引用", 422)
@@ -254,7 +263,8 @@ def _renumber_tree(root: ElementTree.Element, *, citation_order, entries, style)
     rid_of_old = {i + 1: rid for i, rid in enumerate(citation_order)}
     new_order = [rid_of_old[int(old)] for old in order]
     appended = [rid for rid in citation_order if rid not in set(new_order)]
-    new_order_full = new_order + appended
+    new_order_full = list(new_order) if prune_uncited else (new_order + appended)
+    pruned_count = len(appended) if prune_uncited else 0
 
     # ---- ④ 应用改写：括号覆盖的首个 <w:t> 承载新文本，其余碎片清空（rPr 原样保留）----
     changed_doc = False
@@ -283,6 +293,8 @@ def _renumber_tree(root: ElementTree.Element, *, citation_order, entries, style)
             new_piece_text = "".join(buf)
             if new_piece_text != old_text:
                 piece["elem"].text = new_piece_text
+                if new_piece_text != new_piece_text.strip():
+                    piece["elem"].set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
                 changed_doc = True
 
     # ---- ⑤ 重建托管参考文献表（若有完整托管块）----
@@ -292,7 +304,7 @@ def _renumber_tree(root: ElementTree.Element, *, citation_order, entries, style)
         new_texts = _render_entries(new_order_full, entries, style)
         interior_elems = _block_interior(body, paras[head_i], paras[tail_i])
         if new_texts or interior_elems:
-            if not new_texts and interior_elems:
+            if not new_texts and interior_elems and not prune_uncited:
                 raise ProjectError(
                     "托管参考文献表存在条目但文献库引用顺序表为空——无法重建，请先在文献面板恢复文献库", 422)
             current_texts = [_para_text(el) for el in interior_elems]
@@ -301,6 +313,8 @@ def _renumber_tree(root: ElementTree.Element, *, citation_order, entries, style)
                 rebuilt = True
                 changed_doc = True
                 warnings.append(f"托管参考文献表已按新顺序重建（{len(new_texts)} 条，样式 {style}）")
+    if pruned_count > 0:
+        warnings.append(f"已从文末参考文献表移除 {pruned_count} 条正文未引用文献")
 
     if heading_stop:
         warnings.append("已在「参考文献」标题段停止正文引用扫描（其后按文献表区处理，不参与编号）")
@@ -406,7 +420,7 @@ def _render_entries(order: list[str], entries: dict[str, Any], style: str) -> li
 # ---------------------------------------------------------------- 路由装配 ----
 
 
-def build_transform(project_dir: str, style: str):
+def build_transform(project_dir: str, style: str, *, prune_uncited: bool = False):
     """读文献库事实源（index 模式：index.json 即事实）→ 返回可在 word 锁内执行的闭包。
 
     返回 transform_fn(data) -> (new_data, payload)，供 word_documents.renumber_citations 使用。"""
@@ -416,7 +430,13 @@ def build_transform(project_dir: str, style: str):
     by_rid = {e.reference_id: e for e in index.entries}
 
     def transform(data: bytes) -> tuple[bytes, dict]:
-        result = renumber_docx(data, citation_order=index.citation_order, entries=by_rid, style=style)
+        result = renumber_docx(
+            data,
+            citation_order=index.citation_order,
+            entries=by_rid,
+            style=style,
+            prune_uncited=prune_uncited,
+        )
         payload = {k: result[k] for k in ("mapping", "order", "warnings", "rebuilt_block")}
         return result["data"], payload
 

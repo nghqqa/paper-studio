@@ -52,6 +52,8 @@ export interface LibraryEntry {
   bib_files: string[]
   suggested?: Record<string, string>
   suggested_model?: string | null
+  tags?: string[]
+  notes?: string
   origin?: string
   pdf?: EntryPdfMeta
   created_at: number
@@ -87,6 +89,7 @@ export interface LibraryReply {
   schema_version: number
   entries: LibraryEntry[]
   diagnostics: LibraryDiagnostics
+  cite_counts?: Record<string, number>
   bib_files: string[]
   cite_style: CiteStyle | null
   source_labels: Record<string, string>
@@ -96,6 +99,7 @@ export interface ImportPreviewEntry extends LibraryEntry {
   duplicates: { kind: string; reference_id: string; citation_key: string }[]
   key_conflict: boolean
   suggested_key: string
+  staged_pdf_token?: string
 }
 
 export interface ImportReply {
@@ -113,6 +117,7 @@ export interface PdfExtractFileReport {
   title?: string
   warning?: string
   error?: string
+  staged_pdf_token?: string | null
 }
 
 export interface PdfExtractReply extends ImportReply {
@@ -222,6 +227,7 @@ export interface CitationVerifyItem {
   matched_year: string
   matched_doi: string
   remote_fields?: CitationVerifyRemoteFields
+  published_upgrade?: Record<string, string>
   retraction_status: string
   diffs: CitationVerifyDiff[]
   reason: string
@@ -251,7 +257,7 @@ export const libraryApi = {
   },
   commit: (pid: string, entries: Record<string, unknown>[], targetBib: string | null, baseSha?: string | null,
            source?: ZoteroImportSource) =>
-    req<{ reference_ids: string[]; bib_sha: string | null; total: number }>(`/api/projects/${enc(pid)}/library/commit`, {
+    req<{ reference_ids: string[]; bib_sha: string | null; total: number; attached_pdfs?: number }>(`/api/projects/${enc(pid)}/library/commit`, {
       method: 'POST',
       body: JSON.stringify({ entries, target_bib: targetBib, base_sha: baseSha ?? null, source: source ?? null }),
     }),
@@ -311,6 +317,16 @@ export const libraryApi = {
       method: 'PATCH',
       body: JSON.stringify({ fields, base_sha: baseSha ?? null }),
     }),
+  updateEntryMeta: (pid: string, rid: string, body: { tags?: string[]; notes?: string }) =>
+    req<{ entry: LibraryEntry }>(`/api/projects/${enc(pid)}/library/entries/${enc(rid)}/meta`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  applyRenames: (pid: string, updates: { path: string; base?: string | null; renames: Record<string, string> }[]) =>
+    req<{ results: { path: string; ok: boolean; replaced: number; sha?: string }[] }>(
+      `/api/projects/${enc(pid)}/library/apply-renames`,
+      { method: 'POST', body: JSON.stringify({ updates }) },
+    ),
   deleteEntry: (pid: string, rid: string, baseSha?: string | null) =>
     req<{ ok: boolean }>(`/api/projects/${enc(pid)}/library/entries/${enc(rid)}`, {
       method: 'DELETE',

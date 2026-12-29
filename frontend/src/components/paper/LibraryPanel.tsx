@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { BookOpen, ChevronDown, ChevronRight, Download, Loader2, Quote, RotateCw, Search, ShieldCheck } from 'lucide-react'
+import { BookOpen, ChevronDown, ChevronRight, Download, FileText, Loader2, Quote, RotateCw, Search, ShieldCheck } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { libraryApi, type LibraryEntry, type LibraryReply } from '@/lib/api/library'
 import { useI18n } from '@/lib/i18n'
@@ -28,9 +28,11 @@ interface Props {
   onCitationStyleChange?: (s: CitationStyle) => void
   onStripBibMarkers?: () => void
   stripBibMarkersBusy?: boolean
-  onRenumberCitations?: (style?: CitationStyle) => void | Promise<unknown>
+  onRenumberCitations?: (style?: CitationStyle, opts?: { pruneUncited?: boolean }) => void | Promise<unknown>
   renumberBusy?: boolean
 }
+
+type StatusFilter = 'all' | 'cited' | 'uncited' | 'mismatch' | 'has_pdf'
 
 export function LibraryPanel({
   pid,
@@ -54,6 +56,7 @@ export function LibraryPanel({
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
   const [query, setQuery] = useState('')
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [expanded, setExpanded] = useState<string | null>(null)
   const [citeCommand, setCiteCommand] = useState('')
@@ -92,17 +95,59 @@ export function LibraryPanel({
     void loadVerifyCache()
   }, [refresh, loadVerifyCache, reloadSignal])
 
+  const citeCountOf = useCallback(
+    (e: LibraryEntry): number => {
+      const map = lib?.cite_counts
+      if (map && typeof map[e.citation_key] === 'number') return map[e.citation_key]
+      const uncited = lib?.diagnostics?.uncited_entries
+      if (uncited && lib?.mode === 'bib') {
+        return uncited.includes(e.citation_key) ? 0 : 1
+      }
+      return 0
+    },
+    [lib],
+  )
+
+  const hasVerifyIssue = useCallback(
+    (e: LibraryEntry): boolean => {
+      const st = verifyMap.get(e.reference_id)?.status
+      return st === 'mismatch' || st === 'unverified' || st === 'retracted'
+    },
+    [verifyMap],
+  )
+
+  const filterCounts = useMemo(() => {
+    let cited = 0
+    let uncited = 0
+    let mismatch = 0
+    let hasPdf = 0
+    for (const e of entries) {
+      if (citeCountOf(e) > 0) cited += 1
+      else uncited += 1
+      if (hasVerifyIssue(e)) mismatch += 1
+      if (e.pdf?.has_pdf) hasPdf += 1
+    }
+    return { all: entries.length, cited, uncited, mismatch, has_pdf: hasPdf }
+  }, [entries, citeCountOf, hasVerifyIssue])
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
-    if (!q) return entries
-    return entries.filter(
-      (e) =>
+    return entries.filter((e) => {
+      if (statusFilter === 'cited' && citeCountOf(e) <= 0) return false
+      if (statusFilter === 'uncited' && citeCountOf(e) > 0) return false
+      if (statusFilter === 'mismatch' && !hasVerifyIssue(e)) return false
+      if (statusFilter === 'has_pdf' && !e.pdf?.has_pdf) return false
+      if (!q) return true
+      return (
         e.citation_key.toLowerCase().includes(q) ||
         (e.title ?? '').toLowerCase().includes(q) ||
         e.authors.join(' ').toLowerCase().includes(q) ||
-        (e.year ?? '').includes(q),
-    )
-  }, [entries, query])
+        (e.year ?? '').includes(q) ||
+        (e.tags ?? []).some((t) => t.toLowerCase().includes(q)) ||
+        (e.notes ?? '').toLowerCase().includes(q)
+      )
+    })
+  }, [entries, query, statusFilter, citeCountOf, hasVerifyIssue])
 
   const selectedEntries = useMemo(() => entries.filter((e) => selected.has(e.reference_id)), [entries, selected])
 
@@ -188,11 +233,37 @@ export function LibraryPanel({
             <Search aria-hidden className="size-3.5 shrink-0 text-fg-muted" />
             <input
               className="h-8 min-w-0 flex-1 rounded border border-line bg-panel px-2 text-sm"
-              placeholder={tr('搜索 标题 / 作者 / key / 年份', 'Search title / author / key / year')}
+              placeholder={tr('搜索 标题 / 作者 / key / 年份 / 标签', 'Search title / author / key / year / tag')}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               data-testid="library-search"
             />
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-line px-2 py-1 text-2xs" data-testid="library-filter-pills">
+            {(
+              [
+                ['all', tr('全部', 'All')],
+                ['cited', tr('已引用', 'Cited')],
+                ['uncited', tr('未引用', 'Uncited')],
+                ['mismatch', tr('有偏差', 'Issues')],
+                ['has_pdf', tr('已附 PDF', 'Has PDF')],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setStatusFilter(id)}
+                className={cn(
+                  'rounded-full px-2 py-0.5 transition-colors',
+                  statusFilter === id
+                    ? 'bg-primary-soft font-medium text-primary'
+                    : 'bg-sunken text-fg-muted hover:text-fg',
+                )}
+                data-testid={`library-filter-${id}`}
+              >
+                {label} <span className="tabular opacity-80">{filterCounts[id]}</span>
+              </button>
+            ))}
           </div>
           {selectedEntries.length > 0 && (
             <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-line bg-panel px-2 py-1.5 text-xs" data-testid="library-insert-bar">
@@ -259,8 +330,31 @@ export function LibraryPanel({
                         <span className="truncate">{e.citation_key}</span>
                         {e.year && <span>· {e.year}</span>}
                         {e.venue && <span className="truncate">· {e.venue}</span>}
+                        {lib?.mode === 'bib' && (
+                          <span
+                            className={cn(
+                              'rounded px-1 text-2xs tabular',
+                              citeCountOf(e) > 0 ? 'bg-info-bg text-info-fg' : 'bg-sunken text-fg-muted',
+                            )}
+                            data-testid={`library-cite-count-${e.citation_key}`}
+                          >
+                            {citeCountOf(e) > 0
+                              ? tr(`引用 ${citeCountOf(e)} 次`, `Cited ${citeCountOf(e)}×`)
+                              : tr('未引用', 'Uncited')}
+                          </span>
+                        )}
+                        {e.pdf?.has_pdf && (
+                          <span className="inline-flex items-center gap-0.5 rounded bg-ok-bg px-1 text-2xs text-ok-fg">
+                            <FileText aria-hidden className="size-2.5" /> PDF
+                          </span>
+                        )}
                         <VerifiedBadge entry={e} factCheck={verifyMap.get(e.reference_id)} />
                         <FactCheckBadge item={verifyMap.get(e.reference_id)} />
+                        {(e.tags ?? []).slice(0, 3).map((tag) => (
+                          <span key={tag} className="rounded bg-primary-soft px-1 text-2xs text-primary">
+                            #{tag}
+                          </span>
+                        ))}
                       </span>
                     </button>
                     {canEdit && (
@@ -292,6 +386,7 @@ export function LibraryPanel({
                     <EntryDetail
                       pid={pid}
                       entry={e}
+                      mode={lib?.mode ?? 'index'}
                       canEdit={canEdit}
                       sourceLabels={lib?.source_labels ?? (locale === 'en' ? SOURCE_LABEL_FALLBACK_EN : SOURCE_LABEL_FALLBACK)}
                       onChanged={() => void afterChange()}

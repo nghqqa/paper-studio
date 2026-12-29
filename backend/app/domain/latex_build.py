@@ -322,9 +322,17 @@ def _build_artifact_pair(build_dir: str, main: str) -> tuple[str, str]:
     return newest(pdf_cands), None
 
 
-def _run_synctex(args: list[str]) -> str:
+def _run_synctex(args: list[str], *, cwd: str | None = None) -> str:
+    env = _build_env(cwd) if cwd else None
     try:
-        r = subprocess.run(["synctex", *args], capture_output=True, text=True, timeout=10)
+        r = subprocess.run(
+            ["synctex", *args],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            cwd=cwd,
+            env=env,
+        )
     except FileNotFoundError as e:
         raise ProjectError("编译环境缺少 synctex 工具，无法定位", 503) from e
     except subprocess.TimeoutExpired as e:
@@ -345,7 +353,7 @@ def synctex_view(project, build_id: str, file: str, line: int) -> dict:
     pdf, gz = _build_artifact_pair(build_dir, main)
     if not pdf or not gz:
         raise ProjectError("该构建没有 SyncTeX 数据，请重新编译", 404)
-    out = _run_synctex(["view", "-i", f"{int(line)}:0:{file}", "-o", pdf])
+    out = _run_synctex(["view", "-i", f"{int(line)}:0:{file}", "-o", pdf], cwd=build_dir)
     page = x = y = None
     for ln in out.splitlines():
         if page is None and ln.startswith("Page:"):
@@ -369,7 +377,7 @@ def synctex_edit(project, build_id: str, page: int, x: float, y: float) -> dict:
     pdf, gz = _build_artifact_pair(build_dir, main)
     if not pdf or not gz:
         raise ProjectError("该构建没有 SyncTeX 数据，请重新编译", 404)
-    out = _run_synctex(["edit", "-o", f"{int(page)}:{x}:{y}:{pdf}"])
+    out = _run_synctex(["edit", "-o", f"{int(page)}:{x}:{y}:{pdf}"], cwd=build_dir)
     input_path = line = None
     for ln in out.splitlines():
         if input_path is None and ln.startswith("Input:"):
@@ -430,22 +438,100 @@ def digest_source(project) -> dict[str, str]:
     return out
 
 
-# -file-line-error 行：`./main.tex:37: Undefined control sequence.`（Windows 可能 `main.tex:37: ...`）
-_DIAG_RE = re.compile(r"^\.?[/\\]?([^:\s][^:\n]*?\.(?:tex|bib|cls|sty|bst)):(\d+): (.+)$")
+# -file-line-error 行：兼容 `./main.tex:37: ...`、`C:\path\main.tex:37: ...`、`/tmp/b/main.tex:37: ...`
+_DIAG_RE = re.compile(r"^((?:[A-Za-z]:[/\\]|\.{0,2}[/\\]|/)?[^:\n]+?\.(?:tex|ltx|bib|cls|sty|bst)):(\d+): (.+)$")
+_BIBTEX_LINE_RE = re.compile(r"^(.*?)---line\s+(\d+)\s+of\s+file\s+([^\s]+)\s*$")
+_BIBTEX_FATAL_RE = re.compile(r"^(I couldn't open (?:database|style) file .+|I found no \\(?:citation|bibdata|bibstyle) commands.+)$")
+_BIBER_ERR_RE = re.compile(r"^(?:ERROR|FATAL)\s*-\s*(.+)$")
+_LATEX_WARN_RE = re.compile(
+    r"^(?:LaTeX|Package\s+(?:biblatex|natbib|hyperref|graphicx|amsmath|babel|fontspec))\s+Warning:\s*(.+)$"
+)
+_INPUT_LINE_RE = re.compile(r"on input line\s+(\d+)")
+_BADBOX_RE = re.compile(r"^((?:Overfull|Underfull)\s+\\[hv]box\s+.+)$")
+_BADBOX_LINES_RE = re.compile(r"at lines?\s+(\d+)(?:--\d+)?")
 
 
-def parse_diagnostics(log_text: str) -> list[dict]:
-    """构建日志 → 结构化诊断（file/line/message，按出现序，去重上限 50 条）。"""
-    out = []
-    for line in log_text.splitlines():
+def _norm_diag_file(raw_path: str, build_dir: str | None) -> str:
+    p = (raw_path or "").strip()
+    if build_dir:
+        try:
+            bd_real = os.path.realpath(build_dir)
+            cand_real = os.path.realpath(p) if os.path.isabs(p) else os.path.realpath(os.path.join(bd_real, p))
+            if os.path.commonpath([bd_real, cand_real]) == bd_real:
+                rel = os.path.relpath(cand_real, bd_real).replace("\\", "/")
+                while rel.startswith("./"):
+                    rel = rel[2:]
+                return rel
+        except ValueError:
+            pass
+    norm = p.replace("\\", "/")
+    while norm.startswith("./"):
+        norm = norm[2:]
+    return norm
+
+
+def parse_diagnostics(
+    log_text: str,
+    *,
+    build_dir: str | None = None,
+    main: str = "main.tex",
+    include_warnings: bool = True,
+) -> list[dict]:
+    """构建日志 → 结构化三级诊断（error / warning / badbox），按严重度与出现序去重，上限 50 条。"""
+    errors: list[dict] = []
+    warnings: list[dict] = []
+    badboxes: list[dict] = []
+    seen: set[tuple[str, int | None, str, str]] = set()
+    lines = log_text.splitlines()
+
+    def _add(bucket: list[dict], file_p: str, line_no: int | None, msg: str, severity: str) -> None:
+        key = (file_p, line_no, msg, severity)
+        if key in seen:
+            return
+        seen.add(key)
+        bucket.append({"file": file_p, "line": line_no, "message": msg, "severity": severity})
+
+    for idx, line in enumerate(lines):
         m = _DIAG_RE.match(line)
         if m:
-            item = {"file": m.group(1).replace("\\", "/"), "line": int(m.group(2)), "message": m.group(3).strip()}
-            if item not in out:
-                out.append(item)
-            if len(out) >= 50:
-                break
-    return out
+            _add(errors, _norm_diag_file(m.group(1), build_dir), int(m.group(2)), m.group(3).strip(), "error")
+            continue
+        mb = _BIBTEX_LINE_RE.match(line)
+        if mb:
+            prefix = mb.group(1).strip()
+            if not prefix and idx > 0:
+                prefix = lines[idx - 1].strip()
+            msg = prefix or "BibTeX syntax error"
+            _add(errors, _norm_diag_file(mb.group(3), build_dir), int(mb.group(2)), f"BibTeX: {msg}", "error")
+            continue
+        mbf = _BIBTEX_FATAL_RE.match(line.strip())
+        if mbf:
+            _add(errors, main, None, f"BibTeX: {mbf.group(1).strip()}", "error")
+            continue
+        mbib = _BIBER_ERR_RE.match(line.strip())
+        if mbib:
+            _add(errors, main, None, f"Biber: {mbib.group(1).strip()}", "error")
+            continue
+        if not include_warnings:
+            continue
+        mw = _LATEX_WARN_RE.match(line.strip())
+        if mw:
+            msg_w = line.strip()
+            # 合并常见两行折行警告（如 undefined on input line N 落在下一行）
+            if idx + 1 < len(lines) and "on input line" not in msg_w and lines[idx + 1].startswith(" "):
+                msg_w = f"{msg_w} {lines[idx + 1].strip()}"
+            ml = _INPUT_LINE_RE.search(msg_w)
+            ln_no = int(ml.group(1)) if ml else None
+            _add(warnings, main, ln_no, msg_w[:240], "warning")
+            continue
+        mbb = _BADBOX_RE.match(line.strip())
+        if mbb:
+            msg_b = mbb.group(1).strip()
+            ml = _BADBOX_LINES_RE.search(msg_b)
+            ln_no = int(ml.group(1)) if ml else None
+            _add(badboxes, main, ln_no, msg_b[:240], "badbox")
+
+    return (errors + warnings + badboxes)[:50]
 
 
 def builds_dir(project) -> str:
@@ -590,6 +676,16 @@ def run_build(store, pid: str, engine: str | None = None) -> dict:
         _write_manifest(build_dir, manifest)
 
         stem = os.path.splitext(main)[0]
+        # 编译前清理源树拷贝带入的同名构建产物，避免旧 PDF/日志在编译失败或子目录主文件时冒充新产物
+        for base_stem in {stem, os.path.basename(stem)}:
+            for ext in (".pdf", ".log", ".bbl", ".synctex.gz"):
+                stale = os.path.join(build_dir, f"{base_stem}{ext}")
+                if os.path.isfile(stale):
+                    try:
+                        os.remove(stale)
+                    except OSError:
+                        pass
+        compile_start = time.time() - 0.1
         # TeX Live latexmk 不支持 `--` 选项终止符（报 unknown option 退出码 10）；
         # 强制加 `./` 前缀配合 `_safe_rel` 拒绝 `-` 开头段，确保不会被解析为选项。
         main_arg = f"./{main}"
@@ -638,37 +734,53 @@ def run_build(store, pid: str, engine: str | None = None) -> dict:
         tex_log = ""
         _stem_log = os.path.join(build_dir, f"{stem}.log")
         _base_log = os.path.join(build_dir, f"{os.path.basename(stem)}.log")
-        tex_log_path = _stem_log if os.path.isfile(_stem_log) else _base_log
+        _log_cands = [p for p in (_stem_log, _base_log) if os.path.isfile(p)]
+        _fresh_logs = [p for p in _log_cands if os.path.getmtime(p) >= compile_start]
+        tex_log_path = max(_fresh_logs or _log_cands, key=os.path.getmtime) if _log_cands else _stem_log
         if os.path.isfile(tex_log_path):
             with open(tex_log_path, encoding="utf-8", errors="replace") as f:
                 tex_log = f.read()
+        build_log_text = ""
+        if os.path.isfile(log_path):
+            with open(log_path, encoding="utf-8", errors="replace") as f:
+                build_log_text = f.read()
         if status == "error" and err and "超时" in err:
-            diagnostics = [{"file": main, "line": None, "message": err}]
+            diagnostics = [{"file": main, "line": None, "message": err, "severity": "error"}]
         elif status == "canceled":
             diagnostics = []
         elif status == "error":
-            diagnostics = parse_diagnostics(tex_log) or parse_diagnostics(
-                open(log_path, encoding="utf-8", errors="replace").read()
+            diagnostics = parse_diagnostics(tex_log, build_dir=build_dir, main=main) or parse_diagnostics(
+                build_log_text, build_dir=build_dir, main=main
             )
             if not diagnostics:
-                build_log = open(log_path, encoding="utf-8", errors="replace").read()
-                if "script engine 'perl'" in build_log or "Can't locate" in build_log and "perl" in build_log.lower():
+                if "script engine 'perl'" in build_log_text or (
+                    "Can't locate" in build_log_text and "perl" in build_log_text.lower()
+                ):
                     err = "编译环境缺少 Perl，latexmk 无法启动。请配置 Perl 路径后重新编译。"
-                diagnostics = [{"file": main, "line": None, "message": err or "编译失败（见 build.log）"}]
+                diagnostics = [{"file": main, "line": None, "message": err or "编译失败（见 build.log）", "severity": "error"}]
         else:
-            diagnostics = []
+            # 编译成功时保留 warning / badbox 诊断，供作者排查未定义引用与版心溢出
+            all_ok_diags = parse_diagnostics(tex_log + "\n" + build_log_text, build_dir=build_dir, main=main)
+            diagnostics = [d for d in all_ok_diags if d.get("severity") in ("warning", "badbox")]
             canonical_pdf = os.path.join(build_dir, f"{stem}.pdf")
-            produced = canonical_pdf
-            if not os.path.isfile(produced):
-                relocated = os.path.join(build_dir, f"{os.path.basename(stem)}.pdf")
-                if os.path.isfile(relocated):
-                    # 子目录主文件：产物在构建根的裸 basename 处 → 复制到规范 stem 路径（产物接口按 stem 读）
-                    shutil.copy2(relocated, canonical_pdf)
-                else:
-                    produced = None
+            relocated = os.path.join(build_dir, f"{os.path.basename(stem)}.pdf")
+            fresh_pdfs: list[str] = []
+            for cand in (canonical_pdf, relocated):
+                if (
+                    cand not in fresh_pdfs
+                    and os.path.isfile(cand)
+                    and os.path.getsize(cand) > 0
+                    and os.path.getmtime(cand) >= compile_start
+                ):
+                    fresh_pdfs.append(cand)
+            produced = max(fresh_pdfs, key=os.path.getmtime) if fresh_pdfs else None
+            if produced is not None and os.path.normpath(produced) != os.path.normpath(canonical_pdf):
+                # 子目录主文件：取最新 mtime 产物覆盖规范 stem 路径（产物接口按 stem 读）
+                os.makedirs(os.path.dirname(canonical_pdf) or build_dir, exist_ok=True)
+                shutil.copy2(produced, canonical_pdf)
             if produced is None:
                 status, err = "error", "latexmk 成功退出但未产出 PDF"
-                diagnostics = [{"file": main, "line": None, "message": err}]
+                diagnostics = [{"file": main, "line": None, "message": err, "severity": "error"}]
 
         manifest.update(
             {
@@ -676,7 +788,7 @@ def run_build(store, pid: str, engine: str | None = None) -> dict:
                 "error": err,
                 "duration_ms": elapsed,
                 "finished_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
-                "diagnostics": diagnostics[:20],
+                "diagnostics": diagnostics[:30],
             }
         )
         _write_manifest(build_dir, manifest)

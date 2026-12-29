@@ -18,6 +18,11 @@ export function RebuttalItemDetail({
   aiEnabled,
   aiBusy,
   streamingDraft,
+  useSnapshotDiff = true,
+  onToggleSnapshotDiff,
+  snapshotDiffPreview = null,
+  diffLoading = false,
+  onPullSnapshotDiff,
   dirty,
   saving,
   onBack,
@@ -41,6 +46,11 @@ export function RebuttalItemDetail({
   aiEnabled: boolean
   aiBusy: boolean
   streamingDraft?: string | null
+  useSnapshotDiff?: boolean
+  onToggleSnapshotDiff?: (v: boolean) => void
+  snapshotDiffPreview?: { diff: string; truncated: boolean } | null
+  diffLoading?: boolean
+  onPullSnapshotDiff?: () => void
   dirty: boolean
   saving: boolean
   onBack: () => void
@@ -170,7 +180,7 @@ export function RebuttalItemDetail({
       <RebuttalAnchorPicker pid={pid} mode={mode} item={selected} canEdit={canEdit} onChanged={onReload} />
 
       <div className="space-y-1 rounded-md border border-line p-2" data-testid="rebuttal-ai-area">
-        <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1.5">
           <Button
             variant="soft"
             size="xs"
@@ -182,6 +192,29 @@ export function RebuttalItemDetail({
             {aiBusy ? <Loader2 aria-hidden className="size-3.5 animate-spin" /> : <Sparkles aria-hidden className="size-3.5" />}
             {tr('AI 起草回复', 'AI Draft Reply')}
           </Button>
+          {selected.snapshot && onPullSnapshotDiff && (
+            <Button
+              variant="outline"
+              size="xs"
+              disabled={diffLoading}
+              onClick={onPullSnapshotDiff}
+              data-testid="rebuttal-pull-diff"
+            >
+              {diffLoading ? <Loader2 aria-hidden className="size-3 animate-spin" /> : null}
+              {tr('拉取改动 Diff', 'Pull Snapshot Diff')}
+            </Button>
+          )}
+          {selected.snapshot && onToggleSnapshotDiff && (
+            <label className="inline-flex cursor-pointer items-center gap-1 text-2xs text-fg-muted">
+              <input
+                type="checkbox"
+                checked={useSnapshotDiff}
+                onChange={(e) => onToggleSnapshotDiff(e.target.checked)}
+                data-testid="rebuttal-use-diff-toggle"
+              />
+              {tr('结合快照 Diff 起草', 'Use snapshot diff')}
+            </label>
+          )}
           {aiBusy && onCancelDraft && (
             <Button variant="ghost" size="xs" onClick={onCancelDraft} data-testid="rebuttal-ai-stop">
               {tr('停止', 'Stop')}
@@ -189,6 +222,14 @@ export function RebuttalItemDetail({
           )}
           {!aiEnabled && <span className="text-2xs text-fg-muted">{tr('团队已禁用 AI', 'AI disabled by org')}</span>}
         </div>
+        {snapshotDiffPreview && snapshotDiffPreview.diff && (
+          <pre
+            className="max-h-36 overflow-auto whitespace-pre-wrap rounded-md border border-line bg-sunken p-2 font-mono text-2xs text-fg-muted"
+            data-testid="rebuttal-snapshot-diff-preview"
+          >
+            {snapshotDiffPreview.diff}
+          </pre>
+        )}
         {aiBusy && streamingDraft !== null && streamingDraft !== undefined && (
           <p className="whitespace-pre-wrap rounded-md bg-sunken p-2 leading-5 text-fg-muted" data-testid="rebuttal-ai-streaming">
             {streamingDraft || tr('正在起草回复…', 'Drafting response…')}

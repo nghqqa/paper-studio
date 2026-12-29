@@ -62,8 +62,8 @@ export function CommentsSidebar({ pid, activePath, savedSha, dirty, currentLine,
   const authStatus = useStudio((s) => s.authStatus)
   const user = useStudio((s) => s.user)
   const activeProject = useStudio((s) => s.project)
-  const isOwnerOrAdmin = authStatus === 'off' || Boolean(user?.is_superuser) || activeProject?.my_role === 'owner'
-  const canResolveAny = canEdit || authStatus === 'off' || Boolean(user?.is_superuser) || ['owner', 'editor', 'agent', 'reviewer'].includes(activeProject?.my_role ?? '')
+  const isOwnerOrAdmin = authStatus === 'off' || Boolean(user?.is_superuser) || activeProject?.role === 'owner'
+  const canResolveAny = canEdit || authStatus === 'off' || Boolean(user?.is_superuser) || ['owner', 'editor', 'agent', 'reviewer'].includes(activeProject?.role ?? '')
   const isOwnComment = (c: LatexCommentItem) => Boolean(user?.id && c.author.id && c.author.id === user.id)
   const canModifyComment = (c: LatexCommentItem) => isOwnerOrAdmin || isOwnComment(c)
   const canResolveComment = (c: LatexCommentItem) => canResolveAny || isOwnComment(c)
@@ -97,7 +97,11 @@ export function CommentsSidebar({ pid, activePath, savedSha, dirty, currentLine,
   }, [refresh, reloadSignal])
 
   useEffect(() => {
-    if (!highlightCommentId || !comments) return
+    if (!highlightCommentId) {
+      jumpedCidRef.current = null
+      return
+    }
+    if (!comments) return
     const target = comments.find((c) => c.id === highlightCommentId)
     if (!target) {
       onHighlightDone?.()
@@ -111,9 +115,15 @@ export function CommentsSidebar({ pid, activePath, savedSha, dirty, currentLine,
       setScope('all')
       return
     }
-    if (target.anchor?.file && jumpedCidRef.current !== highlightCommentId) {
-      jumpedCidRef.current = highlightCommentId
-      onJump(target.anchor.file, target.anchor.line_start ?? target.anchor.line ?? 1)
+    if (jumpedCidRef.current !== highlightCommentId) {
+      const pdfMatch = (target.anchor?.block_id ?? '').match(/^pdf:page-(\d+)$/)
+      if (target.anchor?.file) {
+        jumpedCidRef.current = highlightCommentId
+        onJump(target.anchor.file, target.anchor.line_start ?? target.anchor.line ?? 1)
+      } else if (pdfMatch && onJumpPage) {
+        jumpedCidRef.current = highlightCommentId
+        onJumpPage(Number(pdfMatch[1]))
+      }
     }
     setFlashId(highlightCommentId)
     const scrollTimer = window.setTimeout(() => {
@@ -128,7 +138,7 @@ export function CommentsSidebar({ pid, activePath, savedSha, dirty, currentLine,
       window.clearTimeout(scrollTimer)
       window.clearTimeout(clearTimer)
     }
-  }, [highlightCommentId, comments, status, scope, activePath, onJump, onHighlightDone])
+  }, [highlightCommentId, comments, status, scope, activePath, onJump, onJumpPage, onHighlightDone])
 
   const visible = (comments ?? []).filter((c) => {
     if (scope === 'current' && c.anchor?.file && c.anchor.file !== activePath) return false

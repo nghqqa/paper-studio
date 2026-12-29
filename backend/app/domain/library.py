@@ -19,6 +19,7 @@ import json
 import os
 import re
 import time
+import unicodedata
 import uuid
 from typing import Any, Literal
 
@@ -100,6 +101,9 @@ class LibraryEntry(BaseModel):
     # AI 建议层：补全字段建议（未验证），采纳需用户确认后经 _set_field 进 fields
     suggested: dict[str, str] = Field(default_factory=dict)
     suggested_model: str | None = None
+    # 库外轻量阅读笔记与标签（只写 index.json，rebuild_from_bib 对账保留，不污染 .bib）
+    tags: list[str] = Field(default_factory=list)
+    notes: str = ""
     # index 模式（Word）下条目的创建方式；bib 模式恒为 "import"/"lookup"
     origin: str = "import"
     # 导入溯源（B2 Zotero 刷新）：{provider:"zotero", group_id, collection_key}；
@@ -195,8 +199,9 @@ def split_bib_blocks(text: str) -> list[tuple[str, int, str]]:
             i += 1
             continue
         start_line = i
-        # 花括号配平：从条目第一个界定符起计数；同时兼容 ( ) 界定（罕见但合法）
-        open_ch = "{" if "{" in lines[i][m.start():] else "(" if "(" in lines[i][m.start():] else "{"
+        # 按 @type 后首个出现的界定符判断 { } 或 ( )，防止 @article(key, title={Foo}) 误以 { 为外层定界符
+        open_m = re.search(r"[{(]", lines[i][m.start():])
+        open_ch = open_m.group(0) if open_m else "{"
         close_ch = "}" if open_ch == "{" else ")"
         depth = 0
         seen_open = False
@@ -226,6 +231,42 @@ _BLOCK_HEADER_RE = re.compile(r"^@[A-Za-z]+\s*[{(]\s*[^,\s{}()]+\s*,", re.DOTALL
 _BLOCK_KEY_RE = re.compile(r"^@[A-Za-z]+\s*[{(]\s*([^,\s{}()]+)\s*,", re.DOTALL)
 
 
+def _strip_outer_braces(text: str) -> str:
+    """仅当首尾花括号完整配对包裹整串时剥离最外层 `{...}`，避免破坏 `{BERT}` 等大小写保护括号。"""
+    s = (text or "").strip()
+    while len(s) >= 2 and s[0] == "{" and s[-1] == "}":
+        depth = 0
+        matched_whole = True
+        for i, ch in enumerate(s):
+            if ch == "\\" and i + 1 < len(s):
+                continue
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0 and i < len(s) - 1:
+                    matched_whole = False
+                    break
+        if not matched_whole or depth != 0:
+            break
+        s = s[1:-1].strip()
+    return s
+
+
+def _ascii_key_part(raw: str, fallback: str) -> str:
+    """将作者姓氏/标题词归一化为严格符合 KEY_RE 的 ASCII 片段（含重音去标与纯中文回退）。"""
+    s = unicodedata.normalize("NFKD", raw or "")
+    s = "".join(ch for ch in s if unicodedata.category(ch) != "Mn")
+    cleaned = re.sub(r"[^A-Za-z0-9]+", "", s).lower()
+    if cleaned:
+        return cleaned[:24]
+    compact = re.sub(r"\s+", "", raw or "")
+    if compact:
+        h = hashlib.sha1(compact.encode("utf-8")).hexdigest()[:6]
+        return f"{fallback}{h}"
+    return fallback
+
+
 def _entry_from_parsed(raw: dict[str, Any], block: str) -> LibraryEntry:
     fields = {k.lower(): str(v) for k, v in raw.items() if k not in ("ID", "ENTRYTYPE") and v is not None}
     key = str(raw.get("ID", "")).strip()
@@ -233,7 +274,7 @@ def _entry_from_parsed(raw: dict[str, Any], block: str) -> LibraryEntry:
         reference_id=new_reference_id(),
         citation_key=key,
         entry_type=str(raw.get("ENTRYTYPE", "article")).lower(),
-        title=fields.get("title", "").strip("{} "),
+        title=_strip_outer_braces(fields.get("title", "")),
         authors=split_authors(fields.get("author", "")),
         year=_clean_year(fields.get("year")),
         venue=fields.get("journal") or fields.get("booktitle") or None,
@@ -252,21 +293,23 @@ def _entry_from_parsed(raw: dict[str, Any], block: str) -> LibraryEntry:
     )
 
 
-def _block_to_entry(block: str, line_no: int, btype: str) -> tuple[LibraryEntry | None, BibParseError | None]:
+def _block_to_entry(
+    block: str, line_no: int, btype: str, macro_prefix: str = ""
+) -> tuple[LibraryEntry | None, BibParseError | None]:
     import bibtexparser
     from bibtexparser.bparser import BibTexParser
 
     if btype in _NON_ENTRY_TYPES:
         return None, None
-    # 块头校验：@type{key, 形态不成立 ⇒ 结构损坏（bibtexparser 会"尽力救回"跨条目碎片，
-    # 静默吞掉损坏事实——这里显式报告，不静默）。EOF 不配平的块同样报。
+    # 块头校验仅针对纯条目 block（不含前置 @string 宏），防止 @string 导致合法条目误报损坏
     if not _BLOCK_HEADER_RE.match(block):
         return None, BibParseError(
             line=line_no, raw=block[:400],
             error="条目结构损坏（@类型{key, 头部不完整或花括号不配平，可能吞并了后续内容）；请修复 .bib 原文后重建")
+    payload = (macro_prefix + block) if macro_prefix else block
     try:
         db = bibtexparser.loads(
-            block,
+            payload,
             parser=BibTexParser(common_strings=True, ignore_nonstandard_types=False, interpolate_strings=True),
         )
     except Exception as e:  # noqa: BLE001 — 逐块容错
@@ -340,9 +383,8 @@ def parse_bibtex_text(text: str, *, offset_line: int = 0) -> BibParseResult:
             return out
 
     for block, line_no, btype, prefix in candidates:
-        # 宏块前置：条目内 `conf # {NIPS}` 一类引用可解析
-        payload = (prefix + block) if prefix else block
-        entry, err = _block_to_entry(payload, line_no + offset_line, btype)
+        # 宏块前置仅在传给 bibtexparser.loads 时拼接，校验与 raw_bibtex 均只保留纯条目块
+        entry, err = _block_to_entry(block, line_no + offset_line, btype, macro_prefix=prefix)
         if err is not None:
             out.errors.append(err)
         elif entry is not None:
@@ -431,10 +473,14 @@ def _gbt_entry_from_line(line: str, line_no: int) -> tuple[LibraryEntry | None, 
     if publisher:
         fields["publisher"] = publisher
     first = authors[0].split()[0] if authors[0].split() else authors[0]
-    surname = re.sub(r"[^0-9A-Za-z\u4e00-\u9fff]", "", first).lower() or "ref"
+    surname = _ascii_key_part(first, "ref")
+    year_part = re.sub(r"[^0-9]", "", year or "")
+    ck = f"{surname}{year_part}"
+    if not KEY_RE.match(ck):
+        ck = f"ref{year_part or '0'}"
     entry = LibraryEntry(
         reference_id=new_reference_id(),
-        citation_key=surname + (year or ""),
+        citation_key=ck,
         entry_type=entry_type,
         title=title.strip(),
         authors=authors,
@@ -608,6 +654,8 @@ def rebuild_from_bib(
                 ent.verified = prev.verified
                 ent.suggested = prev.suggested
                 ent.suggested_model = prev.suggested_model
+                ent.tags = list(prev.tags)
+                ent.notes = prev.notes
                 ent.created_at = prev.created_at
                 ent.updated_at = time.time()
             entries.append(ent)
@@ -1063,7 +1111,17 @@ def _field_value(e: LibraryEntry, fname: str) -> str:
 
 def _set_field(e: LibraryEntry, fname: str, val: str, source: str) -> None:
     """写单个字段：模型属性与 fields 字典同步（fields 是 format_bibtex 的唯一来源）。"""
-    if fname == "author":
+    if fname == "entry_type":
+        et = re.sub(r"[^a-z]", "", (val or "").lower()) or "article"
+        e.entry_type = et
+        if e.venue:
+            if et in ("inproceedings", "conference", "proceedings"):
+                e.fields.pop("journal", None)
+                e.fields["booktitle"] = e.venue
+            else:
+                e.fields.pop("booktitle", None)
+                e.fields["journal"] = e.venue
+    elif fname == "author":
         e.authors = split_authors(val)
         e.fields["author"] = val
     elif fname == "venue":
@@ -1190,13 +1248,114 @@ def candidate_to_entry(cand: dict[str, Any]) -> LibraryEntry:
     return e
 
 
+_ACRONYM_WORD_RE = re.compile(r"\b([A-Z]{2,}(?:s)?)\b")
+
+
+def escape_bibtex_text(val: str, *, protect_acronyms: bool = False) -> str:
+    """对外部源文本做 BibTeX 安全转义与全大写缩写保护：
+    - 保留 $...$ 数学段原样，未配对的 $ 转义为 \\$；
+    - 跳过已转义的 \\& \\% \\# \\_，转义裸露的 & % # _；
+    - protect_acronyms=True 时在顶层（花括号深度 0、非命令、非数学段）为独立全大写缩写（如 LLM/BERT/CNN）加 {...} 保护。
+    """
+    if not val:
+        return val
+    out: list[str] = []
+    n = len(val)
+    i = 0
+    brace_depth = 0
+
+    def _emit_chunk(chunk: str, depth: int) -> None:
+        if not chunk:
+            return
+        if protect_acronyms and depth == 0:
+            out.append(_ACRONYM_WORD_RE.sub(r"{\1}", chunk))
+        else:
+            out.append(chunk)
+
+    buf: list[str] = []
+    while i < n:
+        ch = val[i]
+        if ch == "\\" and i + 1 < n:
+            _emit_chunk("".join(buf), brace_depth)
+            buf.clear()
+            nxt = val[i + 1]
+            if nxt.isalpha():
+                j = i + 1
+                while j < n and val[j].isalpha():
+                    j += 1
+                out.append(val[i:j])
+                i = j
+            else:
+                out.append(val[i : i + 2])
+                i += 2
+            continue
+        if ch == "$":
+            _emit_chunk("".join(buf), brace_depth)
+            buf.clear()
+            # 寻找同行内配对的非转义 $（保留数学段）
+            j = i + 1
+            found = -1
+            while j < n and val[j] != "\n":
+                if val[j] == "\\" and j + 1 < n:
+                    j += 2
+                    continue
+                if val[j] == "$":
+                    if j > i + 1:
+                        found = j
+                    break
+                j += 1
+            if found != -1:
+                out.append(val[i : found + 1])
+                i = found + 1
+            else:
+                out.append(r"\$")
+                i += 1
+            continue
+        if ch in ("&", "%", "#", "_"):
+            _emit_chunk("".join(buf), brace_depth)
+            buf.clear()
+            out.append("\\" + ch)
+            i += 1
+            continue
+        if ch == "{":
+            _emit_chunk("".join(buf), brace_depth)
+            buf.clear()
+            brace_depth += 1
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "}":
+            _emit_chunk("".join(buf), brace_depth)
+            buf.clear()
+            if brace_depth > 0:
+                brace_depth -= 1
+            out.append(ch)
+            i += 1
+            continue
+        buf.append(ch)
+        i += 1
+    _emit_chunk("".join(buf), brace_depth)
+    return "".join(out)
+
+
 def _entry_fields_from_candidate(f: dict[str, Any]) -> dict[str, str]:
+    venue_key = "journal" if (f.get("entry_type") or "article") in ("article",) else "booktitle"
+    raw_title = str(f.get("title") or "")
+    raw_venue = str(f.get("venue") or "")
+    raw_pub = str(f.get("publisher") or "")
+    raw_abs = str(f.get("abstract") or "")
     out = {
-        "title": f.get("title", ""), "year": f.get("year") or "",
-        "journal" if (f.get("entry_type") or "article") in ("article",) else "booktitle": f.get("venue") or "",
-        "volume": f.get("volume") or "", "number": f.get("number") or "", "pages": f.get("pages") or "",
-        "publisher": f.get("publisher") or "", "doi": f.get("doi") or "", "eprint": f.get("arxiv_id") or "",
-        "url": f.get("url") or "", "abstract": f.get("abstract") or "",
+        "title": escape_bibtex_text(raw_title, protect_acronyms=True) if raw_title else "",
+        "year": f.get("year") or "",
+        venue_key: escape_bibtex_text(raw_venue, protect_acronyms=True) if raw_venue else "",
+        "volume": f.get("volume") or "",
+        "number": f.get("number") or "",
+        "pages": f.get("pages") or "",
+        "publisher": escape_bibtex_text(raw_pub, protect_acronyms=False) if raw_pub else "",
+        "doi": f.get("doi") or "",
+        "eprint": f.get("arxiv_id") or "",
+        "url": f.get("url") or "",
+        "abstract": escape_bibtex_text(raw_abs, protect_acronyms=False) if raw_abs else "",
     }
     if f.get("authors"):
         out["author"] = " and ".join(f["authors"])
@@ -1204,13 +1363,17 @@ def _entry_fields_from_candidate(f: dict[str, Any]) -> dict[str, str]:
 
 
 def suggested_key(entry: LibraryEntry) -> str:
-    """建议 citation key：第一作者姓氏小写 + 年份 + 标题首词。冲突由调用方处理。"""
+    """建议 citation key：第一作者姓氏小写 + 年份 + 标题首词（恒满足 ASCII KEY_RE）。冲突由调用方处理。"""
     surname = "anon"
     if entry.authors:
         first = entry.authors[0]
         base = first.split(",")[0]
-        surname = re.sub(r"[^A-Za-z\u4e00-\u9fff]", "", base.split()[-1] if " " in base else base).lower() or "anon"
-    year = entry.year or "nd"
+        raw_surname = base.split()[-1] if " " in base else base
+        surname = _ascii_key_part(raw_surname, "zh")
+    year = re.sub(r"[^0-9]", "", entry.year or "") or "nd"
     first_word = (entry.title or "").split()[:1]
-    word = re.sub(r"[^A-Za-z\u4e00-\u9fff]", "", first_word[0] if first_word else "").lower() or "item"
-    return f"{surname}{year}{word}"
+    word = _ascii_key_part(first_word[0] if first_word else "", "item")
+    key = f"{surname}{year}{word}"
+    if not KEY_RE.match(key):
+        key = re.sub(r"[^A-Za-z0-9_:.+/#-]+", "", key)[:120] or f"ref{year}"
+    return key

@@ -157,8 +157,7 @@ def test_cite_change_invalidates_but_prose_does_not(env, monkeypatch):
 
 
 def test_confirm_rewrites_bib_and_cache_invalidates(env, monkeypatch):
-    """confirm 在 bib 模式会重写 .bib（格式化）——缓存失效必须抓住这次改写，
-    且重建对账后 verified 状态经由路由回写依然保留（无静默丢失）。"""
+    """纯确认元数据只写 index.json 不无锁重写 .bib；改写字段触发 .bib 重写后缓存失效并保留 verified。"""
     c, pid = _new_latex_project(env)
     _write_bib(c, pid, BIB2)
     calls = _patch_rebuild_counter(monkeypatch)
@@ -166,13 +165,22 @@ def test_confirm_rewrites_bib_and_cache_invalidates(env, monkeypatch):
     rid = lib["entries"][0]["reference_id"]
     base_n = calls["n"]
 
+    # 纯确认元数据只写 index.json，不无锁重写 .bib
     r = c.post(f"/api/projects/{pid}/library/entries/{rid}/confirm", json={"fields": []})
     assert r.status_code == 200, r.text
-    assert calls["n"] > base_n, "confirm 重写了 .bib——失效必须触发重建"
+    assert calls["n"] == base_n, "纯确认元数据不应无锁重写 .bib"
 
     warm = _get_lib(c, pid)
     hit = next(e for e in warm["entries"] if e["reference_id"] == rid)
-    assert hit["verified"] == "verified", "重建对账不得丢失确认状态"
+    assert hit["verified"] == "verified", "确认状态必须落盘且立即可见"
+
+    # 实际修改字段写入 .bib 时触发重建并保留 verified 状态
+    r2 = c.patch(f"/api/projects/{pid}/library/entries/{rid}", json={"fields": {"pages": "1-10"}})
+    assert r2.status_code == 200, r2.text
+    assert calls["n"] > base_n, "改写 .bib 字段后缓存失效必须触发重建"
+    warm2 = _get_lib(c, pid)
+    hit2 = next(e for e in warm2["entries"] if e["reference_id"] == rid)
+    assert hit2["verified"] == "verified", "重建对账不得丢失确认状态"
 
 
 def test_corrupted_cache_falls_back_to_rebuild(env, monkeypatch):

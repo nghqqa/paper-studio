@@ -143,6 +143,8 @@ async def import_from_shared(pid: str, body: ImportFromSharedIn, request: Reques
         raise kind_error("not_found", "未找到所选共享文献条目")
 
     if fmt == "latex":
+        from app.domain import latex_collab, latex_history
+
         existing_idx, _bib_errs = await asyncio.to_thread(library.rebuild_from_bib, project)
         used_keys = {e.citation_key for e in existing_idx.entries}
         new_entries = _build_import_entries(picked, used_keys)
@@ -151,9 +153,19 @@ async def import_from_shared(pid: str, body: ImportFromSharedIn, request: Reques
         if not target_bib:
             await asyncio.to_thread(create_bib_file, project, "refs.bib")
             target_bib = "refs.bib"
+        else:
+            await latex_collab.flush_room(pid, target_bib)
         for ent in new_entries:
             ent.bib_files = [target_bib]
         await asyncio.to_thread(library.append_entries_to_bib, project, target_bib, new_entries, None)
+        latex_collab.notify_project_external_write(project)
+        await asyncio.to_thread(
+            latex_history.commit,
+            project.dir,
+            f"import {len(new_entries)} shared ref(s) into {target_bib}",
+            getattr(user, "email", None) if user is not None else None,
+            True,
+        )
         hints = {(target_bib, ent.citation_key): ent.reference_id for ent in new_entries}
         index, _errors = await asyncio.to_thread(library.rebuild_from_bib, project, hints)
         return {

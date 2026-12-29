@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Loader2, Plus, Trash2, Download, Copy, FileText, ImageUp, PencilLine, SendToBack } from 'lucide-react'
-import { figuresApi, type FigurePalette, type ProjectFigure } from '@/lib/api/projectFigures'
+import { figuresApi, type FigureLayoutPreset, type FigurePalette, type ProjectFigure } from '@/lib/api/projectFigures'
 import { req } from '@/lib/api/net'
 import { copyText } from '@/lib/download'
 import { extractNumericValue, parseDelimitedTable } from '@/lib/latexTable'
@@ -104,6 +104,7 @@ function ProjectFigures({ pid, project, projects, canEdit, embedded, onPublished
   const [name, setName] = useState('')
   const [type, setType] = useState('line')
   const [palette, setPalette] = useState<FigurePalette>('academic')
+  const [layoutPreset, setLayoutPreset] = useState<FigureLayoutPreset>('default')
   const [title, setTitle] = useState('')
   const [xLabel, setXLabel] = useState('')
   const [yLabel, setYLabel] = useState('')
@@ -122,7 +123,7 @@ function ProjectFigures({ pid, project, projects, canEdit, embedded, onPublished
   const [visionBusy, setVisionBusy] = useState(false)
   const visionInputRef = useRef<HTMLInputElement>(null)
   const alive = useRef(false)
-  const formKey = JSON.stringify([name, type, palette, showValues, title, xLabel, yLabel, dataJson])
+  const formKey = JSON.stringify([name, type, palette, layoutPreset, showValues, title, xLabel, yLabel, dataJson])
   const previewUrl = preview?.key === formKey ? preview.url : ''
   const available = !!project
 
@@ -152,6 +153,7 @@ function ProjectFigures({ pid, project, projects, canEdit, embedded, onPublished
     return {
       type,
       palette,
+      layout_preset: layoutPreset,
       show_values: showValues,
       title,
       x_label: xLabel,
@@ -351,6 +353,14 @@ function ProjectFigures({ pid, project, projects, canEdit, embedded, onPublished
                     <option value="default">{tr('经典默认', 'Classic Default')}</option>
                   </select>
                 </div>
+                <div><label htmlFor="fig-layout-preset">{tr('期刊栏宽预设', 'Journal Width Preset')}</label>
+                  <select id="fig-layout-preset" value={layoutPreset} onChange={(e) => setLayoutPreset(e.target.value as FigureLayoutPreset)} data-testid="fig-layout-preset">
+                    <option value="default">{tr('默认 (8.0×4.5 in)', 'Default (8.0×4.5 in)')}</option>
+                    <option value="single_col">{tr('单栏 IEEE/ACM (3.5×2.4 in)', 'Single Column IEEE/ACM (3.5×2.4 in)')}</option>
+                    <option value="double_col">{tr('双栏 IEEE/ACM (7.0×3.2 in)', 'Double Column IEEE/ACM (7.0×3.2 in)')}</option>
+                    <option value="wide">{tr('宽幅通栏 (8.0×4.5 in)', 'Wide Full-Width (8.0×4.5 in)')}</option>
+                  </select>
+                </div>
               </div>
               <div><label htmlFor="fig-title">{tr('标题（可选，显示在图表上方）', 'Title (optional, shown above chart)')}</label><input id="fig-title" value={title} onChange={(e) => setTitle(e.target.value)} /></div>
               <div className="paper-figures-row">
@@ -466,6 +476,12 @@ function ProjectFigures({ pid, project, projects, canEdit, embedded, onPublished
                       <button type="button" title={tr('编辑方法图', 'Edit Diagram')} aria-label={tr(`编辑 ${f.name}`, `Edit ${f.name}`)} onClick={() => setEditorFig(f)}><PencilLine aria-hidden /></button>
                     )}
                     <a href={figuresApi.pngUrl(pid, f.id, f.kind === 'diagram' ? f.version : undefined)} download={`${f.name}.png`} title={tr('下载 PNG', 'Download PNG')} aria-label={tr(`下载 ${f.name}`, `Download ${f.name}`)}><Download aria-hidden /></a>
+                    {f.kind === 'diagram' && f.has_svg && (
+                      <>
+                        <a href={figuresApi.exportUrl(pid, f.id, 'svg', 300)} download={`${f.name}.svg`} title={tr('下载矢量 SVG', 'Download Vector SVG')} data-testid="diagram-export-svg" className="paper-figures-export-chip font-mono">SVG</a>
+                        <a href={figuresApi.exportUrl(pid, f.id, 'pdf', 300)} download={`${f.name}.pdf`} title={tr('下载矢量 PDF', 'Download Vector PDF')} data-testid="diagram-export-pdf" className="paper-figures-export-chip font-mono">PDF</a>
+                      </>
+                    )}
                     {f.kind !== 'diagram' && (
                       <>
                         <a href={figuresApi.exportUrl(pid, f.id, 'png', 300)} download={`${f.name}-300dpi.png`} title={tr('下载 300 DPI 投稿高清 PNG', 'Download 300 DPI PNG')} data-testid="figure-export-300" className="paper-figures-export-chip font-mono">300dpi</a>

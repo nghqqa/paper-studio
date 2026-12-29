@@ -27,12 +27,45 @@ export const CHANGE_CATEGORY_META: Record<ChangeCategory, { label: string; label
   fix: { label: '问题修复', labelEn: 'Fix', tone: 'ok' },
 }
 
-export const LATEST_RELEASE_VERSION = 'v1.6.3'
+export const LATEST_RELEASE_VERSION = 'v1.7.0'
 
 /**
  * 面向科研用户的版本演进记录（按发布时间倒序）。
  */
 export const CHANGELOG_RELEASES: ReleaseEntry[] = [
+  {
+    id: 'v1.7.0',
+    version: 'v1.7.0',
+    date: '2026-12-29',
+    title: '全栈科研可靠性加固、学术合规预设、防幻觉引文门禁与全链路写作体验升级',
+    titleEn: 'Full-Stack Researcher Reliability Hardening, Venue Preflight Presets, Citation Hallucination Gate & Workflow Upgrades',
+    summary: '面向科研人员真实写作与投稿全链路开展深度审计与升级：修复 33 组涵盖 Yjs 实时协同、文献库/Word 引文、干净投稿打包、双盲体检、Rebuttal 与权限隔离的核心缺陷，并推出顶会合规预设、AI 幻觉引文拦截、矢量方法图发布、净字数分节统计、跨文件替换/定义跳转、Rebuttal 预算与快照 Diff 起草、任意两里程碑对比及多里程碑截稿日历。',
+    summaryEn: 'Comprehensive researcher-perspective hardening and workflow upgrade: resolved 33 verified bugs across Yjs real-time collaboration, bibliography/Word citations, submission packaging, double-blind preflight, Rebuttal, and access control, while shipping venue compliance presets, unknown-citation AI hallucination gating, vector diagram publishing, net section word counts, cross-file replace & go-to-definition, Rebuttal budget & snapshot diff drafting, any-two-milestone latexdiff, and multi-milestone AoE deadlines.',
+    badge: '最新',
+    badgeEn: 'Latest',
+    changes: [
+      {
+        category: 'feature',
+        text: '学术合规与防幻觉升级：新增 NeurIPS / ICLR / CVPR / ACL / IEEE / JCIP 等 8 套顶会期刊合规预设与双盲 PDF 元数据实检；投稿体检联动编译日志 Overfull 告警与文献核验结果；论文助手突破 30 篇限制支持全量搜索与自动匹配相关文献，并在生成提案时自动拦截未入库的疑似 AI 幻觉引文（unknown_citations）。',
+        textEn: 'Academic compliance & hallucination gating: added 8 venue preflight presets (NeurIPS, ICLR, CVPR, ACL, IEEE, JCIP), double-blind PDF metadata inspection, build-log Overfull and citation-verification integration, full-library search & auto-matching in the AI assistant, and red-flag gating for unknown/hallucinated citations.',
+      },
+      {
+        category: 'feature',
+        text: 'LaTeX 与图表闭环增强：编译支持错误/警告/溢出三级诊断徽标与波浪线分层；新增净字数分节统计浮层、支持正则/注释过滤的跨文件查找替换与 Ctrl+Click 定义跳转；Excalidraw 方法图支持矢量 SVG/PDF 发布至 LaTeX，数据图新增 IEEE/ACM 单双栏预设，文件树支持图片删除/改名并联动更新 \\includegraphics。',
+        textEn: 'LaTeX & publication-grade figures: 3-level error/warning/badbox compiler diagnostics UI, net per-section word-count breakdown, enhanced cross-file find/replace and Ctrl+Click go-to-definition, vector SVG/PDF Excalidraw diagram publishing, journal single/double-column chart presets, and image delete/rename with \\includegraphics syncing.',
+      },
+      {
+        category: 'feature',
+        text: '文献、Rebuttal、审阅与截稿全面进阶：PDF 导入自动暂存并一键归档附件、支持 BibTeX 安全转义/缩写保护、状态筛选胶囊、阅读笔记标签与一键改 Key 联动 \\cite；Rebuttal 新增篇幅预算条与快照 Diff 联动起草；支持任意两里程碑 latexdiff、公开审阅 Diff 切换与划词批注、Abstract/Rebuttal/Camera-Ready 多里程碑 AoE 截稿、Word 脏态自动保存重排与一键克隆项目。',
+        textEn: 'Bibliography, Rebuttal, review & deadlines: auto-attach PDFs on import, safe BibTeX escaping & acronym protection, citation status filters, tags/notes, and Key rename syncing \\cite; Rebuttal budget tracking & snapshot-diff drafting; any-two-milestone latexdiff, public review diff PDF & text-selection comments, multi-milestone AoE deadlines, auto-save Word renumbering with uncited pruning, and one-click project cloning.',
+      },
+      {
+        category: 'fix',
+        text: '稳定性与安全全面加固：修复 Yjs 断连重连保活/并发刷盘锁/全链路导出前刷盘、PDF 建条保留全量元数据、Word ACM 顺序制引文对齐与 LNCS 编号匹配、jcip 导出编号比对、双盲漏检与假 DOI 漏报、干净投稿包保护 URL/剥离 comment 环境、图表库隔离至 .studio/figures/ 以及多项下载/角色/归档与 MCP 协议边界问题。',
+        textEn: 'Deep stability & security hardening: fixed Yjs reconnect retention, serialized disk flush locking and pre-export flushing, PDF import metadata preservation, Word ACM/LNCS citation alignment, jcip numbering verification, double-blind and fake-DOI detection, clean submission URL/comment handling, .studio/figures/ isolation, download/ACL/archive guards, and MCP protocol compliance.',
+      },
+    ],
+  },
   {
     id: 'v1.6.3',
     version: 'v1.6.3',
@@ -41,8 +74,6 @@ export const CHANGELOG_RELEASES: ReleaseEntry[] = [
     titleEn: 'Lab Self-Hosting Hardening, Dual-Engine Custom Fonts & Updated Open-Source Manuals',
     summary: '完善高校课题组私有部署全链路：Compose 直接透传全部团队治理与集成变量、./fonts 自定义授权字体同时赋能 Word 与 XeLaTeX、新增 Nginx 单域名反代模板，并同步升级部署指南、原生 MCP Server 指南与在线用户手册至 v1.6.3。',
     summaryEn: 'Streamlined independent lab self-hosting: Docker Compose now passes through all team governance and integration env vars directly, ./fonts licensed fonts are indexed for both Word and XeLaTeX, added a single-origin Nginx reverse-proxy template, and refreshed deployment, MCP Server, and user manuals to v1.6.3.',
-    badge: '最新',
-    badgeEn: 'Latest',
     changes: [
       {
         category: 'feature',

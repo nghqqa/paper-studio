@@ -14,4 +14,9 @@ export const archiveApi = {
       { method: 'POST', body: fd },
     )
   },
+  cloneProject: (pid: string, title?: string) =>
+    req<{ project: { id: string; title: string; source_format: string }; restored_files: number }>(
+      `/api/projects/${encodeURIComponent(pid)}/clone`,
+      { method: 'POST', body: JSON.stringify(title ? { title } : {}) },
+    ),
 }

@@ -337,7 +337,11 @@ export function useProposalActions({
   )
 
   const refine = useCallback(
-    async (base: PaperProposal, instruction: string) => {
+    async (
+      base: PaperProposal,
+      instruction: string,
+      contextOpts?: { useGlossary?: boolean; citeKeys?: string[] },
+    ) => {
       const trimmed = instruction.trim()
       if (!trimmed) return
       const nextAction: ProposalAction = base.action
@@ -359,6 +363,8 @@ export function useProposalActions({
           instruction: trimmed,
           parent_proposal_id: base.proposal_id,
           previous_suggestion: base.suggested_text,
+          ...(contextOpts?.useGlossary ? { use_glossary: true } : {}),
+          ...(contextOpts?.citeKeys && contextOpts.citeKeys.length > 0 ? { cite_keys: contextOpts.citeKeys } : {}),
         },
         `refine:${base.proposal_id}`,
         tr(`${proposalActionLabel(nextAction, locale)}·微调`, `${proposalActionLabel(nextAction, locale)} · Refine`, locale),

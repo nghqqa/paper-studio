@@ -61,28 +61,40 @@ async function clickRenumber() {
   await flush()
 }
 
-describe('Word 文献面板「按出现顺序重排引用」（P1-0-B）', () => {
-  it('按钮仅在 Word 文献面板渲染，未保存修改时先确认；取消则不调用 API', async () => {
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
+describe('Word 文献面板「按出现顺序重排引用」（P1-0-B / Phase 4B 自动保存）', () => {
+  it('按钮仅在 Word 文献面板渲染，未保存修改时先自动静默保存；保存失败则中止且不调用重排 API', async () => {
+    vi.mocked(wordApi.save).mockRejectedValue(new Error('文档服务暂不可用'))
     await mount()
     expect(host.querySelector('[data-testid="library-renumber-citations"]')).not.toBeNull()
     await act(async () => { events.onDocumentStateChange({ data: true }); events.onDocumentStateChange({ data: false }) })
     await clickRenumber()
-    expect(confirmSpy).toHaveBeenCalledOnce()
-    expect(String(confirmSpy.mock.calls[0][0])).toContain('尚未保存的修改将被丢弃')
+    expect(wordApi.save).toHaveBeenCalledOnce()
     expect(wordApi.renumberCitations).not.toHaveBeenCalled()
+    expect(host.textContent).toContain('文档服务暂不可用')
   })
 
-  it('确认后带当前 sha 调用；changed=true 清脏、刷新快照并重载编辑器（新 doc_key）', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
+  it('未保存修改时自动先保存取得最新 sha 再调用重排；changed=true 清脏、刷新快照并重载编辑器（新 doc_key）', async () => {
+    const savedState = {
+      ...state,
+      sha: 'saved-sha',
+      version: 2,
+      last_saved_request_id: 'req-save-1',
+      versions: [...state.versions, { id: 'v2', sha: 'saved-sha', created_at: '2026-11-17T00:00:00Z', source: 'forcesave' }],
+    }
+    vi.mocked(wordApi.save).mockResolvedValue({ request_id: 'req-save-1' } as never)
+    vi.mocked(wordApi.state)
+      .mockResolvedValueOnce(state)
+      .mockResolvedValueOnce(state)
+      .mockResolvedValue(savedState)
     await mount()
     await act(async () => { events.onDocumentStateChange({ data: true }); events.onDocumentStateChange({ data: false }) })
     const renumbered = { changed: true, mapping: { '2': '1', '1': '2' }, order: ['rid-b', 'rid-a'], warnings: [], rebuilt_block: true,
       doc_key: 'rotated-key',
-      state: { ...state, sha: 'newsha', version: 2, versions: [...state.versions, { id: 'v2', sha: 'newsha', created_at: '2026-11-17T00:00:00Z', source: 'renumber-citations' }] } }
+      state: { ...savedState, sha: 'newsha', version: 3, versions: [...savedState.versions, { id: 'v3', sha: 'newsha', created_at: '2026-11-17T00:01:00Z', source: 'renumber-citations' }] } }
     vi.mocked(wordApi.renumberCitations).mockResolvedValue(renumbered)
     await clickRenumber()
-    expect(wordApi.renumberCitations).toHaveBeenCalledWith('p', { style: 'gb-t-7714-2015', expected_sha: 'abc' })
+    expect(wordApi.save).toHaveBeenCalledOnce()
+    expect(wordApi.renumberCitations).toHaveBeenCalledWith('p', { style: 'gb-t-7714-2015', expected_sha: 'saved-sha' })
     expect(host.textContent).toContain('已按出现顺序重排引用（映射 2 处编号）')
     expect(host.textContent).not.toContain('有修改待确认保存')
     expect(destroy).toHaveBeenCalledOnce()

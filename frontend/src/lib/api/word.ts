@@ -151,7 +151,7 @@ export const wordApi = {
   downloadUrl: (pid: string) => `${P(pid)}/word/download`,
   versionDownloadUrl: (pid: string, id: string) => `${P(pid)}/word/versions/${encodeURIComponent(id)}/download`,
   /** 按正文首次出现顺序重排全文引用编号（服务端 OOXML 确定性重排；有变化时轮换 doc_key） */
-  renumberCitations: (pid: string, opts?: { style?: WordCitationStyle; expected_sha?: string }) =>
+  renumberCitations: (pid: string, opts?: { style?: WordCitationStyle; expected_sha?: string; prune_uncited?: boolean }) =>
     req<WordRenumberResult>(`${P(pid)}/word/renumber-citations`, { method: 'POST', body: JSON.stringify(opts ?? {}) }),
   exportPdf: (pid: string) => req<{ url: string; sha: string }>(`${P(pid)}/word/export/pdf`, { method: 'POST', body: '{}' }),
   labelVersion: (pid: string, vid: string, label: string) =>

@@ -281,15 +281,37 @@ async def _fetch_bibtex_scoped(base_scope: str, collection_key: str | None,
     start = 0
     while total < cap:
         limit = min(PAGE_SIZE, cap - total)
-        r = await _get(f"{BASE}{base_scope}{scope}?format=bibtex&limit={limit}&start={start}",
-                       expect="text", api_key=api_key)
+        r = await _get(
+            f"{BASE}{base_scope}{scope}?format=bibtex&itemType=-attachment%20%7C%7C%20note&limit={limit}&start={start}",
+            expect="text",
+            api_key=api_key,
+        )
         text = r.text or ""
         pages.append(text)
         got = len(re.findall(r"(?m)^@\w+\s*[{(]", text))
         total += got
-        if got < limit:
-            break
         start += limit
+        headers = getattr(r, "headers", None) or {}
+        total_hdr = headers.get("Total-Results") or headers.get("total-results")
+        link_hdr = headers.get("Link") or headers.get("link") or ""
+        has_next = 'rel="next"' in str(link_hdr)
+        total_expected: int | None = None
+        if total_hdr is not None:
+            try:
+                total_expected = int(str(total_hdr).strip())
+            except ValueError:
+                total_expected = None
+        if total_expected is not None:
+            if start >= total_expected:
+                break
+        elif link_hdr:
+            if not has_next:
+                break
+        else:
+            if got < limit:
+                break
+        if got == 0 and not has_next and (total_expected is None or start >= total_expected):
+            break
     else:
         truncated = True
     bibtex, count = _merge_bibtex_pages(pages)
